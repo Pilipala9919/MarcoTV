@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.pilipala.tvhome;
 
+import android.content.pm.ApplicationInfo;
 import android.graphics.*;
 import android.graphics.drawable.StateListDrawable;
 import android.util.TypedValue;
 import android.view.*;
 import android.widget.*;
+import java.util.ArrayList;
 import java.util.List;
 
 /** Wallpaper-backed full screen drawer. Only wallpaper pixels inside the sheet are blurred. */
@@ -17,7 +19,13 @@ final class AllAppsPage extends LinearLayout {
     private final TextView count, status;
     private final FrameLayout viewport;
     private final MotionScrollView scroll;
-    private final TextView manage;
+    private final TextView filterButton;
+    private static final String[] FILTERS={"全部","可卸载","已隐藏","系统应用"};
+    private List<AllAppsDrawer.Entry> catalog;
+    private int filter;
+    private boolean dirty;
+    private String managedId;
+    private int managedIndex;
     private final float unit;
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private final RectF image=new RectF(),glass=new RectF();
@@ -83,7 +91,7 @@ final class AllAppsPage extends LinearLayout {
         TextView help=text("确定打开   ·   长按管理",23,0xFFE6EDF2);
         help.setShadowLayer(px(4),0,px(2),0xC0000000);
         footer.addView(help,new LayoutParams(0,-2,1));
-        manage=action(footer,"应用管理",()->host.navigator.appManager());
+        filterButton=action(footer,"筛选 · "+FILTERS[0],this::showFilters);
         action(footer,"查找其他入口",()->host.library.show());
         action(footer,"返回",()->host.panelWindow().onBackPressed());
         addView(footer,new LayoutParams(-1,px(84)));
@@ -118,11 +126,66 @@ final class AllAppsPage extends LinearLayout {
         if(current instanceof DrawerCard)((DrawerCard)current).applyMotion();
     }
 
-    void failed(){status.setText("应用读取失败，请返回后重新打开。");}
+    void failed(){
+        if(catalog==null)status.setText("应用读取失败，请返回后重新打开。");
+    }
+
+    private void showFilters(){
+        host.showDialog(new TvDialog.Builder(host).setPageId("all_apps_filter").setTitle("筛选应用")
+                .setSingleChoiceItems(FILTERS,filter,(d,index)->{
+                    filter=index;
+                    managedId=null;
+                    managedIndex=0;
+                    dirty=true;
+                    host.dialogs.popTo("all_apps");
+                }).setNegativeButton("返回",null).create());
+    }
 
     void loaded(List<AllAppsDrawer.Entry> entries){
+        catalog=entries;
+        dirty=true;
+        refreshManagement();
+    }
+
+    void managementChanged(){
+        dirty=true;
+    }
+
+    void refreshManagement(){
+        if(catalog==null||!host.isPage("all_apps"))return;
+        if(!dirty){
+            managedId=null;
+            managedIndex=0;
+            return;
+        }
+        dirty=false;
+        View focused=findFocus();
+        String target=managedId;
+        int index=managedIndex;
+        if(focused instanceof DrawerCard){
+            target=(String)focused.getTag();
+            index=grid.indexOfChild(focused);
+        }
+        managedId=null;
+        managedIndex=0;
+        List<AllAppsDrawer.Entry> entries=new ArrayList<>();
+        for(AllAppsDrawer.Entry entry:catalog){
+            boolean system=(entry.flags&ApplicationInfo.FLAG_SYSTEM)!=0;
+            if(filter==1 && system && (entry.flags&ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)==0)continue;
+            if(filter==2 && !host.cards.contains("hidden",entry.id))continue;
+            if(filter==3 && !system)continue;
+            entries.add(entry);
+        }
+        boolean focusGrid=focused==null||focused==filterButton||focused instanceof DrawerCard||target!=null;
+        grid.removeAllViews();
+        filterButton.setText("筛选 · "+FILTERS[filter]);
         count.setText(entries.size()+" 个应用");
-        if(entries.isEmpty()){status.setText("没有可启动的应用，可选择「查找其他入口」。");return;}
+        if(entries.isEmpty()){
+            status.setVisibility(VISIBLE);
+            status.setText(filter==0?"没有可启动的应用，可选择「查找其他入口」。":"没有符合此筛选条件的应用");
+            if(focusGrid)filterButton.requestFocus();
+            return;
+        }
         status.setVisibility(GONE);
         int[] ids=new int[entries.size()];
         for(int i=0;i<ids.length;i++)ids[i]=View.generateViewId();
@@ -138,18 +201,23 @@ final class AllAppsPage extends LinearLayout {
             cell.setNextFocusRightId(col<COLUMNS-1&&i+1<ids.length?ids[i+1]:ids[i]);
             cell.setNextFocusUpId(row>0?ids[i-COLUMNS]:ids[i]);
             int nextRow=(row+1)*COLUMNS;
-            cell.setNextFocusDownId(nextRow<ids.length?ids[Math.min(i+COLUMNS,ids.length-1)]:manage.getId());
+            cell.setNextFocusDownId(nextRow<ids.length?ids[Math.min(i+COLUMNS,ids.length-1)]:filterButton.getId());
             cell.setOnClickListener(v->{
                 Tile tile=new Tile();tile.id=entry.id;tile.label=entry.label;tile.intent=entry.intent;
                 host.launch(tile);
             });
-            cell.setOnLongClickListener(v->{host.navigator.managePackage(entry.id,entry.label,entry.intent);return true;});
+            cell.setOnLongClickListener(v->{
+                managedId=entry.id;
+                managedIndex=grid.indexOfChild(v);
+                host.navigator.managePackage(entry.id,entry.label,entry.intent);
+                return true;
+            });
         }
-        // Opening a child while loading must not steal the child's focus when the query finishes.
-        grid.post(()->{
-            if(host.isPage("all_apps") && isShown() && (findFocus()==manage||findFocus()==null))
-                grid.getChildAt(0).requestFocus();
-        });
+        if(focusGrid){
+            View match=target==null?null:grid.findViewWithTag(target);
+            View next=match!=null?match:grid.getChildAt(Math.min(index,entries.size()-1));
+            if(isShown()&&next.requestFocus())host.dialogs.active().rememberFocus();
+        }
     }
 
     @Override protected void onLayout(boolean changed,int l,int t,int r,int b){

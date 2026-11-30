@@ -319,7 +319,7 @@ public final class HomeSetupChecks {
                 && menu.selected() == HomeHeaderMenu.SLOT_BRAND
                 && "MarcoTV".equals(HomeHeaderMenu.BRAND_LABEL)
                 && java.util.Arrays.equals(HomeHeaderMenu.EXPANDED_LABELS,
-                        new String[]{"桌面设置", "全部应用", "Marco互联", "MagicDesktop", "应用管理"}));
+                        new String[]{"桌面设置", "全部应用", "Marco互联", "MagicDesktop"}));
         check("header_menu_collapsed_right_jumps_to_wifi_and_left_returns",
                 menu.onRight() && menu.selected() == HomeHeaderMenu.SLOT_WIFI && !menu.isExpanded()
                 && menu.onLeft() && menu.selected() == HomeHeaderMenu.SLOT_BRAND);
@@ -336,13 +336,12 @@ public final class HomeSetupChecks {
                 && menu.onConfirm() == HomeHeaderMenu.Action.COLLAPSED
                 && !menu.isExpanded() && menu.selected() == HomeHeaderMenu.SLOT_BRAND);
         menu.expand();
-        check("header_menu_navigates_all_five_items_and_glides_to_wifi",
+        check("header_menu_navigates_all_four_items_and_glides_to_wifi",
                 menu.selected() == HomeHeaderMenu.SLOT_SETTINGS
                 && menu.onRight() && menu.selected() == HomeHeaderMenu.SLOT_ALL_APPS
                 && menu.describeSelected().equals("全部应用")
                 && menu.onRight() && menu.selected() == HomeHeaderMenu.SLOT_CONNECT
                 && menu.onRight() && menu.selected() == HomeHeaderMenu.SLOT_MAGIC
-                && menu.onRight() && menu.selected() == HomeHeaderMenu.SLOT_APP_MANAGER
                 && menu.onRight() && menu.selected() == HomeHeaderMenu.SLOT_WIFI && !menu.isExpanded());
         menu.expand();
         check("header_menu_activates_settings_and_collapses",
@@ -360,9 +359,6 @@ public final class HomeSetupChecks {
         menu.expand(); menu.onRight(); menu.onRight(); menu.onRight();
         check("header_menu_activates_magic_desktop_and_collapses",
                 menu.onConfirm() == HomeHeaderMenu.Action.OPEN_MAGIC_DESKTOP && !menu.isExpanded());
-        menu.expand(); menu.onRight(); menu.onRight(); menu.onRight(); menu.onRight();
-        check("header_menu_activates_app_manager_and_collapses",
-                menu.onConfirm() == HomeHeaderMenu.Action.OPEN_APP_MANAGER && !menu.isExpanded());
         menu.expand(); menu.onLeaveTopRow();
         check("header_menu_leave_top_row_auto_collapses",
                 !menu.isExpanded() && menu.selected() == HomeHeaderMenu.SLOT_BRAND);

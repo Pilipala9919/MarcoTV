@@ -44,9 +44,104 @@ public final class DrawerHomeChecks extends Instrumentation {
   }
   check(pressed?"drawer_matches_desktop_press_scale":"drawer_matches_desktop_focus_scale",ready[0]);
  }
+ void chooseDrawerFilter(int option){
+  ui(()->{
+   AllAppsPage drawer=(AllAppsPage)field(field(page(),"spec"),"view");
+   TextView button=(TextView)field(drawer,"filterButton");
+   button.requestFocus();button.performClick();
+   check("drawer_filter_picker_"+option,host.isPage("all_apps_filter"));
+   chooseItem(option);
+  });waitForIdleSync();
+ }
+ void chooseItem(int index){
+  ((TextView)((List<?>)field(page(),"itemViews")).get(index)).performClick();
+ }
+ void checkShortPress(){
+  final AllAppsDrawer.Entry[] selected={null};
+  ui(()->{
+   AllAppsPage drawer=(AllAppsPage)field(field(page(),"spec"),"view");
+   DrawerCard card=(DrawerCard)grid().getChildAt(0);
+   card.requestFocus();
+   for(Object item:(List<?>)field(drawer,"catalog")){
+    AllAppsDrawer.Entry entry=(AllAppsDrawer.Entry)item;
+    if(entry.id.equals(card.getTag()))selected[0]=entry;
+   }
+  });
+  android.content.SharedPreferences prefs=host.preferences;
+  String openedKey="opened:"+selected[0].id;
+  Map<String,?> before=prefs.getAll();
+  ActivityMonitor launch=addMonitor(selected[0].intent.getComponent().getClassName(),null,true);
+  try{
+   sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+   check("remote_short_press_launches_selected_app_once",launch.getHits()==1);
+  }finally{
+   removeMonitor(launch);
+   android.content.SharedPreferences.Editor restore=prefs.edit();
+   for(String key:new String[]{openedKey,"last_open_counter"}){
+    if(before.containsKey(key))restore.putLong(key,(Long)before.get(key));else restore.remove(key);
+   }
+   restore.apply();
+  }
+ }
+ void checkMergedManagement()throws Exception{
+  final String[] pkg={null};
+  ui(()->{
+   DrawerCard card=(DrawerCard)grid().getChildAt(Math.min(1,grid().getChildCount()-1));
+   pkg[0]=(String)card.getTag();card.requestFocus();
+  });
+  final boolean hidden=host.cards.contains("hidden",pkg[0]);
+  long down=SystemClock.uptimeMillis();
+  sendKeySync(new KeyEvent(down,down,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_CENTER,0));
+  Thread.sleep(ViewConfiguration.getLongPressTimeout()+250);
+  sendKeySync(new KeyEvent(down,SystemClock.uptimeMillis(),KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DPAD_CENTER,0));
+  try{
+   ui(()->{
+    check("remote_hold_manages_selected_package",host.isPage(SettingsCatalog.scope("pkg",pkg[0])));
+    if(!hidden)chooseItem(3);
+    host.panelWindow().onBackPressed();
+   });waitForIdleSync();
+   ui(()->check("back_from_management_focuses_same_package",grid().findViewWithTag(pkg[0]).isFocused()));
+   chooseDrawerFilter(2);
+   ui(()->{
+    View card=grid().findViewWithTag(pkg[0]);
+    check("hidden_app_remains_manageable",card!=null&&card.getContentDescription().toString().contains("已隐藏"));
+    card.requestFocus();card.performLongClick();chooseItem(3);
+    host.panelWindow().onBackPressed();
+   });waitForIdleSync();
+   ui(()->{
+    check("restored_app_leaves_hidden_filter",grid().findViewWithTag(pkg[0])==null);
+    check("filtered_grid_retains_focus_after_removal",page().getCurrentFocus()!=null);
+   });
+   for(int filter:new int[]{1,3}){
+    chooseDrawerFilter(filter);
+    ui(()->{
+     boolean valid=true;
+     for(int i=0;i<grid().getChildCount();i++){
+      String id=(String)grid().getChildAt(i).getTag();
+      try{
+       int flags=host.getPackageManager().getApplicationInfo(id,0).flags;
+       boolean system=(flags&android.content.pm.ApplicationInfo.FLAG_SYSTEM)!=0;
+       valid&=filter==3?system:(!system||(flags&android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)!=0);
+      }catch(Exception e){throw new AssertionError(e);}
+     }
+     check("filter_matches_package_flags_"+filter,valid);
+    });
+   }
+   chooseDrawerFilter(0);
+   ui(()->check("restored_app_returns_to_all",grid().findViewWithTag(pkg[0])!=null));
+   checkShortPress();
+  }finally{
+   ui(()->{host.cards.toggle("hidden",pkg[0],hidden);host.loadApplications();});
+  }
+ }
  public void onStart(){Bundle result=new Bundle();try{
  setInTouchMode(false);
  host=(MainActivity)startActivitySync(new Intent().setClassName("com.pilipala.tvhome","com.pilipala.tvhome.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));Thread.sleep(1500);
+ for(int i=0;i<150;i++){
+  final boolean[] ready={false};ui(()->ready[0]=host.hasWindowFocus()&&!host.home.rows.isEmpty());
+  if(ready[0])break;
+  Thread.sleep(100);
+ }
  ui(()->{host.exitMenus();host.home.setIdle(false);host.home.row=-1;host.home.headerMenu.collapseToBrand();host.home.requestFocus();});
  sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
  sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
@@ -125,10 +220,11 @@ public final class DrawerHomeChecks extends Instrumentation {
    host.panelWindow().onBackPressed();
    check("drawer_returns_to_managed_app",host.isPage("all_apps")&&next.isFocused());
   }
+ });checkMergedManagement();ui(()->{
  host.panelWindow().onBackPressed();check("drawer_back_skips_loading_page",!host.isPage("all_apps"));
  check("drawer_back_returns_to_brand",host.home.row==-1&&!host.home.headerMenu.isExpanded()&&host.home.headerMenu.selected()==HomeHeaderMenu.SLOT_BRAND);
  Map<String,?> before=SystemIntegration.prefs(host).getAll();int alias=host.getPackageManager().getComponentEnabledSetting(new ComponentName(host,"com.pilipala.tvhome.HomeActivity"));host.defaultHome.show();check("simple_home_page_opens",host.isPage("default_home"));check("opening_home_help_does_not_change_settings",before.equals(SystemIntegration.prefs(host).getAll())&&alias==host.getPackageManager().getComponentEnabledSetting(new ComponentName(host,"com.pilipala.tvhome.HomeActivity")));host.defaultHome.help();check("blocked_home_has_plain_help",host.isPage("default_home_help"));host.panelWindow().onBackPressed();check("home_help_back_restores_parent",host.isPage("default_home"));host.exitMenus();
- host.home.row=-1;host.home.headerMenu.collapseToBrand();check("header_starts_collapsed",!host.home.headerMenu.isExpanded());host.home.onKeyUp(23,new KeyEvent(1,23));check("header_expands_on_confirm",host.home.headerMenu.isExpanded()&&host.home.headerMenu.selected()==HomeHeaderMenu.SLOT_SETTINGS);host.home.onKeyDown(22,new KeyEvent(0,22));host.home.onKeyDown(22,new KeyEvent(0,22));host.home.onKeyDown(22,new KeyEvent(0,22));host.home.onKeyDown(22,new KeyEvent(0,22));check("header_navigates_to_app_manager",host.home.headerMenu.selected()==HomeHeaderMenu.SLOT_APP_MANAGER);host.home.onKeyUp(23,new KeyEvent(1,23));check("header_opens_app_manager_and_collapses",host.isPage("app_manager")&&!host.home.headerMenu.isExpanded());host.exitMenus();
+ host.home.row=-1;host.home.headerMenu.collapseToBrand();check("header_starts_collapsed",!host.home.headerMenu.isExpanded());host.home.onKeyUp(23,new KeyEvent(1,23));check("header_expands_on_confirm",host.home.headerMenu.isExpanded()&&host.home.headerMenu.selected()==HomeHeaderMenu.SLOT_SETTINGS);host.home.onKeyDown(22,new KeyEvent(0,22));host.home.onKeyUp(23,new KeyEvent(1,23));check("header_reopens_unified_drawer",host.isPage("all_apps")&&!host.home.headerMenu.isExpanded());host.exitMenus();
  });Thread.sleep(400);ui(()->check("closed_drawer_does_not_reopen_after_load",!host.isPage("all_apps")));
  result.putString("stream","OK "+passed+" drawer/home checks\n");
  }catch(Throwable e){result.putString("stream","FAIL "+e+"\n");}finally{if(host!=null)ui(()->host.exitMenus());}finish(-1,result);}

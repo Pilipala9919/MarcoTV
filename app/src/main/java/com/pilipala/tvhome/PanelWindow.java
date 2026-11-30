@@ -155,6 +155,8 @@ final class PanelWindow extends Dialog {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
             configureFullscreenWindow();
+        }else if(host.drawer!=null){
+            host.drawer.cancelConfirm();
         }
     }
     void present(TvDialog page,View content,boolean preview,boolean centered,boolean network){
@@ -292,6 +294,7 @@ final class PanelWindow extends Dialog {
             }
             return true;
         }
+        if(host.drawer!=null&&host.drawer.handleConfirm(event))return true;
         if(current!=null&&current.handlePageKey(event))return true;
         return super.dispatchKeyEvent(event);
     }

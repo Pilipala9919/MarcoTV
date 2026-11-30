@@ -195,8 +195,8 @@ final class HomeView extends View {
         headerCollapsedRight=headerContentRight[0]+HEADER_PILL_PAD_X;
         headerDividerX=Math.round(headerCollapsedRight+14f);
 
-        // Settings, all apps, phone, personalization, app management.
-        float[] iconHalf={15f,14f,20f,18f,14f};
+        // Settings, all apps, phone, personalization.
+        float[] iconHalf={15f,14f,20f,18f};
         float cursor=headerDividerX+28f;
         paint.setTypeface(normal);
         paint.setTextSize(23);
@@ -680,8 +680,6 @@ final class HomeView extends View {
                         connectIcon(canvas, ix, 112, color, focus);
                     } else if (i == HomeHeaderMenu.SLOT_MAGIC) {
                         magicIcon(canvas, ix, 112, color, focus);
-                    } else {
-                        appManagerIcon(canvas, ix, 113, color, focus);
                     }
                     text(canvas, HomeHeaderMenu.EXPANDED_LABELS[i - 1], tx, labelBaseline, 23, normal, color, Paint.Align.LEFT);
                 }
@@ -1040,17 +1038,6 @@ final class HomeView extends View {
         rect.set(9.5f,10.8f,15.5f,12.4f);
         canvas.drawRoundRect(rect,1f,1f,paint);
         canvas.restore();
-    }
-    private void appManagerIcon(Canvas canvas,float x,float y,int color,float focus){
-        paint.setStyle(Paint.Style.FILL);
-        paint.setShader(null);
-        paint.setColor(color);
-        float half=13+clamp01(focus);
-        for(int i=-1;i<=1;i++){
-            float cy=y+i*9;
-            canvas.drawCircle(x-half+2,cy,2.2f,paint);
-            canvas.drawRoundRect(x-half+9,cy-1.5f,x+half,cy+1.5f,1.5f,1.5f,paint);
-        }
     }
     private void allAppsIcon(Canvas canvas,float x,float y,int color,float focus){
         float f=clamp01(focus);
@@ -1495,9 +1482,6 @@ final class HomeView extends View {
                 break;
             case OPEN_ALL_APPS:
                 host.drawer.show();
-                break;
-            case OPEN_APP_MANAGER:
-                host.navigator.appManager();
                 break;
             case OPEN_WIFI:
                 host.network.show();

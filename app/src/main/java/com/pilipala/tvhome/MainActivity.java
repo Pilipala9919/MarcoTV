@@ -119,6 +119,7 @@ public final class MainActivity extends Activity {
     private final BroadcastReceiver packageChanges = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (intent.getData() != null) ArtworkCache.invalidatePackage(intent.getData().getSchemeSpecificPart());
+            drawer.packagesChanged();
             SystemIntegration.syncTrackedHomeAfterPackageChange(MainActivity.this);
             loadApplications();
         }

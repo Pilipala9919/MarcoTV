@@ -6,6 +6,9 @@ import android.content.*;
 import android.content.pm.*;
 import android.graphics.*;
 import android.graphics.drawable.*;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewConfiguration;
 import java.text.Collator;
 import java.util.*;
 
@@ -19,10 +22,61 @@ final class AllAppsDrawer {
     static final class Entry {
         String label,id;
         Intent intent;
+        int flags;
         ResolveInfo resolve;
         Bitmap artwork;
     }
     private AllAppsPage page;
+    // The drawer and the management sheet share a window. Consume the release in the
+    // same gesture that opened the sheet, even after focus has moved to a menu item.
+    private DrawerCard heldCard;
+    private int heldKey;
+    private boolean longPressed;
+    private final Runnable openHeldCard=()->{
+        if(heldCard!=null&&!longPressed&&heldCard.isFocused()&&hostPageVisible()){
+            longPressed=true;
+            heldCard.setPressed(false);
+            heldCard.performLongClick();
+        }
+    };
+    private boolean hostPageVisible(){
+        return page!=null&&host.isPage("all_apps")&&page.hasWindowFocus();
+    }
+    void cancelConfirm(){
+        host.handler.removeCallbacks(openHeldCard);
+        if(heldCard!=null)heldCard.setPressed(false);
+        heldCard=null;
+        longPressed=false;
+    }
+    boolean handleConfirm(KeyEvent event){
+        int key=event.getKeyCode();
+        if(!HomeView.isConfirmKey(key))return false;
+        if(event.getAction()==KeyEvent.ACTION_DOWN && event.getRepeatCount()==0){
+            cancelConfirm();
+            View view=hostPageVisible()?page.grid.findFocus():null;
+            if(!(view instanceof DrawerCard))return false;
+            heldCard=(DrawerCard)view;
+            heldKey=key;
+            heldCard.setPressed(true);
+            host.handler.postDelayed(openHeldCard,ViewConfiguration.getLongPressTimeout());
+            return true;
+        }
+        if(heldCard==null||key!=heldKey)return false;
+        if(event.getAction()==KeyEvent.ACTION_DOWN){
+            if(event.isLongPress()||event.getEventTime()-event.getDownTime()>=ViewConfiguration.getLongPressTimeout())
+                openHeldCard.run();
+        }else if(event.getAction()==KeyEvent.ACTION_UP){
+            DrawerCard card=heldCard;
+            boolean activate=!event.isCanceled()&&!longPressed&&card.isFocused()&&hostPageVisible();
+            boolean held=event.getEventTime()-event.getDownTime()>=ViewConfiguration.getLongPressTimeout();
+            cancelConfirm();
+            if(activate){
+                if(held)card.performLongClick();
+                else card.performClick();
+            }
+        }
+        return true;
+    }
     void appearanceChanged(){
         if(page!=null)page.syncFocusedCard();
     }
@@ -30,14 +84,26 @@ final class AllAppsDrawer {
         if(page!=null)page.invalidate();
     }
     void show(){
-        final int request=++generation;
         AllAppsPage next=new AllAppsPage(host);
         page=next;
         TvDialog dialog=new TvDialog.Builder(host).setPageId("all_apps").fullscreen().setView(next).create();
         dialog.onLeave(()->{
-            if(page==next){page=null;generation++;}
+            if(page==next){cancelConfirm();page=null;generation++;}
         });
+        dialog.onReturn(()->next.post(()->{
+            if(page==next && host.isPage("all_apps"))next.refreshManagement();
+        }));
         host.showDialog(dialog);
+        load(next);
+    }
+    void managementChanged(){
+        if(page!=null)page.managementChanged();
+    }
+    void packagesChanged(){
+        if(page!=null)load(page);
+    }
+    private void load(AllAppsPage next){
+        final int request=++generation;
         final int epoch=host.menuEpoch;
         final int screenWidth=host.getResources().getDisplayMetrics().widthPixels;
         host.loader.execute(()->{
@@ -52,7 +118,8 @@ final class AllAppsDrawer {
                     Entry e=new Entry();
                     e.resolve=info;
                     e.id=a.packageName;
-                    e.label=String.valueOf(info.loadLabel(pm));
+                    e.label=host.cards.name(e.id,String.valueOf(info.loadLabel(pm)));
+                    e.flags=a.applicationInfo.flags;
                     e.intent=new Intent(Intent.ACTION_MAIN).setComponent(new ComponentName(a.packageName,a.name))
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
                     entries.add(e);

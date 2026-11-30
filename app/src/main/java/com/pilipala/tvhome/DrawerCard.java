@@ -50,7 +50,9 @@ final class DrawerCard extends FrameLayout {
         this.host=host;this.unit=unit;hasArt=entry.artwork!=null;
         setTag(entry.id);setFocusable(true);setClickable(true);
         setClipChildren(false);setClipToPadding(false);
-        setContentDescription(entry.label+"，确定打开，长按管理");
+        String state=(host.cards.contains("pinned",entry.id)?" · 已置顶":"")
+                +(host.cards.contains("hidden",entry.id)?" · 已隐藏":"");
+        setContentDescription(entry.label+state+"，确定打开，长按管理");
         face=new TextView(host);
         face.setGravity(Gravity.CENTER);face.setTextColor(Color.WHITE);
         face.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -73,7 +75,7 @@ final class DrawerCard extends FrameLayout {
         addView(face,new LayoutParams(-1,-1));
 
         caption=new TextView(host);
-        caption.setGravity(Gravity.CENTER);caption.setText(entry.label);
+        caption.setGravity(Gravity.CENTER);caption.setText(entry.label+state);
         caption.setTextColor(Color.WHITE);caption.setSingleLine(true);
         caption.setEllipsize(TextUtils.TruncateAt.END);caption.setIncludeFontPadding(false);
         caption.setTextSize(TypedValue.COMPLEX_UNIT_PX,px(24));
