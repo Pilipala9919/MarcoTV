@@ -21,7 +21,8 @@ final class AllAppsDrawer {
     static final class Entry {
         String label,id;
         Intent intent;
-        Bitmap icon;
+        ResolveInfo resolve;
+        Bitmap artwork;
     }
     int dp(int n){
         return Math.round(n*host.getResources().getDisplayMetrics().density);
@@ -41,6 +42,7 @@ final class AllAppsDrawer {
                     ActivityInfo a=info.activityInfo;
                     if(a==null||!AppEntries.launchable(host,a)||a.packageName.equals(host.getPackageName())||!seen.add(a.packageName))continue;
                     Entry e=new Entry();
+                    e.resolve=info;
                     e.id=a.packageName;
                     e.label=String.valueOf(info.loadLabel(pm));
                     e.intent=new Intent(Intent.ACTION_MAIN).setComponent(new ComponentName(a.packageName,a.name))
@@ -49,17 +51,25 @@ final class AllAppsDrawer {
                 }
                 Collator order=Collator.getInstance(Locale.CHINA);
                 Collections.sort(entries,(a,b)->order.compare(a.label,b.label));
+                int thumbWidth=ArtworkCache.lean(host)?128:192;
+                int thumbHeight=thumbWidth*9/16;
                 for(int i=0;i<entries.size();i++){
                     if(request!=generation||epoch!=host.menuEpoch||host.isDestroyed())break;
                     try{
                         Entry e=entries.get(i);
-                        Drawable icon=pm.getApplicationIcon(e.id);
-                        e.icon=Bitmap.createBitmap(56,56,Bitmap.Config.ARGB_8888);
-                        int w=Math.max(1,icon.getIntrinsicWidth()),h=Math.max(1,icon.getIntrinsicHeight());
-                        float scale=48f/Math.max(w,h);
-                        icon.setBounds((int)(28-w*scale/2),(int)(28-h*scale/2),(int)(28+w*scale/2),(int)(28+h*scale/2));
-                        icon.draw(new Canvas(e.icon));
-                    }catch(Exception ignored){}
+                        Drawable banner=AppCatalog.loadHighResDrawable(pm,e.resolve,true);
+                        if(banner!=null){
+                            e.artwork=Bitmap.createBitmap(thumbWidth,thumbHeight,Bitmap.Config.ARGB_8888);
+                            banner.setBounds(0,0,thumbWidth,thumbHeight);
+                            banner.draw(new Canvas(e.artwork));
+                        }else{
+                            Drawable icon=AppCatalog.loadHighResDrawable(pm,e.resolve,false);
+                            if(icon!=null)e.artwork=ArtworkStyle.card(icon,thumbWidth,thumbHeight);
+                        }
+                    }catch(OutOfMemoryError lowMemory){
+                        // Keep the remaining launch targets available by name.
+                        break;
+                    }catch(RuntimeException ignored){}
                 }
             }catch(RuntimeException failure){
                 recycle(entries);
@@ -80,9 +90,9 @@ final class AllAppsDrawer {
         });
     }
     private static void recycle(List<Entry> entries){
-        for(Entry e:entries)if(e.icon!=null&&!e.icon.isRecycled()){
-            e.icon.recycle();
-            e.icon=null;
+        for(Entry e:entries)if(e.artwork!=null&&!e.artwork.isRecycled()){
+            e.artwork.recycle();
+            e.artwork=null;
         }
     }
     void present(ArrayList<Entry> entries){
@@ -112,9 +122,9 @@ final class AllAppsDrawer {
             GradientDrawable bg=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xFF304657,0xFF202D3C});
             bg.setCornerRadius(dp(14));
             item.setBackground(bg);
-            if(e.icon!=null){
-                Drawable icon=new BitmapDrawable(host.getResources(),e.icon);
-                icon.setBounds(0,0,dp(42),dp(42));
+            if(e.artwork!=null){
+                Drawable icon=new BitmapDrawable(host.getResources(),e.artwork);
+                icon.setBounds(0,0,dp(96),dp(54));
                 item.setCompoundDrawables(null,icon,null,null);
                 item.setCompoundDrawablePadding(dp(6));
             }

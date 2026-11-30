@@ -26,6 +26,11 @@ public final class WallpaperCatalogChecks {
         String mirrorThumb = "https://marcotv.wlj9919.top/wallpapers/thumbs/01-bahamas-shoals.jpg";
         String fallbackFull = "https://pilipala9919.github.io/MarcoTV/wallpapers/full/01-bahamas-shoals.jpg";
 
+        check("unknown_length_keeps_streaming_limit", WallpaperCatalogPolicy.contentLength(null) == -1
+                && WallpaperCatalogPolicy.contentLength("invalid") == -1);
+        check("empty_body_and_large_length", WallpaperCatalogPolicy.contentLength("0") == 0
+                && WallpaperCatalogPolicy.contentLength(" 4294967296 ") == 4294967296L);
+
         String[] catalogs = WallpaperCatalogPolicy.catalogUrls();
         check("mirror_catalog_first", catalogs.length == 2 && catalogs[0].equals("https://marcotv.wlj9919.top/wallpapers/catalog.json"));
         check("github_pages_catalog_fallback", catalogs[1].equals("https://pilipala9919.github.io/MarcoTV/wallpapers/catalog.json"));

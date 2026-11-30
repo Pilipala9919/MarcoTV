@@ -37,6 +37,6 @@ def main():
  print(call('install','-r',str(f/'tests.apk')),flush=True)
  try:
   result=call('shell','am','instrument','-w','com.pilipala.tvhome.drawer.tests/com.pilipala.tvhome.DrawerHomeChecks');(f/'result.txt').write_text(result,encoding='utf8');print(result)
-  if 'OK 14 drawer/home checks' not in result or 'FAIL' in result:raise RuntimeError('Lite device checks failed')
+  if 'OK 15 drawer/home checks' not in result or 'FAIL' in result:raise RuntimeError('Lite device checks failed')
  finally:print(call('uninstall','com.pilipala.tvhome.drawer.tests'))
 if __name__=='__main__':main()

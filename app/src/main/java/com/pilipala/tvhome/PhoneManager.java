@@ -984,7 +984,7 @@ final class PhoneManager implements PhoneHttp.Handler {
                     continue;
                 }
                 if(code!=200)throw new IOException("视频下载失败（HTTP "+code+"）");
-                long cl=conn.getContentLengthLong();
+                long cl=WallpaperCatalogPolicy.contentLength(conn.getHeaderField("Content-Length"));
                 if(cl>WallpaperLibrary.MAX_VIDEO_BYTES)throw new IOException("视频文件超过 80 MB 限制");
                 long total=0;
                 try(InputStream in=conn.getInputStream();OutputStream out=new FileOutputStream(target)){

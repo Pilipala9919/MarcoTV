@@ -62,7 +62,7 @@ final class AppCatalog {
         return tile;
     }
 
-    private static Drawable loadHighResDrawable(PackageManager pm, ResolveInfo resolve, boolean banner) {
+    static Drawable loadHighResDrawable(PackageManager pm, ResolveInfo resolve, boolean banner) {
         try {
             ActivityInfo ai = resolve.activityInfo;
             int resId = banner
