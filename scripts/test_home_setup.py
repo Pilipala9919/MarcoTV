@@ -42,7 +42,7 @@ android_stubs={
   public static class VERSION { public static int SDK_INT=28; public static String RELEASE="9"; }
  }''',
  'android/os/SystemClock.java': '''package android.os;
- public class SystemClock { public static long elapsed=10000L; public static long elapsedRealtime(){return elapsed;} }''',
+ public class SystemClock { public static long elapsed=10000L; public static long uptimeMillis(){return elapsed;} public static long elapsedRealtime(){return elapsed;} }''',
  'android/os/Looper.java': '''package android.os;
  public class Looper { public static Looper getMainLooper(){return new Looper();} }''',
  'android/os/Handler.java': '''package android.os;
@@ -468,6 +468,7 @@ public class AccessibilityEvent {
  public static final int TYPE_WINDOW_STATE_CHANGED=32;
  private final int type; private final CharSequence pkg, cls;
  public AccessibilityEvent(int t,CharSequence p,CharSequence c){type=t;pkg=p;cls=c;}
+ public long getEventTime(){return eventTime;} public long eventTime=android.os.SystemClock.uptimeMillis();
  public int getEventType(){return type;}
  public CharSequence getPackageName(){return pkg;}
  public CharSequence getClassName(){return cls;}

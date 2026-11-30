@@ -475,7 +475,13 @@ public final class MainActivity extends Activity {
         catalog.sortCurrent();
     }
 
+    @Override public void onUserInteraction() {
+        super.onUserInteraction();
+        HomeSetup.endNativeBootCover(this);
+    }
+
     void launch(Tile tile) {
+        HomeSetup.endNativeBootCover(this);
         try {
             startActivity(tile.intent);
             if(tile.kind==0)AppOrder.opened(preferences,tile.id);

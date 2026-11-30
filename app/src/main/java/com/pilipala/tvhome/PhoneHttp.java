@@ -68,6 +68,9 @@ final class PhoneHttp implements AutoCloseable {
     static final int MAX_PER_IP=8;
     static final long MAX_UPLOAD_BYTES=50L*1024*1024;
     static final long MAX_VIDEO_UPLOAD_BYTES=80L*1024*1024;
+    static final long MAX_FILE_BYTES = 256L * 1024 * 1024;
+    static final int FILE_TIMEOUT_MS = 10 * 60 * 1000;
+    private final java.util.concurrent.Semaphore fileUpload = new java.util.concurrent.Semaphore(1);
     private final ServerSocket server;
     private final File folder;
     private final Handler handler;
@@ -137,6 +140,7 @@ final class PhoneHttp implements AutoCloseable {
     private void serve(Socket socket,String ip){
         Request request=null;
         Response result=null;
+        boolean receivingFile=false;
         try(Socket s=socket){
             InputStream in=new BufferedInputStream(s.getInputStream());
             try{
@@ -148,12 +152,16 @@ final class PhoneHttp implements AutoCloseable {
                     long max=(request.path.equals("/restore")||request.path.equals("/cast"))?128L*1024*1024
                             :request.path.equals("/upload-video")?MAX_VIDEO_UPLOAD_BYTES
                             :(request.path.equals("/upload")||request.path.equals("/upload-cover"))?MAX_UPLOAD_BYTES:65536;
+                    boolean inbox=request.path.equals("/receive-file");
+                    if(inbox)max=MAX_FILE_BYTES;
                     if(request.length>max)result=Response.text(413,"文件过大");
+                    else if(inbox && folder.getUsableSpace()<request.length+16L*1024*1024)result=Response.text(507,"电视存储空间不足");
+                    else if(inbox && !(receivingFile=fileUpload.tryAcquire()))result=Response.text(409,"正在接收其他文件");
                     else{
-                        if(request.length>0){
+                        if(request.length>0 || inbox){
                             if(folder.getUsableSpace()<request.length+16L*1024*1024)throw new IOException("space");
                             request.body=File.createTempFile("phone-",".part",folder);
-                            long end=System.currentTimeMillis()+120000,remaining=request.length;
+                            long end=System.currentTimeMillis()+(inbox?FILE_TIMEOUT_MS:120000),remaining=request.length;
                             try(OutputStream out=new FileOutputStream(request.body)){
                                 byte[] block=new byte[16384];
                                 while(remaining>0){
@@ -186,6 +194,7 @@ final class PhoneHttp implements AutoCloseable {
             }
             out.flush();
         }catch(IOException ignored){}finally{
+            if(receivingFile)fileUpload.release();
             sockets.remove(socket);
             releaseIp(ip);
             if(request!=null&&request.body!=null)request.body.delete();

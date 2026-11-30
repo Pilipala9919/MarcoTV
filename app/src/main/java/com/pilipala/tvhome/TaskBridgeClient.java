@@ -295,6 +295,22 @@ final class TaskBridgeClient {
             result.recycle();
         }
     }
+    interface BootForeground { void observed(boolean stockHome); }
+    static void checkBootHome(String component,BootForeground callback){
+        ConnectionSlot slot=currentSlot;
+        if(slot.binder==null || component.isEmpty())return;
+        long requested=SystemClock.elapsedRealtime();
+        worker.execute(()->{
+            try{
+                if(isSlotStale(slot.gen,slot.binder) || SystemClock.elapsedRealtime()-requested>1000)return;
+                JSONObject reply=callOn(slot.binder,new JSONObject().put("action","bootHomeInFront").put("home",component));
+                String state=reply.optString("foreground","");
+                if("stock".equals(state)||"other".equals(state))new Handler(Looper.getMainLooper()).post(()->{
+                    if(!isSlotStale(slot.gen,slot.binder) && SystemClock.elapsedRealtime()-requested<=1000)callback.observed("stock".equals(state));
+                });
+            }catch(Exception ignored){ /* Older or disconnected bridges provide no evidence. */ }
+        });
+    }
     static JSONObject call(JSONObject request)throws Exception{
         return callOn(service,request);
     }

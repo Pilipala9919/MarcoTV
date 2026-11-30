@@ -297,6 +297,40 @@ final class HomeSetup {
         Diagnostics.event("HOME_NATIVE_RESET_AT_BOOT");
         return true;
     }
+    // An explicit full boot opens a short observation window for an already selected native HOME.
+    // Key this to the actual boot so standby, package updates and service rebinds cannot rearm it.
+    static final long COVER_WINDOW_MS = 60_000L;
+    static void armNativeBootCover(Context c) {
+        SharedPreferences p = prefs(c);
+        if (!unlocked(c) || paused(c) || !p.getBoolean("boot_home", false)
+                || !SystemIntegration.homeIsOurs(c) || !canIdentifyBootAutomatically(c)) return;
+        String round = currentBootRoundKey(c);
+        if (round.equals(p.getString("cover_stop_round", ""))) return;
+        p.edit().putString("cover_round", round)
+                .putLong("cover_start", SystemClock.elapsedRealtime()).apply();
+    }
+
+    static boolean nativeBootCoverActive(Context c) {
+        SharedPreferences p = prefs(c);
+        long start = p.getLong("cover_start", -1);
+        long age = SystemClock.elapsedRealtime() - start;
+        return start >= 0 && age >= 0 && age <= COVER_WINDOW_MS && !paused(c)
+                && p.getBoolean("boot_home", false)
+                && currentBootRoundKey(c).equals(p.getString("cover_round", ""));
+    }
+
+    static void endNativeBootCover(Context c) {
+        SharedPreferences p = prefs(c);
+        // Input or a real foreground app may precede a vendor's delayed BOOT_COMPLETED.
+        long now = SystemClock.elapsedRealtime();
+        long start = p.getLong("cover_start", -1);
+        if (now > 180_000L && (start < 0 || now < start || now - start > COVER_WINDOW_MS)) return;
+        if (!p.getBoolean("boot_home", false)) return;
+        String round = currentBootRoundKey(c);
+        if (round.equals(p.getString("cover_stop_round", ""))) return;
+        p.edit().remove("cover_start").remove("cover_round").putString("cover_stop_round", round).apply();
+    }
+
     static boolean nativeResetPending(Context c) {
         return prefs(c).getBoolean("setup_native_reset_pending", false) && !paused(c);
     }
@@ -1130,6 +1164,14 @@ final class HomeSetup {
         }
         out.append("\nHome 返回  ·  ").append(homeReturnStatus(c));
         out.append("\n开机进入  ·  ").append(bootStatus(c));
+        if (nativeHome && !paused(c) && p.getBoolean("boot_home", false)) {
+            String guard = !serviceEnabled(c) || !HomeKeyService.connected
+                    ? "若重启后被原桌面覆盖，可启用 Home 兼容服务并确认已连接"
+                    : tracked.isEmpty() ? "需先识别原桌面，才能核对前台窗口"
+                    : !canIdentifyBootAutomatically(c) ? "此设备无法识别本次冷启动"
+                    : "开机首分钟内，确认原桌面在前台时可恢复一次";
+            out.append("\n开机覆盖恢复  ·  ").append(guard);
+        }
         String confirmed = bootConfirmationStatus(c);
         if (!confirmed.isEmpty()) out.append("\n开机人工确认  ·  ").append(confirmed);
         if (paused(c)) out.append("\n已暂停恢复：").append(p.getString("setup_pause_reason", "请重新确认"));

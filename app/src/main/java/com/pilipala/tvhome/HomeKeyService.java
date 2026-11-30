@@ -421,6 +421,7 @@ public final class HomeKeyService extends AccessibilityService {
             }
             if(Intent.ACTION_SCREEN_OFF.equals(i.getAction())||Intent.ACTION_SCREEN_ON.equals(i.getAction())){
                 boolean on=Intent.ACTION_SCREEN_ON.equals(i.getAction());
+                if(!on)HomeSetup.endNativeBootCover(c);
                 long now=SystemClock.elapsedRealtime();
                 inputGate.screen(on,now);
                 resetPress();
@@ -502,6 +503,49 @@ public final class HomeKeyService extends AccessibilityService {
             }
         }
     };
+    private long windowSequence;
+    private boolean bootOverlay;
+    private void recoverNativeBootCover(){
+        HomeSetup.endNativeBootCover(this);
+        String token=HomeSetup.tryBeginBootRecoveryRequest(this);
+        if(token==null)return;
+        try{
+            startActivity(SystemIntegration.homeIntent(this).putExtra(HomeSetup.EXTRA_EVENT_TOKEN,token));
+            Diagnostics.event("BOOT_STOCK_WINDOW_RECOVERY");
+        }catch(RuntimeException denied){
+            HomeSetup.markBootRecoveryLaunchDenied(this);
+        }
+    }
+
+    private boolean canRecoverBootCover(){
+        return instance==this && connected && !bootOverlay && !handlingHome
+                && SystemClock.elapsedRealtime()>=suppressUntil && canRedirect()
+                && HomeSetup.nativeBootCoverActive(this) && SystemIntegration.homeIsOurs(this)
+                && HomeSetup.serviceEnabled(this);
+    }
+
+    private final Runnable bootProbe=()->{
+        if(!canRecoverBootCover() || !TaskBridgeClient.connected())return;
+        long sequence=windowSequence;
+        String target=SystemIntegration.trackedHome(this);
+        TaskBridgeClient.checkBootHome(target,matched->{
+            if(windowSequence!=sequence || !canRecoverBootCover() || !target.equals(SystemIntegration.trackedHome(this)))return;
+            if(matched)recoverNativeBootCover();
+            else HomeSetup.endNativeBootCover(this);
+        });
+    };
+
+    static void scheduleBootCoverChecks(){
+        HomeKeyService s=instance;
+        if(s==null || !connected)return;
+        s.handler.removeCallbacks(s.bootProbe);
+        if(!HomeSetup.nativeBootCoverActive(s))return;
+        long age=SystemClock.elapsedRealtime()-SystemIntegration.prefs(s).getLong("cover_start",0);
+        s.handler.post(s.bootProbe);
+        for(long offset:new long[]{30_000L,45_000L})
+            if(age<offset)s.handler.postDelayed(s.bootProbe,offset-age);
+    }
+
     @Override protected void onServiceConnected() {
         connectionGeneration++;
         connected=true;
@@ -527,6 +571,7 @@ public final class HomeKeyService extends AccessibilityService {
             scheduleWakeCheck(900);
         }
         TaskBridgeClient.sync(this);
+        scheduleBootCoverChecks();
         Diagnostics.event("HOME_SERVICE_CONNECTED");
     }
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -667,6 +712,21 @@ public final class HomeKeyService extends AccessibilityService {
         long now = SystemClock.elapsedRealtime();
         boolean interactive = isInteractive();
         boolean originalWindow = isOriginalHomePackage(shown);
+        windowSequence++;
+        bootOverlay=isWakeSystemOverlay(shown);
+        if (!getPackageName().equals(shown) && !bootOverlay) {
+            String cls = event.getClassName() == null ? "" : event.getClassName().toString();
+            ComponentName observed = new ComponentName(shown, cls.startsWith(".") ? shown + cls : cls);
+            if (!originalWindow || !observed.equals(ComponentName.unflattenFromString(
+                    SystemIntegration.trackedHome(this)))) {
+                HomeSetup.endNativeBootCover(this);
+            } else if (canRecoverBootCover()
+                    && SystemClock.uptimeMillis() >= event.getEventTime()
+                    && SystemClock.uptimeMillis() - event.getEventTime() <= 1000) {
+                recoverNativeBootCover();
+                return;
+            }
+        }
         if (!originalWindow) {
             // Any non-OEM-launcher foreground window (Marco, user app, or system assistant/overlay)
             // cancels a pending Home broadcast retry and resets window pullback policy so a
@@ -758,6 +818,7 @@ public final class HomeKeyService extends AccessibilityService {
         }
     }
     @Override public boolean onUnbind(Intent intent) {
+        handler.removeCallbacks(bootProbe);
         clearLocalVolumeYieldState();
         if(instance==this){
             connected=false;
@@ -774,6 +835,7 @@ public final class HomeKeyService extends AccessibilityService {
         return super.onUnbind(intent);
     }
     @Override public void onDestroy() {
+        handler.removeCallbacks(bootProbe);
         clearLocalVolumeYieldState();
         if(instance==this){
             connected=false;

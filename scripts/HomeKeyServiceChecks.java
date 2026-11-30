@@ -89,7 +89,31 @@ public final class HomeKeyServiceChecks {
         return service;
     }
 
+    static void checkColdBootCover() {
+        for(String scenario:new String[]{"exact","stale","hdmi","settings","late","off","standby","manual","newboot"}){
+            HomeKeyService svc=freshService();
+            svc.sysPrefs.edit().putBoolean("boot_home",!scenario.equals("off")).commit();
+            svc.pm.currentHome="com.pilipala.tvhome/com.pilipala.tvhome.HomeActivity";
+            svc.onServiceConnected();
+            HomeSetup.armNativeBootCover(svc);
+            if(scenario.equals("manual"))HomeSetup.endNativeBootCover(svc);
+            if(scenario.equals("standby"))svc.dispatchBroadcast(new Intent(Intent.ACTION_SCREEN_OFF));
+            if(scenario.equals("late"))SystemClock.elapsed+=65_000;
+            if(scenario.equals("newboot"))Settings.Global.ints.put("boot_count",5);
+            if(scenario.equals("hdmi")||scenario.equals("settings")){
+                String pkg=scenario.equals("hdmi")?"com.vendor.input":"com.mitv.tvhome";
+                svc.onAccessibilityEvent(new AccessibilityEvent(32,pkg,pkg+".Settings"));
+            }
+            AccessibilityEvent home=new AccessibilityEvent(32,"com.mitv.tvhome","com.mitv.tvhome.MainActivityUserMode");
+            if(scenario.equals("stale"))home.eventTime-=2500;
+            svc.onAccessibilityEvent(home);
+            svc.onAccessibilityEvent(home);
+            check("native_boot_cover_"+scenario,svc.startedActivities.size()==(scenario.equals("exact")?1:0));
+            svc.onDestroy();
+        }
+    }
     public static void main(String[] args) {
+        checkColdBootCover();
         HomeKeyService service = freshService();
         service.onServiceConnected();
         check("connect_default_window_mode_clears_stale_key_filter_bit",

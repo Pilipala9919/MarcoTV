@@ -10,7 +10,7 @@ import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
 import java.io.*;
 
-/** Grants read access to strictly enumerated single files (verified update APK or active local cast media), never arbitrary paths. */
+/** Grants read access to the verified update, active cast media, and individual received files. */
 public final class UpdateApkProvider extends ContentProvider {
     static final String AUTHORITY="com.pilipala.tvhome.updates";
     static final Uri URI=Uri.parse("content://"+AUTHORITY+"/release.apk");
@@ -31,6 +31,18 @@ public final class UpdateApkProvider extends ContentProvider {
     static void clearCastFile(){
         activeCastFile=null;
     }
+    static Uri inboxUri(File file){
+        return new Uri.Builder().scheme("content").authority(AUTHORITY)
+                .appendPath("received").appendPath(file.getName()).build();
+    }
+    static String inboxMime(File file){
+        String ext=file.getName();
+        int dot=ext.lastIndexOf('.');
+        ext=dot<0?"":ext.substring(dot+1).toLowerCase(java.util.Locale.ROOT);
+        if("apk".equals(ext))return "application/vnd.android.package-archive";
+        String mime=android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+        return mime==null?"application/octet-stream":mime;
+    }
     public boolean onCreate(){
         return true;
     }
@@ -41,10 +53,20 @@ public final class UpdateApkProvider extends ContentProvider {
             if(f==null||!f.isFile())throw new IllegalArgumentException("No active cast media");
             return f;
         }
-        throw new IllegalArgumentException("Unknown update URI");
+        java.util.List<String> path=uri.getPathSegments();
+        if(path.size()==2 && "received".equals(path.get(0))){
+            File dir=new File(getContext().getFilesDir(),"received-files");
+            File target=new File(dir,path.get(1));
+            try{
+                if(inboxUri(target).equals(uri) && dir.getCanonicalFile().equals(target.getCanonicalFile().getParentFile())
+                        && target.isFile())return target;
+            }catch(IOException ignored){}
+        }
+        throw new IllegalArgumentException("Unknown file URI");
     }
     @Override public String getType(Uri uri){
-        file(uri);
+        File resolved=file(uri);
+        if(!URI.equals(uri)&&!CAST_URI.equals(uri))return inboxMime(resolved);
         if(CAST_URI.equals(uri))return "video/*";
         return "application/vnd.android.package-archive";
     }
@@ -54,7 +76,7 @@ public final class UpdateApkProvider extends ContentProvider {
     }
     @Override public Cursor query(Uri uri,String[] projection,String selection,String[] args,String sort){
         File file=file(uri);
-        String displayName=CAST_URI.equals(uri)?file.getName():"MarcoTV-update.apk";
+        String displayName=URI.equals(uri)?"MarcoTV-update.apk":file.getName();
         String[] columns=projection==null?new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE}:projection;
         MatrixCursor cursor=new MatrixCursor(columns);
         Object[] values=new Object[columns.length];

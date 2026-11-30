@@ -4228,6 +4228,7 @@ public final class HomeFlowChecks {
 
 class BuildEdition { static boolean RESTRICTED; }
 class HomeKeyService {
+    static void scheduleBootCoverChecks() {}
     static volatile boolean connected;
     static volatile int runtimeFlags;
     static volatile boolean runtimeKeyFilterRequested;

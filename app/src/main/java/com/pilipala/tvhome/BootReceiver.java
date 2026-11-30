@@ -26,6 +26,8 @@ public final class BootReceiver extends BroadcastReceiver {
             SystemIntegration.restoreCompatAfterBoot(context);
             nativeReset = HomeSetup.markNativeResetAtBoot(context);
             HomeSetup.reconcileFromBoot(context);
+            HomeSetup.armNativeBootCover(context);
+            HomeKeyService.scheduleBootCoverChecks();
         }
         SystemIntegration.startRecovery(context);
         // Home preferences are credential-protected; ADB recovery can run before unlock.

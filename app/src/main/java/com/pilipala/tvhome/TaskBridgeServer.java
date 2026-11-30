@@ -803,6 +803,13 @@ public final class TaskBridgeServer {
         Object n=field(object,name);
         return n instanceof Number?((Number)n).intValue():fallback;
     }
+    static String bootForeground(int user,int taskUser,int display,Object visible,boolean exactHome,String pkg){
+        if(taskUser!=user || display!=0 || Boolean.FALSE.equals(visible) || pkg==null || pkg.isEmpty())
+            return "unknown";
+        if(exactHome)return "stock";
+        if("com.pilipala.tvhome".equals(pkg))return "self";
+        return "other";
+    }
     private boolean excluded(Object task){
         Intent intent=(Intent)field(task,"baseIntent");
         String pkg=packageName(task);
@@ -927,6 +934,23 @@ public final class TaskBridgeServer {
             syncVolumeReaders();
             synchronized(wakeMonitor){wakeMonitor.notifyAll();}
             answer=new JSONObject();
+        }
+        else if(action.equals("bootHomeInFront")){
+            ComponentName home=ComponentName.unflattenFromString(request.optString("home",""));
+            String state="unknown";
+            if(home!=null && home.getPackageName().equals(originalHome) && interactive()){
+                List<?> running=invokeGetTasks(manager,api);
+                if(!running.isEmpty()){
+                    Object top=running.get(0);
+                    Object activity=field(top,"topActivity");
+                    if(activity instanceof ComponentName){
+                        ComponentName observed=(ComponentName)activity;
+                        state=bootForeground(user,number(top,"userId",-1),number(top,"displayId",-1),
+                                field(top,"isVisible"),home.equals(observed),observed.getPackageName());
+                    }
+                }
+            }
+            answer=new JSONObject().put("foreground",state);
         }
         else if(action.equals("list"))answer=list();
         else if(action.equals("snapshot"))answer=snapshot(request.getInt("id"));
