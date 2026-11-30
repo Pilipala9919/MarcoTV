@@ -34,6 +34,7 @@ final class WallpaperLoader {
                     host.home.wallpaper = ready;
                     host.home.setWallpaperLuminance(topLeftLum, topRightLum, shelfLum);
                     host.home.overviewRenderer.backdrop(backdrop);
+                    if(host.drawer!=null)host.drawer.wallpaperChanged();
                     if (previous != null && previous != ready && previous != host.home.wallpaper) previous.recycle();
                     if (host.stage != null) {
                         host.stage.liveWallpaper.setVideoPath(videoPath);

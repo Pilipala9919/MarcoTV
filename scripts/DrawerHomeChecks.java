@@ -8,26 +8,122 @@ public final class DrawerHomeChecks extends Instrumentation {
  void check(String n,boolean ok){if(!ok)throw new AssertionError(n);passed++;Bundle b=new Bundle();b.putString("stream","PASS "+n+"\n");sendStatus(0,b);}
  void ui(Runnable r){final Throwable[] e={null};runOnMainSync(()->{try{r.run();}catch(Throwable t){e[0]=t;}});if(e[0]!=null)throw new AssertionError(e[0]);}
  TvDialog page(){return (TvDialog)field(host.dialogs,"activeDialog");}
- GridLayout grid(){if(page()==null)return null;Object spec=field(page(),"spec");Object view=field(spec,"view");return view instanceof GridLayout?(GridLayout)view:null;}
- public void onCreate(Bundle b){super.onCreate(b);start();}
+ boolean capture;
+ GridLayout grid(){
+  if(page()==null)return null;
+  Object view=field(field(page(),"spec"),"view");
+  return view instanceof AllAppsPage?((AllAppsPage)view).grid:null;
+ }
+ public void onCreate(Bundle b){super.onCreate(b);capture=b!=null&&"true".equals(b.getString("screenshot"));start();}
+ void checkScaleSettings(){
+  android.content.SharedPreferences prefs=host.preferences;
+  boolean had=prefs.contains("focus_scale");
+  int before=prefs.getInt("focus_scale",16);
+  try{
+   for(int value:new int[]{0,30}){
+    prefs.edit().putInt("focus_scale",value).apply();
+    host.home.refreshAppearance();
+    DrawerCard first=(DrawerCard)grid().getChildAt(0);
+    check("drawer_follows_scale_setting_"+value,Math.abs(first.face.getScaleX()-(1+value/100f))<.001);
+   }
+  }finally{
+   android.content.SharedPreferences.Editor restore=prefs.edit();
+   if(had)restore.putInt("focus_scale",before);else restore.remove("focus_scale");
+   restore.apply();host.home.refreshAppearance();
+  }
+ }
+ void awaitScale(boolean pressed)throws Exception{
+  final boolean[] ready={false};
+  for(int i=0;i<100&&!ready[0];i++){
+   ui(()->{
+    DrawerCard card=(DrawerCard)grid().getChildAt(0);
+    float expected=Tile.zoom(host.home.cardFocusScale(),1,pressed?1:0);
+    ready[0]=Math.abs(card.face.getScaleX()-expected)<.0005f && Math.abs(card.face.getScaleY()-expected)<.0005f;
+   });
+   if(!ready[0])Thread.sleep(60);
+  }
+  check(pressed?"drawer_matches_desktop_press_scale":"drawer_matches_desktop_focus_scale",ready[0]);
+ }
  public void onStart(){Bundle result=new Bundle();try{
+ setInTouchMode(false);
  host=(MainActivity)startActivitySync(new Intent().setClassName("com.pilipala.tvhome","com.pilipala.tvhome.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));Thread.sleep(1500);
  ui(()->{host.exitMenus();host.drawer.show();});
- for(int i=0;i<100;i++){final boolean[] ready={false};ui(()->ready[0]=grid()!=null);if(ready[0])break;Thread.sleep(100);}
- ui(()->{GridLayout g=grid();check("drawer_grid_loaded",g!=null&&g.getChildCount()>0);check("drawer_has_five_columns",g.getColumnCount()==5);HashSet<Object> ids=new HashSet<>();boolean labels=true,focusable=true;for(int i=0;i<g.getChildCount();i++){TextView v=(TextView)g.getChildAt(i);labels&=v.getText().length()>0;focusable&=v.isFocusable();ids.add(v.getTag());}check("drawer_packages_unique",ids.size()==g.getChildCount());check("drawer_names_visible",labels);check("drawer_cells_focusable",focusable);check("drawer_first_cell_focuses",g.getChildAt(0).requestFocus());if(g.getChildCount()>1)check("drawer_right_navigation_points_to_next",g.getChildAt(0).getNextFocusRightId()==g.getChildAt(1).getId());else check("drawer_single_app_navigation",true);
- int artworkCount=0;
- for(int i=0;i<g.getChildCount();i++){
-  android.graphics.drawable.Drawable art=((TextView)g.getChildAt(i)).getCompoundDrawables()[1];
-  if(art==null)continue;
-  android.graphics.Bitmap bitmap=((android.graphics.drawable.BitmapDrawable)art).getBitmap();
-  if(bitmap.getWidth()*9!=bitmap.getHeight()*16)throw new AssertionError("drawer artwork aspect");
-  artworkCount++;
+ for(int i=0;i<100;i++){final boolean[] ready={false};ui(()->ready[0]=grid()!=null&&grid().getChildCount()>0&&grid().getChildAt(0).getWidth()>0);if(ready[0])break;Thread.sleep(100);}
+ ui(()->{
+  GridLayout g=grid();
+  check("drawer_grid_loaded",g!=null&&g.getChildCount()>0&&page().isFullscreen());
+  check("drawer_has_five_columns",g.getColumnCount()==5);
+  HashSet<Object> ids=new HashSet<>();boolean labels=true,focusable=true;int art=0;
+  for(int i=0;i<g.getChildCount();i++){
+   DrawerCard card=(DrawerCard)g.getChildAt(i);
+   labels&=card.caption.getText().length()>0;focusable&=card.isFocusable();ids.add(card.getTag());
+   if(card.face.getBackground() instanceof android.graphics.drawable.BitmapDrawable){
+    android.graphics.Bitmap bmp=((android.graphics.drawable.BitmapDrawable)card.face.getBackground()).getBitmap();
+    if(bmp.getWidth()*9!=bmp.getHeight()*16)throw new AssertionError("drawer artwork aspect");
+    art++;
+   }
+  }
+  check("drawer_packages_unique",ids.size()==g.getChildCount());
+  check("drawer_has_accessible_names",labels);
+  check("drawer_cells_focusable",focusable);
+  DrawerCard first=(DrawerCard)g.getChildAt(0);
+  check("drawer_first_cell_focuses",first.requestFocus());
+  check("drawer_directional_target",g.getChildCount()==1||first.getNextFocusRightId()==g.getChildAt(1).getId());
+  check("drawer_contains_wide_artwork",art>0);
+  check("drawer_rounds_actual_banner",first.face.getClipToOutline()&&DrawerCard.radius(first.face.getHeight())>=first.face.getHeight()*.23f);
+ });
+ awaitScale(false);
+ ui(this::checkScaleSettings);
+ if(capture){
+  android.app.UiAutomation automation=getUiAutomation();
+  android.graphics.Bitmap shot=null;
+  for(int i=0;i<6;i++){
+   Thread.sleep(450);
+   try(android.os.ParcelFileDescriptor.AutoCloseInputStream in=new android.os.ParcelFileDescriptor.AutoCloseInputStream(
+           automation.executeShellCommand("screencap -p"))){
+    shot=android.graphics.BitmapFactory.decodeStream(in);
+   }
+   if(shot!=null && android.graphics.Color.rgb(0,0,0)!=shot.getPixel(shot.getWidth()/2,shot.getHeight()/2))break;
+   if(shot!=null)shot.recycle();
+   shot=null;
+  }
+  if(shot==null)throw new AssertionError("No rendered drawer screenshot");
+  try(java.io.FileOutputStream out=new java.io.FileOutputStream(new java.io.File(host.getExternalFilesDir(null),"drawer-check.png"))){
+   shot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out);
+  }finally{shot.recycle();}
  }
- check("drawer_contains_wide_artwork",artworkCount>0);
+ ui(()->((DrawerCard)grid().getChildAt(0)).setPressed(true));
+ awaitScale(true);
+ ui(()->((DrawerCard)grid().getChildAt(0)).setPressed(false));
+ final int[] total={0};ui(()->total[0]=grid().getChildCount());
+ if(total[0]>1){
+  sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
+  ui(()->check("remote_right_moves_to_next_banner",grid().getChildAt(1).isFocused()));
+ }
+ if(total[0]>6){
+  sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
+  ui(()->check("remote_down_keeps_column",grid().getChildAt(6).isFocused()));
+  sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP);
+  ui(()->check("remote_up_returns_to_column",grid().getChildAt(1).isFocused()));
+ }
+ ui(()->{
+  DrawerCard first=(DrawerCard)grid().getChildAt(0);
+  android.graphics.Bitmap sample=android.graphics.Bitmap.createBitmap(first.face.getWidth(),first.face.getHeight(),android.graphics.Bitmap.Config.ARGB_8888);
+  first.face.getBackground().draw(new android.graphics.Canvas(sample));
+  check("drawer_artwork_pixels_follow_rounded_outline",android.graphics.Color.alpha(sample.getPixel(1,1))==0);
+  sample.recycle();
+  if(grid().getChildCount()>1){
+   View next=first.focusSearch(View.FOCUS_RIGHT);
+   check("drawer_focus_moves_right",next==grid().getChildAt(1)&&next.requestFocus());
+   next.performLongClick();
+   check("drawer_long_press_opens_management",!host.isPage("all_apps"));
+   host.panelWindow().onBackPressed();
+   check("drawer_returns_to_managed_app",host.isPage("all_apps")&&next.isFocused());
+  }
  host.panelWindow().onBackPressed();check("drawer_back_skips_loading_page",!host.isPage("all_apps"));
  Map<String,?> before=SystemIntegration.prefs(host).getAll();int alias=host.getPackageManager().getComponentEnabledSetting(new ComponentName(host,"com.pilipala.tvhome.HomeActivity"));host.defaultHome.show();check("simple_home_page_opens",host.isPage("default_home"));check("opening_home_help_does_not_change_settings",before.equals(SystemIntegration.prefs(host).getAll())&&alias==host.getPackageManager().getComponentEnabledSetting(new ComponentName(host,"com.pilipala.tvhome.HomeActivity")));host.defaultHome.help();check("blocked_home_has_plain_help",host.isPage("default_home_help"));host.panelWindow().onBackPressed();check("home_help_back_restores_parent",host.isPage("default_home"));host.exitMenus();
  host.home.row=-1;host.home.headerMenu.collapseToBrand();check("header_starts_collapsed",!host.home.headerMenu.isExpanded());host.home.onKeyUp(23,new KeyEvent(1,23));check("header_expands_on_confirm",host.home.headerMenu.isExpanded()&&host.home.headerMenu.selected()==HomeHeaderMenu.SLOT_SETTINGS);host.home.onKeyDown(22,new KeyEvent(0,22));host.home.onKeyDown(22,new KeyEvent(0,22));host.home.onKeyDown(22,new KeyEvent(0,22));check("header_navigates_to_app_manager",host.home.headerMenu.selected()==HomeHeaderMenu.SLOT_APP_MANAGER);host.home.onKeyUp(23,new KeyEvent(1,23));check("header_opens_app_manager_and_collapses",host.isPage("app_manager")&&!host.home.headerMenu.isExpanded());host.exitMenus();
  });Thread.sleep(400);ui(()->check("closed_drawer_does_not_reopen_after_load",!host.isPage("all_apps")));
- result.putString("stream","OK 15 drawer/home checks\n");
+ result.putString("stream","OK "+passed+" drawer/home checks\n");
  }catch(Throwable e){result.putString("stream","FAIL "+e+"\n");}finally{if(host!=null)ui(()->host.exitMenus());}finish(-1,result);}
 }

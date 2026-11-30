@@ -19,10 +19,15 @@ final class MotionScrollView extends ScrollView {
     private int fadeHeight;
     private int fadeColor = 0xFF171B23;
     private LinearGradient topFade,bottomFade;
+    private final boolean drawEdgeFades;
     MotionScrollView(Context context){
+        this(context,28,true);
+    }
+    MotionScrollView(Context context,float frequency,boolean drawEdgeFades){
         super(context);
+        this.drawEdgeFades=drawEdgeFades;
         setSmoothScrollingEnabled(false);
-        motion=new UiMotion(this,0,28,v->scrollTo(0,Math.round(v)));
+        motion=new UiMotion(this,0,frequency,v->scrollTo(0,Math.round(v)));
     }
     void setFadeColor(int color){
         if(fadeColor!=color){
@@ -36,7 +41,11 @@ final class MotionScrollView extends ScrollView {
         scrollTo(0,0);
     }
     private void follow(int before,int target){
-        if(before==target)return;
+        if(before==target){
+            // A reversal can select a still-visible row while the old target is in flight.
+            if(Math.abs(motion.spring.target-before)>1)motion.snap(before);
+            return;
+        }
         scrollTo(0,before);
         if(Math.abs(motion.spring.value-before)>1)motion.snap(before);
         motion.to(target);
@@ -61,6 +70,7 @@ final class MotionScrollView extends ScrollView {
     }
     @Override protected void dispatchDraw(Canvas canvas){
         super.dispatchDraw(canvas);
+        if(!drawEdgeFades)return;
         int h=getHeight(),y=getScrollY();
         float fade=18*getResources().getDisplayMetrics().density;
         if(fadeHeight!=h){

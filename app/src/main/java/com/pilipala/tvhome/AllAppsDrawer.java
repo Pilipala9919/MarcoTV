@@ -6,15 +6,13 @@ import android.content.*;
 import android.content.pm.*;
 import android.graphics.*;
 import android.graphics.drawable.*;
-import android.view.*;
-import android.widget.*;
 import java.text.Collator;
 import java.util.*;
 
 /** Launchable application grid, independent of desktop visibility and add-to-home. */
 final class AllAppsDrawer {
     final MainActivity host;
-    int generation;
+    volatile int generation;
     AllAppsDrawer(MainActivity h){
         host=h;
     }
@@ -24,14 +22,24 @@ final class AllAppsDrawer {
         ResolveInfo resolve;
         Bitmap artwork;
     }
-    int dp(int n){
-        return Math.round(n*host.getResources().getDisplayMetrics().density);
+    private AllAppsPage page;
+    void appearanceChanged(){
+        if(page!=null)page.syncFocusedCard();
+    }
+    void wallpaperChanged(){
+        if(page!=null)page.invalidate();
     }
     void show(){
         final int request=++generation;
-        host.showDialog(new TvDialog.Builder(host).setPageId("all_apps").centered().setTitle("全部应用").setMessage("正在读取应用…")
-                .setNegativeButton("返回",null).create());
+        AllAppsPage next=new AllAppsPage(host);
+        page=next;
+        TvDialog dialog=new TvDialog.Builder(host).setPageId("all_apps").fullscreen().setView(next).create();
+        dialog.onLeave(()->{
+            if(page==next){page=null;generation++;}
+        });
+        host.showDialog(dialog);
         final int epoch=host.menuEpoch;
+        final int screenWidth=host.getResources().getDisplayMetrics().widthPixels;
         host.loader.execute(()->{
             ArrayList<Entry> entries=new ArrayList<>();
             HashSet<String> seen=new HashSet<>();
@@ -51,7 +59,12 @@ final class AllAppsDrawer {
                 }
                 Collator order=Collator.getInstance(Locale.CHINA);
                 Collections.sort(entries,(a,b)->order.compare(a.label,b.label));
-                int thumbWidth=ArtworkCache.lean(host)?128:192;
+                // Bound the whole catalog, while giving full-width focused banners a sharper source.
+                boolean lean=ArtworkCache.lean(host);
+                int budget=lean?3*1024*1024:12*1024*1024;
+                int byCount=(int)Math.sqrt(budget/(Math.max(1,entries.size())*2.25));
+                int desired=Math.min(screenWidth/AllAppsPage.COLUMNS,lean?160:384);
+                int thumbWidth=Math.max(64,Math.min(desired,byCount)/16*16);
                 int thumbHeight=thumbWidth*9/16;
                 for(int i=0;i<entries.size();i++){
                     if(request!=generation||epoch!=host.menuEpoch||host.isDestroyed())break;
@@ -74,18 +87,16 @@ final class AllAppsDrawer {
             }catch(RuntimeException failure){
                 recycle(entries);
                 host.handler.post(()->{
-                    if(request==generation&&epoch==host.menuEpoch&&host.isPage("all_apps"))host.showDialog(new TvDialog.Builder(host)
-                            .setPageId("all_apps").centered().setTitle("全部应用").setMessage("读取失败，请返回后重新打开。")
-                            .setNegativeButton("返回",null).create());
+                    if(request==generation && page==next && !host.isDestroyed())next.failed();
                 });
                 return;
             }
             host.handler.post(()->{
-                if(request!=generation||host.isDestroyed()||epoch!=host.menuEpoch||!host.isPage("all_apps")){
+                if(request!=generation||host.isDestroyed()||epoch!=host.menuEpoch||page!=next){
                     recycle(entries);
                     return;
                 }
-                present(entries);
+                next.loaded(entries);
             });
         });
     }
@@ -94,76 +105,5 @@ final class AllAppsDrawer {
             e.artwork.recycle();
             e.artwork=null;
         }
-    }
-    void present(ArrayList<Entry> entries){
-        GridLayout grid=new GridLayout(host);
-        grid.setColumnCount(5);
-        grid.setOrientation(GridLayout.HORIZONTAL);
-        grid.setFocusable(false);
-        int[] ids=new int[entries.size()];
-        for(int i=0;i<ids.length;i++)ids[i]=View.generateViewId();
-        for(int i=0;i<entries.size();i++){
-            Entry e=entries.get(i);
-            TextView item=new TextView(host);
-            item.setId(ids[i]);
-            item.setTag(e.id);
-            item.setText(e.label);
-            item.setGravity(Gravity.CENTER);
-            item.setTextColor(0xFFE5EDF4);
-            item.setTextSize(13);
-            item.setIncludeFontPadding(false);
-            item.setLineSpacing(dp(1),1f);
-            item.setMaxLines(2);
-            item.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            item.setPadding(dp(6),dp(8),dp(6),dp(6));
-            item.setFocusable(true);
-            item.setClickable(true);
-            item.setContentDescription(e.label+"，确定打开，长按管理或卸载");
-            GradientDrawable bg=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xFF304657,0xFF202D3C});
-            bg.setCornerRadius(dp(14));
-            item.setBackground(bg);
-            if(e.artwork!=null){
-                Drawable icon=new BitmapDrawable(host.getResources(),e.artwork);
-                icon.setBounds(0,0,dp(96),dp(54));
-                item.setCompoundDrawables(null,icon,null,null);
-                item.setCompoundDrawablePadding(dp(6));
-            }
-            GridLayout.LayoutParams lp=new GridLayout.LayoutParams();
-            lp.width=0;
-            lp.height=dp(110);
-            lp.columnSpec=GridLayout.spec(i%5,1f);
-            lp.rowSpec=GridLayout.spec(i/5);
-            lp.setMargins(dp(4),dp(4),dp(4),dp(4));
-            grid.addView(item,lp);
-            if(i%5>0)item.setNextFocusLeftId(ids[i-1]);
-            if(i%5<4&&i+1<ids.length)item.setNextFocusRightId(ids[i+1]);
-            if(i>=5)item.setNextFocusUpId(ids[i-5]);
-            if(i+5<ids.length)item.setNextFocusDownId(ids[i+5]);
-            item.setOnFocusChangeListener((v,focus)->{
-                bg.setStroke(dp(2),focus?0xFFC4E9F0:Color.TRANSPARENT);
-                v.animate().scaleX(focus?1.04f:1).scaleY(focus?1.04f:1).setDuration(140).start();
-                if(focus)v.requestRectangleOnScreen(new Rect(0,0,v.getWidth(),v.getHeight()));
-            });
-            item.setOnClickListener(v->{
-                Tile tile=new Tile();
-                tile.id=e.id;
-                tile.label=e.label;
-                tile.intent=e.intent;
-                host.launch(tile);
-            });
-            item.setOnLongClickListener(v->{
-                host.navigator.managePackage(e.id,e.label,e.intent);
-                return true;
-            });
-        }
-        TvDialog dialog=new TvDialog.Builder(host).setPageId("all_apps").centered().setTitle("全部应用 · "+entries.size())
-                .setMessage(entries.isEmpty()?"没有找到可启动应用。可到添加应用查找其他入口。":"方向键选择 · 确定打开 · 长按管理/卸载或添加到桌面。包含已隐藏的应用，仅显示可启动入口。")
-                .setView(grid).setPositiveButton("应用管理与卸载",(d,w)->host.navigator.appManager())
-                .setNeutralButton("查找其他入口",(d,w)->host.library.show()).setNegativeButton("返回",null)
-                .create();
-        dialog.onLeave(()->{
-            if(!host.dialogs.hasPage("all_apps"))recycle(entries);
-        });
-        host.showDialog(dialog);
     }
 }

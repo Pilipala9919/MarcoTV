@@ -17,8 +17,13 @@ final class Tile {
     boolean banner, pinned;
     int tint;
     String glyph;
-    final MotionSpring emphasis = new MotionSpring(0, 22, 0.001f);
-    final MotionSpring press = new MotionSpring(0, 32, 0.001f);
+    static final float FOCUS_HZ = 22, PRESS_HZ = 32, ROW_HZ = 20;
+    static float zoom(float focusScale,float emphasis,float press){
+        return (1 + focusScale * emphasis) * (1 - .035f * press);
+    }
+    static float lift(float emphasis){return 16 * emphasis;}
+    final MotionSpring emphasis = new MotionSpring(0, FOCUS_HZ, 0.001f);
+    final MotionSpring press = new MotionSpring(0, PRESS_HZ, 0.001f);
     String displayLabel, coverLabel;
     float displayLabelWidth, coverLabelWidth;
     int customWidth;
@@ -89,7 +94,7 @@ final class HomeView extends View {
     private String lastPlaybackSource, clippedPlaybackSource = "";
     private final Matrix artworkMatrix = new Matrix();
     private final Paint artworkPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
-    private final MotionSpring section = new MotionSpring(0, 20, 0.001f);
+    private final MotionSpring section = new MotionSpring(0, Tile.ROW_HZ, 0.001f);
     private final Choreographer.FrameCallback motionFrame = this::advanceMotion;
     private boolean motionScheduled;
     private long lastFrameNanos;
@@ -361,8 +366,10 @@ final class HomeView extends View {
         focusScale = host.appearance().getInt("focus_scale", 16) / 100f;
         labelOpacity = host.appearance().getInt("label_opacity", host.preferences.getInt("label_mode", 0) == 1 ? 55 : 0) / 100f;
         surfaceStrength=Math.max(0,Math.min(100,host.appearance().getInt("card_surface",55)))/100f;
-        motionSpeed=260f/Math.max(120,Math.min(500,host.appearance().getInt("motion_duration",260)));
+        motionSpeed=UiMotion.speed(this);
+        if(host.drawer!=null)host.drawer.appearanceChanged();
     }
+    float cardFocusScale(){return focusScale;}
     void describeFocus() {
         if(host.recents!=null&&host.recents.visible){
             host.recents.describe();
@@ -1283,8 +1290,8 @@ final class HomeView extends View {
         if (x + baseWidth * 0.75f < -120 || x - baseWidth * 0.75f > 2040) return;
         float emphasis = clampedEmphasis(tile);
         float press = Math.max(0, Math.min(1, tile.press.value));
-        float zoom = (1 + focusScale * emphasis) * (1 - .035f * press);
-        float y = shelfY - 16 * emphasis;
+        float zoom = Tile.zoom(focusScale,emphasis,press);
+        float y = shelfY - Tile.lift(emphasis);
         float contentZoom = zoom * Math.min(1f, Math.min(baseWidth / 320f, baseHeight / 180f));
         float w = baseWidth * zoom, h = baseHeight * zoom;
         if ((emphasis < 0.002f || emphasis > 0.998f) && press < 0.002f) {

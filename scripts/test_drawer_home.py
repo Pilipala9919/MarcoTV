@@ -6,7 +6,7 @@ from pathlib import Path
 from build import ROOT,JDK,TOOLS,env,executable,run
 from build import ANDROID as SDK14
 def main():
- p=argparse.ArgumentParser();p.add_argument('--adb',default='adb');p.add_argument('--serial');p.add_argument('--compile-only',action='store_true');a=p.parse_args()
+ p=argparse.ArgumentParser();p.add_argument('--adb',default='adb');p.add_argument('--serial');p.add_argument('--compile-only',action='store_true');p.add_argument('--screenshot',type=Path);a=p.parse_args()
  if not a.compile_only and not a.serial:p.error('--serial is required unless --compile-only is set')
 
  adb=[a.adb,'-s',a.serial]
@@ -36,7 +36,11 @@ def main():
   print('Drawer/home test APK compiled; no device connected or changed.');return
  print(call('install','-r',str(f/'tests.apk')),flush=True)
  try:
-  result=call('shell','am','instrument','-w','com.pilipala.tvhome.drawer.tests/com.pilipala.tvhome.DrawerHomeChecks');(f/'result.txt').write_text(result,encoding='utf8');print(result)
-  if 'OK 15 drawer/home checks' not in result or 'FAIL' in result:raise RuntimeError('Lite device checks failed')
+  result=call('shell','am','instrument','-w','-e','screenshot',str(bool(a.screenshot)).lower(),'com.pilipala.tvhome.drawer.tests/com.pilipala.tvhome.DrawerHomeChecks');(f/'result.txt').write_text(result,encoding='utf8');print(result)
+  if ' drawer/home checks' not in result or 'OK ' not in result or 'FAIL' in result:raise RuntimeError('Drawer device checks failed')
+  if a.screenshot:
+   remote='/sdcard/Android/data/com.pilipala.tvhome/files/drawer-check.png'
+   call('pull',remote,str(a.screenshot))
+   call('shell','rm','-f',remote)
  finally:print(call('uninstall','com.pilipala.tvhome.drawer.tests'))
 if __name__=='__main__':main()

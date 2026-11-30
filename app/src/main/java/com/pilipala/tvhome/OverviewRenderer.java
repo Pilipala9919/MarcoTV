@@ -39,6 +39,10 @@ final class OverviewRenderer {
         if(stage!=null)stage.invalidateBackdrop();
     }
 
+    void drawGlassMask(Canvas canvas,Path mask,int width,int height){
+        overviewBackdrop.drawMask(canvas,mask,width,height);
+    }
+
     void drawBackdrop(Canvas canvas){
         overviewBackdrop.draw(canvas,view.wallpaper,view.getWidth(),view.getHeight());
     }

@@ -12,6 +12,7 @@ final class PreviewBackdrop {
     private int generation,width,height;
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private final RectF bounds=new RectF();
+    private final ColorFilter previewVeil=new PorterDuffColorFilter(0x980B121C,PorterDuff.Mode.SRC_ATOP);
     /** Can be prepared on the wallpaper worker before publication to the UI. */
     void prepare(Bitmap wallpaper,int viewWidth,int viewHeight){
         if(wallpaper==null||wallpaper.isRecycled()||viewWidth<=0||viewHeight<=0){
@@ -42,8 +43,7 @@ final class PreviewBackdrop {
                 blur(scratch,pixels,w,h,false);
             }
             blurred.setPixels(pixels,0,w,0,0,w,h);
-            // Pre-bake the dark veil into the tiny blur cache so every preview frame is a single drawBitmap.
-            small.drawColor(0x980B121C);
+            // The sheet uses the original wallpaper colors; the overview applies its veil at draw time.
             shader=new BitmapShader(blurred,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
         }
     }
@@ -56,7 +56,9 @@ final class PreviewBackdrop {
         bounds.set(0,0,viewWidth,viewHeight);
         paint.setShader(null);
         paint.setColor(Color.WHITE);
+        paint.setColorFilter(previewVeil);
         canvas.drawBitmap(blurred,null,bounds,paint);
+        paint.setColorFilter(null);
     }
     void drawMask(Canvas canvas,Path mask,int viewWidth,int viewHeight){
         paint.setStyle(Paint.Style.FILL);
