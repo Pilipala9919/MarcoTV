@@ -47,7 +47,12 @@ public final class DrawerHomeChecks extends Instrumentation {
  public void onStart(){Bundle result=new Bundle();try{
  setInTouchMode(false);
  host=(MainActivity)startActivitySync(new Intent().setClassName("com.pilipala.tvhome","com.pilipala.tvhome.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));Thread.sleep(1500);
- ui(()->{host.exitMenus();host.drawer.show();});
+ ui(()->{host.exitMenus();host.home.setIdle(false);host.home.row=-1;host.home.headerMenu.collapseToBrand();host.home.requestFocus();});
+ sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+ sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
+ ui(()->check("header_all_apps_focused",host.home.headerMenu.selected()==HomeHeaderMenu.SLOT_ALL_APPS));
+ sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+ ui(()->check("header_all_apps_opens_drawer",host.isPage("all_apps")&&!host.home.headerMenu.isExpanded()));
  for(int i=0;i<100;i++){final boolean[] ready={false};ui(()->ready[0]=grid()!=null&&grid().getChildCount()>0&&grid().getChildAt(0).getWidth()>0);if(ready[0])break;Thread.sleep(100);}
  ui(()->{
   GridLayout g=grid();
@@ -121,8 +126,9 @@ public final class DrawerHomeChecks extends Instrumentation {
    check("drawer_returns_to_managed_app",host.isPage("all_apps")&&next.isFocused());
   }
  host.panelWindow().onBackPressed();check("drawer_back_skips_loading_page",!host.isPage("all_apps"));
+ check("drawer_back_returns_to_brand",host.home.row==-1&&!host.home.headerMenu.isExpanded()&&host.home.headerMenu.selected()==HomeHeaderMenu.SLOT_BRAND);
  Map<String,?> before=SystemIntegration.prefs(host).getAll();int alias=host.getPackageManager().getComponentEnabledSetting(new ComponentName(host,"com.pilipala.tvhome.HomeActivity"));host.defaultHome.show();check("simple_home_page_opens",host.isPage("default_home"));check("opening_home_help_does_not_change_settings",before.equals(SystemIntegration.prefs(host).getAll())&&alias==host.getPackageManager().getComponentEnabledSetting(new ComponentName(host,"com.pilipala.tvhome.HomeActivity")));host.defaultHome.help();check("blocked_home_has_plain_help",host.isPage("default_home_help"));host.panelWindow().onBackPressed();check("home_help_back_restores_parent",host.isPage("default_home"));host.exitMenus();
- host.home.row=-1;host.home.headerMenu.collapseToBrand();check("header_starts_collapsed",!host.home.headerMenu.isExpanded());host.home.onKeyUp(23,new KeyEvent(1,23));check("header_expands_on_confirm",host.home.headerMenu.isExpanded()&&host.home.headerMenu.selected()==HomeHeaderMenu.SLOT_SETTINGS);host.home.onKeyDown(22,new KeyEvent(0,22));host.home.onKeyDown(22,new KeyEvent(0,22));host.home.onKeyDown(22,new KeyEvent(0,22));check("header_navigates_to_app_manager",host.home.headerMenu.selected()==HomeHeaderMenu.SLOT_APP_MANAGER);host.home.onKeyUp(23,new KeyEvent(1,23));check("header_opens_app_manager_and_collapses",host.isPage("app_manager")&&!host.home.headerMenu.isExpanded());host.exitMenus();
+ host.home.row=-1;host.home.headerMenu.collapseToBrand();check("header_starts_collapsed",!host.home.headerMenu.isExpanded());host.home.onKeyUp(23,new KeyEvent(1,23));check("header_expands_on_confirm",host.home.headerMenu.isExpanded()&&host.home.headerMenu.selected()==HomeHeaderMenu.SLOT_SETTINGS);host.home.onKeyDown(22,new KeyEvent(0,22));host.home.onKeyDown(22,new KeyEvent(0,22));host.home.onKeyDown(22,new KeyEvent(0,22));host.home.onKeyDown(22,new KeyEvent(0,22));check("header_navigates_to_app_manager",host.home.headerMenu.selected()==HomeHeaderMenu.SLOT_APP_MANAGER);host.home.onKeyUp(23,new KeyEvent(1,23));check("header_opens_app_manager_and_collapses",host.isPage("app_manager")&&!host.home.headerMenu.isExpanded());host.exitMenus();
  });Thread.sleep(400);ui(()->check("closed_drawer_does_not_reopen_after_load",!host.isPage("all_apps")));
  result.putString("stream","OK "+passed+" drawer/home checks\n");
  }catch(Throwable e){result.putString("stream","FAIL "+e+"\n");}finally{if(host!=null)ui(()->host.exitMenus());}finish(-1,result);}

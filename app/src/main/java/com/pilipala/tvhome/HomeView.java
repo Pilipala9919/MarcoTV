@@ -135,13 +135,7 @@ final class HomeView extends View {
     private final MotionSpring entrance=new MotionSpring(1,15,.001f);
     private final MotionSpring edge=new MotionSpring(0,20,.001f);
     private final MotionSpring headerMenuExpand=new MotionSpring(0,22,.001f);
-    private final MotionSpring[] headerFocus={
-        new MotionSpring(0,20,.001f),
-        new MotionSpring(0,20,.001f),
-        new MotionSpring(0,20,.001f),
-        new MotionSpring(0,20,.001f),
-        new MotionSpring(0,20,.001f)
-    };
+    private final MotionSpring[] headerFocus=new MotionSpring[HomeHeaderMenu.LEFT_SLOT_COUNT];
     private final Paint magicPaint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.DITHER_FLAG);
     private boolean edgeOpen;
     private int edgeSelected;
@@ -201,8 +195,8 @@ final class HomeView extends View {
         headerCollapsedRight=headerContentRight[0]+HEADER_PILL_PAD_X;
         headerDividerX=Math.round(headerCollapsedRight+14f);
 
-        // Slots 1..4: 桌面设置, Marco互联, MagicDesktop, 应用管理
-        float[] iconHalf={15f,20f,18f,14f};
+        // Settings, all apps, phone, personalization, app management.
+        float[] iconHalf={15f,14f,20f,18f,14f};
         float cursor=headerDividerX+28f;
         paint.setTypeface(normal);
         paint.setTextSize(23);
@@ -357,6 +351,7 @@ final class HomeView extends View {
         // Keep the window GPU renderer, without caching the entire animated screen
         // in an extra hardware layer on memory-constrained television GPUs.
         setLayerType(View.LAYER_TYPE_NONE, null);
+        for(int i=0;i<headerFocus.length;i++)headerFocus[i]=new MotionSpring(0,20,.001f);
         measureHeader();
         refreshAppearance();
     }
@@ -679,12 +674,14 @@ final class HomeView extends View {
                     float ix = headerIconX[i], tx = headerTextX[i];
                     if (i == HomeHeaderMenu.SLOT_SETTINGS) {
                         gearIcon(canvas, ix, 113, color, focus);
+                    } else if (i == HomeHeaderMenu.SLOT_ALL_APPS) {
+                        allAppsIcon(canvas, ix, 113, color, focus);
                     } else if (i == HomeHeaderMenu.SLOT_CONNECT) {
                         connectIcon(canvas, ix, 112, color, focus);
                     } else if (i == HomeHeaderMenu.SLOT_MAGIC) {
                         magicIcon(canvas, ix, 112, color, focus);
                     } else {
-                        allAppsIcon(canvas, ix, 113, color, focus);
+                        appManagerIcon(canvas, ix, 113, color, focus);
                     }
                     text(canvas, HomeHeaderMenu.EXPANDED_LABELS[i - 1], tx, labelBaseline, 23, normal, color, Paint.Align.LEFT);
                 }
@@ -1043,6 +1040,17 @@ final class HomeView extends View {
         rect.set(9.5f,10.8f,15.5f,12.4f);
         canvas.drawRoundRect(rect,1f,1f,paint);
         canvas.restore();
+    }
+    private void appManagerIcon(Canvas canvas,float x,float y,int color,float focus){
+        paint.setStyle(Paint.Style.FILL);
+        paint.setShader(null);
+        paint.setColor(color);
+        float half=13+clamp01(focus);
+        for(int i=-1;i<=1;i++){
+            float cy=y+i*9;
+            canvas.drawCircle(x-half+2,cy,2.2f,paint);
+            canvas.drawRoundRect(x-half+9,cy-1.5f,x+half,cy+1.5f,1.5f,1.5f,paint);
+        }
     }
     private void allAppsIcon(Canvas canvas,float x,float y,int color,float focus){
         float f=clamp01(focus);
@@ -1484,6 +1492,9 @@ final class HomeView extends View {
                 break;
             case OPEN_MAGIC_DESKTOP:
                 host.navigator.personalization("cards");
+                break;
+            case OPEN_ALL_APPS:
+                host.drawer.show();
                 break;
             case OPEN_APP_MANAGER:
                 host.navigator.appManager();
