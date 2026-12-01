@@ -66,6 +66,14 @@ final class PhoneManager implements PhoneHttp.Handler {
         host=h;
         for(String g:BackupStore.GROUPS)host.getSharedPreferences(g,0).registerOnSharedPreferenceChangeListener(changed);
     }
+    int receivePercent(){return server==null?-1:server.receivePercent;}
+    boolean receiveFailed(){return server!=null&&server.recentFileFailure();}
+    boolean paired(){return active()&&approved;}
+    boolean awaitingConfirmation(){return active()&&!approved&&!nonce.isEmpty();}
+    void showControlAuthorization(){
+        if(!active()||approved)show();
+        else qr(0);
+    }
     boolean active(){
         return !closed;
     }
@@ -416,6 +424,7 @@ final class PhoneManager implements PhoneHttp.Handler {
                 PhoneHttp.Response invalid=check(r);
                 if(invalid!=null)return invalid;
                 File saved=PhoneInbox.save(inboxDir(),name,r.body);
+                host.controlCenter.receivedFile();
                 if(host.foreground)host.toast("已接收 "+saved.getName());
                 if(host.isPage("phone_files"))showInbox();
                 return json(new JSONObject().put("name",saved.getName()).put("size",saved.length()));

@@ -1,0 +1,17 @@
+{
+  "version": "0.22.2-rc.1",
+  "version_code": 49,
+  "date": "2026-12-01",
+  "release_channel": "local-candidate",
+  "published": false,
+  "apk_sha256": "a641aa74b09166f16128a5ce06f616509da81f90d28845ab73fac3b03cb0bf94",
+  "restricted_apk_sha256": "ad06e74cb7596778c99e7e5e771a3c40123fa4e5de7d8191367ccc98145a9f25",
+  "signer_sha256": "484874b8ec541bfb73f10bb584e8f814cb81ba08ec0926cebe4aa94f407c74c9",
+  "device_testing": "Physical television not tested for this build.",
+  "offline_suites_passed": 19,
+  "emulator": {
+    "sdk": 23,
+    "edition": "standard",
+    "drawer_and_home_checks_passed": 51
+  }
+}

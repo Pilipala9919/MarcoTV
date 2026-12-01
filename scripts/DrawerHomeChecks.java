@@ -134,6 +134,54 @@ public final class DrawerHomeChecks extends Instrumentation {
    ui(()->{host.cards.toggle("hidden",pkg[0],hidden);host.loadApplications();});
   }
  }
+ void saveScreen(String filename) throws Exception {
+  android.app.UiAutomation automation=getUiAutomation();
+  android.graphics.Bitmap shot=null;
+  for(int i=0;i<6;i++){
+   Thread.sleep(450);
+   try(android.os.ParcelFileDescriptor.AutoCloseInputStream in=new android.os.ParcelFileDescriptor.AutoCloseInputStream(
+           automation.executeShellCommand("screencap -p"))){
+    shot=android.graphics.BitmapFactory.decodeStream(in);
+   }
+   if(shot!=null && android.graphics.Color.rgb(0,0,0)!=shot.getPixel(shot.getWidth()/2,shot.getHeight()/2))break;
+   if(shot!=null)shot.recycle();
+   shot=null;
+  }
+  if(shot==null)throw new AssertionError("No rendered screenshot for "+filename+"");
+  try(java.io.FileOutputStream out=new java.io.FileOutputStream(new java.io.File(host.getExternalFilesDir(null),filename))){
+   shot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out);
+  }finally{shot.recycle();}
+ }
+ void waitForHomeWindow() throws Exception {
+  for(int i=0;i<150;i++){
+   final boolean[] ready={false};
+   ui(()->ready[0]=host.hasWindowFocus()&&host.home.isFocused()&&!host.panelWindow().isAnimatingClose());
+   if(ready[0])return;
+   Thread.sleep(100);
+  }
+  throw new AssertionError("Desktop did not regain window focus");
+ }
+ void checkControlCenter() throws Exception {
+  ui(()->{host.exitMenus();host.home.setIdle(false);host.home.row=-1;host.home.headerMenu.collapseToBrand();host.home.requestFocus();});
+  waitForHomeWindow();
+  sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
+  sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+  Thread.sleep(600);
+  ui(()->check("clock_button_opens_control_center",host.isPage("control_center")));
+  if(capture)saveScreen("control-center.png");
+  sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+  ui(()->check("control_center_opens_device_wifi",host.isPage("wifi_popover")||host.isPage("网络与 Wi-Fi")));
+  sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);Thread.sleep(300);
+  ui(()->{
+   check("wifi_back_restores_control_center",host.isPage("control_center"));
+   ControlCenter.Sheet sheet=(ControlCenter.Sheet)field(field(page(),"spec"),"view");
+   check("wifi_entry_retains_focus",sheet.wifi.isFocused());
+  });
+  sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
+  ui(()->check("focus_moves_to_control_slider",page().getCurrentFocus() instanceof SeekBar));
+  sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);Thread.sleep(400);
+  ui(()->check("control_center_returns_to_clock",!host.dialogs.open()&&host.home.headerMenu.selected()==HomeHeaderMenu.SLOT_WIFI));
+ }
  public void onStart(){Bundle result=new Bundle();try{
  setInTouchMode(false);
  host=(MainActivity)startActivitySync(new Intent().setClassName("com.pilipala.tvhome","com.pilipala.tvhome.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));Thread.sleep(1500);
@@ -143,6 +191,7 @@ public final class DrawerHomeChecks extends Instrumentation {
   Thread.sleep(100);
  }
  ui(()->{host.exitMenus();host.home.setIdle(false);host.home.row=-1;host.home.headerMenu.collapseToBrand();host.home.requestFocus();});
+ waitForHomeWindow();
  sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
  sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
  ui(()->check("header_all_apps_focused",host.home.headerMenu.selected()==HomeHeaderMenu.SLOT_ALL_APPS));
@@ -174,24 +223,7 @@ public final class DrawerHomeChecks extends Instrumentation {
  });
  awaitScale(false);
  ui(this::checkScaleSettings);
- if(capture){
-  android.app.UiAutomation automation=getUiAutomation();
-  android.graphics.Bitmap shot=null;
-  for(int i=0;i<6;i++){
-   Thread.sleep(450);
-   try(android.os.ParcelFileDescriptor.AutoCloseInputStream in=new android.os.ParcelFileDescriptor.AutoCloseInputStream(
-           automation.executeShellCommand("screencap -p"))){
-    shot=android.graphics.BitmapFactory.decodeStream(in);
-   }
-   if(shot!=null && android.graphics.Color.rgb(0,0,0)!=shot.getPixel(shot.getWidth()/2,shot.getHeight()/2))break;
-   if(shot!=null)shot.recycle();
-   shot=null;
-  }
-  if(shot==null)throw new AssertionError("No rendered drawer screenshot");
-  try(java.io.FileOutputStream out=new java.io.FileOutputStream(new java.io.File(host.getExternalFilesDir(null),"drawer-check.png"))){
-   shot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out);
-  }finally{shot.recycle();}
- }
+ if(capture)saveScreen("drawer-check.png");
  ui(()->((DrawerCard)grid().getChildAt(0)).setPressed(true));
  awaitScale(true);
  ui(()->((DrawerCard)grid().getChildAt(0)).setPressed(false));
@@ -226,6 +258,7 @@ public final class DrawerHomeChecks extends Instrumentation {
  Map<String,?> before=SystemIntegration.prefs(host).getAll();int alias=host.getPackageManager().getComponentEnabledSetting(new ComponentName(host,"com.pilipala.tvhome.HomeActivity"));host.defaultHome.show();check("simple_home_page_opens",host.isPage("default_home"));check("opening_home_help_does_not_change_settings",before.equals(SystemIntegration.prefs(host).getAll())&&alias==host.getPackageManager().getComponentEnabledSetting(new ComponentName(host,"com.pilipala.tvhome.HomeActivity")));host.defaultHome.help();check("blocked_home_has_plain_help",host.isPage("default_home_help"));host.panelWindow().onBackPressed();check("home_help_back_restores_parent",host.isPage("default_home"));host.exitMenus();
  host.home.row=-1;host.home.headerMenu.collapseToBrand();check("header_starts_collapsed",!host.home.headerMenu.isExpanded());host.home.onKeyUp(23,new KeyEvent(1,23));check("header_expands_on_confirm",host.home.headerMenu.isExpanded()&&host.home.headerMenu.selected()==HomeHeaderMenu.SLOT_SETTINGS);host.home.onKeyDown(22,new KeyEvent(0,22));host.home.onKeyUp(23,new KeyEvent(1,23));check("header_reopens_unified_drawer",host.isPage("all_apps")&&!host.home.headerMenu.isExpanded());host.exitMenus();
  });Thread.sleep(400);ui(()->check("closed_drawer_does_not_reopen_after_load",!host.isPage("all_apps")));
+ checkControlCenter();
  result.putString("stream","OK "+passed+" drawer/home checks\n");
  }catch(Throwable e){result.putString("stream","FAIL "+e+"\n");}finally{if(host!=null)ui(()->host.exitMenus());}finish(-1,result);}
 }

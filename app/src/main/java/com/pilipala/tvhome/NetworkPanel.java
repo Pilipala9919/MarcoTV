@@ -80,6 +80,7 @@ final class NetworkPanel {
         Toast.makeText(activity, text, Toast.LENGTH_LONG).show();
     }
     private void present(TvDialog dialog) {
+        if(activity.dialogs.hasPage("control_center"))dialog.useControlGlass();
         if (visible != null && visible.isShowing()) visible.dismiss();
         visible=dialog;
         host.show(dialog);

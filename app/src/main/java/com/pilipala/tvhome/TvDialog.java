@@ -250,7 +250,11 @@ final class TvDialog extends Dialog {
     boolean isFullscreen(){
         return spec.fullscreen;
     }
+    private boolean controlGlass;
+    void useControlGlass(){controlGlass=true;}
+    boolean hasControlGlass(){return controlGlass;}
     int networkHeight(){
+        if(spec.view instanceof ControlCenter.Sheet)return ControlCenter.Sheet.HEIGHT;
         return Math.min(350,94+(spec.items==null?0:spec.items.length)*43);
     }
     void setBackAction(Runnable action){
@@ -281,11 +285,17 @@ final class TvDialog extends Dialog {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
-        panel = new LinearLayout(getContext());
+        panel = controlGlass?new ControlGlassPanel((MainActivity)spec.activity):new LinearLayout(getContext());
         panel.setOrientation(LinearLayout.VERTICAL);
         // Let the window renderer update scrolling rows without a panel-sized software cache.
         panel.setLayerType(View.LAYER_TYPE_NONE, null);
         panel.setClickable(true);
+        if (spec.view instanceof ControlCenter.Sheet) {
+            panel.addView(spec.view,new LinearLayout.LayoutParams(-1,-1));
+            choices.add(spec.view);
+            setContentView(panel);
+            return;
+        }
         if (spec.fullscreen) {
             panel.setPadding(0, 0, 0, 0);
             panel.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
@@ -306,22 +316,22 @@ final class TvDialog extends Dialog {
             return;
         }
         boolean preview=spec.preview!=null;
-        panel.setPadding(dp(spec.network?14:preview?14:22), dp(spec.network?14:preview?12:20), dp(spec.network?14:preview?14:22), dp(spec.network?10:preview?12:16));
+        panel.setPadding(dp(controlGlass?15:spec.network?14:preview?14:22), dp(spec.network?14:preview?12:20), dp(spec.network?14:preview?14:22), dp(spec.network?10:preview?12:16));
         GradientDrawable bg = background(0xFF171B23, dp(22));
         bg.setStroke(dp(1), 0x22FFFFFF);
-        panel.setBackground(bg);
+        if(!controlGlass)panel.setBackground(bg);
         TextView brand = text("M A R C O T V", 10, 0xFF8390A3);
         brand.setLetterSpacing(.12f);
-        if(!preview&&!spec.network)panel.addView(brand);
-        TextView title = text(spec.title, preview||spec.network?18:22, Color.WHITE);
+        if(!preview&&!spec.network&&!controlGlass)panel.addView(brand);
+        TextView title = text(spec.title, controlGlass?20:preview||spec.network?18:22, Color.WHITE);
         title.setTypeface(Typeface.create("sans-serif-medium", 0));
         title.setMaxLines(2);
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         title.setLineSpacing(dp(2), 1f);
-        title.setPadding(dp(spec.network?6:0), dp(preview||spec.network?0:6), 0, dp(preview||spec.network?6:12));
+        title.setPadding(dp(spec.network&&!controlGlass?6:0), dp(preview||spec.network?0:6), 0, dp(preview||spec.network?6:12));
         panel.addView(title);
         MotionScrollView scroll = new MotionScrollView(getContext());
-        scroll.setFadeColor(0xFF171B23);
+        scroll.setFadeColor(controlGlass?Color.TRANSPARENT:0xFF171B23);
         scroll.setFillViewport(false);
         scroll.setClipToPadding(true);
         scroll.setVerticalScrollBarEnabled(false);
@@ -539,7 +549,7 @@ final class TvDialog extends Dialog {
         return p;
     }
     private TextView row(String value, boolean checked) {
-        final int restBg = checked ? 0xFF25354A : 0xFF222733;
+        final int restBg = controlGlass ? 0x454F6679 : checked ? 0xFF25354A : 0xFF222733;
         final int restText = checked ? 0xFF8CCBFF : 0xFFE8EEF5;
         final int focusedText = checked ? 0xFF0A5FD1 : 0xFF101318;
         TextView t = text(value, 16, restText);
@@ -562,7 +572,7 @@ final class TvDialog extends Dialog {
             }
             return true;
         });
-        final GradientDrawable fill=background(restBg,dp(12));
+        final GradientDrawable fill=background(restBg,dp(controlGlass?15:12));
         if(checked)fill.setStroke(dp(1),0x405AC8FA);
         t.setBackground(fill);
         UiMotion focusMotion=new UiMotion(t,0,32,progress->{

@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "edition": "standard",
-  "versionCode": 48,
-  "versionName": "0.22.1",
+  "versionCode": 51,
+  "versionName": "0.22.2",
   "minSdk": 23,
-  "size": 1674115,
-  "sha256": "e51d8ea1786cbdc672ff74f8c20116251e194cf9bc95173917d1e16e8b9eb0ea",
-  "url": "https://github.com/Pilipala9919/MarcoTV/releases/download/v0.22.1/MarcoTV-0.22.1.apk",
+  "size": 1823173,
+  "sha256": "f9b25898bee67a2527e6d2ed365a50e555d44f05a8c92e6ef37fc1ff285000cb",
+  "url": "https://github.com/Pilipala9919/MarcoTV/releases/download/v0.22.2/MarcoTV-0.22.2.apk",
   "prerelease": false,
-  "notes": "Marco TV 0.22.1 · Pilipala\n\n- 恢复首页左上角可折叠顶栏菜单并与 0.22.0 亮壁纸自适应联动：默认仅展示左上角 `MarcoTV >` 紧凑徽标，按确认展开「设置 / Marco 互联 / Magic Desktop / 应用管理」，并继承 `DesktopContrast` 亮壁纸深浅自适应对比、时间配色自定义与桌面天气。\n- 修复设置页与弹窗四周漏出下层桌面内容问题（Issue #5）：引入 `PanelWindowTheme`（全屏、透明系统窗框与 `windowIsFloating=false`）及 `PanelWindow` 全屏装饰垫底与祖先内边距清零。\n- 统一默认桌面守护模式与小米蓝牙遥控器音量长按兼容：默认采用原桌面窗口回拉（不默认拦截全局按键），集成 TaskBridge v3 音量辅助、5 秒让路兼容、首次启动官方免费声明与设置页联系作者入口。\n- 整合海信 JUOS / OEM 桌面回拉增强与动态壁纸降级恢复：引入 `HomeWindowPullPolicy` 0 ms 前沿拉回与跨源去重、2500 ms 长按安全超时恢复、`LiveWallpaperPolicy` 与 SurfaceView 降级监护，以及反馈弹窗平滑切换。\n\nAndroid 6.0+ 完整版。全部 19 套离线验证、网页向导 72 项路由校验与 7 个真机测试 APK 编译守卫已通过；并在小米 `MiTV-ASTP0`（Android 9，22.8.30.1385）完成官方正式签名覆盖安装、14 项抽屉与折叠顶栏真机检查、93 项界面全屏外观真机检查与实机截图核验（确认左上角默认收起、设置页全屏无露边）；其他品牌与受限版固件仍待实测。\n\n受限系统兼容 APK（MarcoTV-0.22.1-Restricted.apk）移除 HOME 声明，不加入普通版自动更新。Android 4.0–5.x 老电视请使用独立分支 Marco TV Lite 0.4.0。安装助手保持 1.0.1（安装后可在桌面在线升级至 0.22.1）。\n\n诊断记录保存在本机，自动反馈默认关闭。本软件免费开源。如果你付费购买了本软件，请尽快向购买平台申请退款。\n"
+  "notes": "- 时钟旁新增控制中心，提供 Wi-Fi、媒体音量、桌面亮度、互联授权和电视设置。Wi-Fi 子页沿用玻璃样式，底部按钮聚焦时完整显示。桌面亮度调节 Marco TV 的画面。\n- 首页左上角展开后可打开「全部应用」。磨砂玻璃抽屉支持宽幅应用图标，长按可管理或卸载。\n- Marco 互联支持已授权手机扫码发送 APK、ZIP 等文件，电视上可查看、另存或打开收到的文件。另修复 Android 6 上部分壁纸传输失败。\n- 兼容模式在已有原厂桌面前台证据时尝试恢复重启后的桌面。效果取决于电视固件。\n\n适用于 Android 6.0 及以上。控制中心和 Wi-Fi 入口已在小米 MiTV-ASTP0（Android 9）上验证。受限系统版适用于拦截第三方 HOME 声明的设备，请按对应版本安装。Lite 版与安装助手沿用现有版本。\n"
 }

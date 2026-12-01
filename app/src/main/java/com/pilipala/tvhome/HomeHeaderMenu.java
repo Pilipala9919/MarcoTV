@@ -142,7 +142,7 @@ final class HomeHeaderMenu {
     }
 
     String describeSelected() {
-        if (selected == SLOT_WIFI) return "网络与 Wi-Fi";
+        if (selected == SLOT_WIFI) return "控制中心";
         if (selected == SLOT_BRAND) return expanded ? "MarcoTV，按确定收起菜单" : "MarcoTV，按确定展开菜单";
         if (selected == SLOT_SETTINGS) return "桌面设置";
         if (selected == SLOT_ALL_APPS) return "全部应用";

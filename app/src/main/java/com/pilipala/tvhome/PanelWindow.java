@@ -179,7 +179,7 @@ final class PanelWindow extends Dialog {
         activeContent=content;
         boolean fullscreen=page.isFullscreen();
         boolean inSettings=fullscreen||host.dialogs.hasPage("main");
-        boolean floatingNetwork=network&&!inSettings;
+        boolean floatingNetwork=(network||page.hasControlGlass())&&!inSettings;
         if(preview||floatingNetwork){
             shade.to(0);
         }else if(inSettings){
@@ -210,7 +210,7 @@ final class PanelWindow extends Dialog {
             p.rightMargin=0;
         }else{
             p=new FrameLayout.LayoutParams(Math.min(dp(page.isPersonalization()?276:preview?276:centered?800:floatingNetwork?300:360),
-                    width-dp(48)),Math.min(dp(page.isPersonalization()?516:preview?252:centered?476:floatingNetwork?page.networkHeight():516),height-dp(24)));
+                    width-dp(48)),Math.min(dp(page.isPersonalization()?516:preview?252:centered?476:floatingNetwork?(network?page.networkHeight():340):516),height-dp(24)));
             p.gravity=centered?Gravity.CENTER:Gravity.RIGHT|Gravity.CENTER_VERTICAL;
             p.rightMargin=centered?0:dp(page.isPersonalization()||preview?20:24);
             if(floatingNetwork){
@@ -219,6 +219,15 @@ final class PanelWindow extends Dialog {
                 p.leftMargin=Math.max(dp(16),Math.min(width-p.width-dp(16),Math.round(host.home.wifiAnchorX()-p.width*.5f)));
                 p.topMargin=Math.min(Math.round(host.home.wifiAnchorY()+dp(27)),height-p.height-dp(16));
             }
+        }
+        boolean controlCenter="control_center".equals(page.pageKey());
+        if(controlCenter && outgoing==null){
+            content.setPivotX(host.home.wifiAnchorX()-p.leftMargin);
+            content.setPivotY(host.home.wifiAnchorY()-p.topMargin);
+            content.setScaleX(.18f);
+            content.setScaleY(.18f);
+            content.animate().scaleX(1).scaleY(1).setDuration(300)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator(1.7f)).start();
         }
         boolean attached=content.getParent()==root;
         if(!attached){
@@ -304,6 +313,7 @@ final class PanelWindow extends Dialog {
             dismissNow();
             return;
         }
+        boolean bubble=current!=null&&"control_center".equals(current.pageKey());
         current=null;
         if(!super.isShowing()||closing)return;
         closing=true;
@@ -314,7 +324,10 @@ final class PanelWindow extends Dialog {
             dismissNow();
             return;
         }
-        motion.x.to(dp(24));
+        if(bubble){
+            activeContent.animate().scaleX(.18f).scaleY(.18f).setDuration(195)
+                    .setInterpolator(new android.view.animation.AccelerateInterpolator()).start();
+        }else motion.x.to(dp(24));
         motion.alpha.to(0,()->{
             if(closing&&generation==epoch)dismissNow();
         });

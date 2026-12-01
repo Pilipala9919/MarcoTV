@@ -20,6 +20,7 @@ import java.util.concurrent.*;
 /** A small, offline Android TV launcher. All application artwork comes from installed packages. */
 public final class MainActivity extends Activity {
     CardStore cards;
+    ControlCenter controlCenter;
     NetworkPanel network;
     SettingsNavigator navigator;
     CoverManager cover;
@@ -159,6 +160,7 @@ public final class MainActivity extends Activity {
         AmbientIntegration.configure(this);
         cards = new CardStore(this);
         ArtworkCache.configure(this);
+        controlCenter = new ControlCenter(this);
         network = new NetworkPanel(this, this::showDialog);
         navigator = new SettingsNavigator(this);
         cover = new CoverManager(this);
@@ -288,6 +290,7 @@ public final class MainActivity extends Activity {
         dialogs.resume();
         syncLiveWallpaper();
         if(network!=null)network.resume();
+        if(controlCenter!=null)controlCenter.resume();
         if(cast!=null)cast.resume();
         if(playback!=null)playback.refresh();
         if(home!=null&&!home.rows.isEmpty())sortCurrentApps();
@@ -353,6 +356,7 @@ public final class MainActivity extends Activity {
         if(phone!=null)phone.clearPreview();
         if(updates!=null)updates.pause();
         if(network!=null)network.pause();
+        if(controlCenter!=null)controlCenter.pause();
         foreground = false;
         arrivalGate.onPause();
         syncLiveWallpaper();

@@ -56,10 +56,11 @@ for target_apk in (standard, apk):
 for directory,expected in [('build/restricted/classes','true'),('build/classes','false')]:
     constants=output(executable(JDK/'bin','javap'),'-constants','-classpath',ROOT/directory,'com.pilipala.tvhome.BuildEdition')
     assert 'RESTRICTED = '+expected in constants,'Wrong compiled edition switch'
-feed=make(apk,f'https://marcotv.wlj9919.top/MarcoTV-{VERSION}-Restricted.apk',False,'test only',True)
+prerelease='-' in VERSION
+feed=make(apk,f'https://marcotv.wlj9919.top/MarcoTV-{VERSION}-Restricted.apk',prerelease,'test only',True)
 assert feed['edition']=='restricted'
 for file,url,restricted in [(standard,f'https://marcotv.wlj9919.top/MarcoTV-{VERSION}-Restricted.apk',True),(apk,f'https://marcotv.wlj9919.top/MarcoTV-{VERSION}.apk',False)]:
-    try:make(file,url,False,'test',restricted)
+    try:make(file,url,prerelease,'test',restricted)
     except ValueError:pass
     else:raise AssertionError('Feed generator allowed wrong APK edition')
 report={'test':'restricted package offline validation','passed':True,'sha256':hashlib.sha256(apk.read_bytes()).hexdigest(),'version':VERSION,'has_home_declaration':False,'same_signer_as_standard':True,'restricted_policy_checks':12,'device_installation':'not tested','home_and_boot':'not tested','public_release':False}

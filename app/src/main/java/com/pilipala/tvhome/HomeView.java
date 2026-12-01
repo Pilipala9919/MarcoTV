@@ -1062,22 +1062,7 @@ final class HomeView extends View {
         canvas.restore();
     }
     private void wifiIcon(Canvas canvas,float x,float y,int color){
-        canvas.save();
-        canvas.translate(Math.round(x),Math.round(y));
-        paint.setShader(null);
-        paint.setColor(color);
-        paint.setStyle(Paint.Style.FILL);
-        canvas.drawCircle(0,9,2.8f,paint);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(2.8f);
-        paint.setStrokeCap(Paint.Cap.ROUND);
-        for(int i=1;i<=3;i++){
-            float rad=4+i*6.2f;
-            rect.set(-rad,9-rad,rad,9+rad);
-            canvas.drawArc(rect,228,84,false,paint);
-        }
-        paint.setStyle(Paint.Style.FILL);
-        canvas.restore();
+        host.controlCenter.drawStatus(canvas,x,y);
     }
     private void drawShelfIcon(Canvas canvas,String orderKey,float x,float y,float opacity){
         canvas.save();
@@ -1484,7 +1469,7 @@ final class HomeView extends View {
                 host.drawer.show();
                 break;
             case OPEN_WIFI:
-                host.network.show();
+                host.controlCenter.show();
                 break;
             default:
                 break;
