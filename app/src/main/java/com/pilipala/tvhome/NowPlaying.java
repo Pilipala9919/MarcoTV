@@ -280,7 +280,7 @@ final class NowPlaying {
         host.showDialog(new TvDialog.Builder(host).setTitle(selected.title).setMessage(selected.source+" · "+(selected.playing?"正在播放":"已暂停"))
                 .setItems(choices.toArray(new String[0]),(d,w)->{
             String action=choices.get(w);
-            if(w==0)open(selected);
+            if(w==0)host.launchAfterWallpaperRelease(done -> done.finished(open(selected)));
             else if(action.equals("选择播放来源"))sources();
             else if(action.equals("暂时隐藏此卡片")){
                 hidden.add(selected.controller.getSessionToken());
@@ -319,7 +319,7 @@ final class NowPlaying {
         })
                 .setNegativeButton("返回",null).create());
     }
-    private void open(Item selected) {
+    private boolean open(Item selected) {
         try {
             PendingIntent intent=selected.controller.getSessionActivity();
             if(intent!=null)intent.send();
@@ -328,13 +328,15 @@ final class NowPlaying {
                 if(launch==null)launch=host.getPackageManager().getLaunchIntentForPackage(selected.packageName);
                 if(launch==null){
                     host.toast("播放应用未提供打开入口");
-                    return;
+                    return false;
                 }
                 host.startActivity(launch);
             }
             AppOrder.opened(host.preferences,selected.packageName);
+            return true;
         } catch(PendingIntent.CanceledException|RuntimeException error){
             host.toast("暂时无法返回播放应用");
+            return false;
         }
     }
 }

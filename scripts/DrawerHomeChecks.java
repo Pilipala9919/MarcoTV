@@ -161,6 +161,28 @@ public final class DrawerHomeChecks extends Instrumentation {
   }
   throw new AssertionError("Desktop did not regain window focus");
  }
+ void checkWallpaperFocus() throws Exception {
+  final Dialog[] overlay={null};
+  ui(()->{
+   check("focused_home_allows_wallpaper",host.canDecodeWallpaperFrames());
+   overlay[0]=new Dialog(host);
+   overlay[0].setContentView(new TextView(host));
+   overlay[0].show();
+  });
+  try{
+   final boolean[] focused={false};
+   for(int i=0;i<50&&!focused[0];i++){
+    ui(()->focused[0]=overlay[0].getWindow().getDecorView().hasWindowFocus());
+    if(!focused[0])Thread.sleep(50);
+   }
+   ui(()->check("focus_loss_stops_wallpaper_with_activity_still_resumed",
+       focused[0]&&host.foreground&&!host.canDecodeWallpaperFrames()));
+  }finally{
+   ui(()->overlay[0].dismiss());
+  }
+  waitForHomeWindow();
+  ui(()->check("returning_focus_allows_wallpaper_again",host.canDecodeWallpaperFrames()));
+ }
  void checkControlCenter() throws Exception {
   ui(()->{host.exitMenus();host.home.setIdle(false);host.home.row=-1;host.home.headerMenu.collapseToBrand();host.home.requestFocus();});
   waitForHomeWindow();
@@ -192,6 +214,7 @@ public final class DrawerHomeChecks extends Instrumentation {
  }
  ui(()->{host.exitMenus();host.home.setIdle(false);host.home.row=-1;host.home.headerMenu.collapseToBrand();host.home.requestFocus();});
  waitForHomeWindow();
+ checkWallpaperFocus();
  sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
  sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
  ui(()->check("header_all_apps_focused",host.home.headerMenu.selected()==HomeHeaderMenu.SLOT_ALL_APPS));

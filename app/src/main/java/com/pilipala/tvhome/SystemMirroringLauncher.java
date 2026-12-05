@@ -89,21 +89,32 @@ final class SystemMirroringLauncher {
             return;
         }
         if (targets.size() == 1) {
-            try {
-                host.startActivity(targets.get(0).intent);
-                return;
-            } catch (RuntimeException ignored) {}
+            launchTarget(host, targets.get(0), () -> showTargets(host, targets, onBackToCast));
+        } else {
+            showTargets(host, targets, onBackToCast);
         }
+    }
+
+    private static void showTargets(MainActivity host, List<MirrorTarget> targets, Runnable onBackToCast) {
         String[] names = new String[targets.size()];
         for (int i = 0; i < targets.size(); i++) names[i] = targets.get(i).label;
         host.showDialog(new TvDialog.Builder(host).setPageId("cast_mirror_list").setTitle("选择系统无线镜像入口")
                 .setMessage("整屏无线镜像由电视内置无线显示或第三方镜像组件提供；视频 App 投屏可直接留在 Marco TV 内使用。")
-                .setItems(names, (d, w) -> {
-                    try {
-                        host.startActivity(targets.get(w).intent);
-                    } catch (RuntimeException e) {
-                        host.toast("系统未允许直接打开该镜像页面");
-                    }
-                }).setNegativeButton("返回", (d, w) -> onBackToCast.run()).create());
+                .setItems(names, (d, w) -> launchTarget(host, targets.get(w),
+                        () -> host.toast("系统未允许直接打开该镜像页面")))
+                .setNegativeButton("返回", (d, w) -> onBackToCast.run()).create());
+    }
+
+    private static void launchTarget(MainActivity host, MirrorTarget target, Runnable onFailure) {
+        host.launchAfterWallpaperRelease(result -> {
+            try {
+                host.startActivity(target.intent);
+            } catch (RuntimeException unavailable) {
+                result.finished(false);
+                onFailure.run();
+                return;
+            }
+            result.finished(true);
+        });
     }
 }

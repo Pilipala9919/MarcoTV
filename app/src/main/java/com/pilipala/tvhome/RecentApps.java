@@ -264,17 +264,30 @@ final class RecentApps {
         if(removing||switching)return;
         Entry e=entries.get(selected);
         final int token=generation;
+        host.launchAfterWallpaperRelease(done -> switchTask(e, token, done));
+    }
+
+    private void switchTask(Entry e, int token, MainActivity.AppLaunchResult done){
+        if(generation!=token){
+            done.finished(false);
+            return;
+        }
         switching=true;
         host.taskCommands.execute(()->{
-            if(generation!=token||Thread.currentThread().isInterrupted())return;
+            if(generation!=token||Thread.currentThread().isInterrupted()){
+                host.handler.post(()->done.finished(false));
+                return;
+            }
             try{
                 TaskBridgeClient.task("switch",e.taskId);
                 host.handler.post(()->{
+                    done.finished(true);
                     if(generation==token&&!host.isDestroyed())close();
                 });
             }catch(Exception error){
                 Diagnostics.event("TASK_SWITCH_FAILED");
                 host.handler.post(()->{
+                    done.finished(false);
                     if(generation!=token||host.isDestroyed())return;
                     switching=false;
                     host.toast("任务已结束或系统不支持切换，请刷新");

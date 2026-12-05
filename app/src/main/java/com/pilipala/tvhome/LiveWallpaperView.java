@@ -8,6 +8,8 @@ import android.graphics.SurfaceTexture;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.media.MediaPlayer;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.Gravity;
@@ -19,6 +21,7 @@ import android.view.View;
 import android.widget.FrameLayout;
 import java.io.File;
 import java.io.FileInputStream;
+import java.util.ArrayDeque;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -43,6 +46,9 @@ final class LiveWallpaperView extends FrameLayout {
 
     private static volatile boolean preferSurfaceView;
 
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final ArrayDeque<Runnable> releaseCallbacks = new ArrayDeque<>();
+    private int pendingReleases;
     private final ExecutorService mediaExecutor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "MarcoTV-live-wp");
         t.setDaemon(true);
@@ -158,6 +164,12 @@ final class LiveWallpaperView extends FrameLayout {
 
     void releasePlayer() {
         stopAndUnmountSurface();
+    }
+
+    /** Called on the UI thread after deactivation, before handing the decoder to another app. */
+    void afterPlayerReleased(Runnable onReleased) {
+        if (pendingReleases == 0) onReleased.run();
+        else releaseCallbacks.addLast(onReleased);
     }
 
     void destroy() {
@@ -537,6 +549,7 @@ final class LiveWallpaperView extends FrameLayout {
             teardownOnWorker(null);
             if (token != generation) return;
             logTrackMetadata(path, backend);
+            if (token != generation) return;
             MediaPlayer mp = null;
             Surface createdSurface = null;
             try {
@@ -564,6 +577,7 @@ final class LiveWallpaperView extends FrameLayout {
                     return false;
                 });
                 mp.setOnCompletionListener(m -> {
+                    if (token != generation) return;
                     post(() -> {
                         if (token == generation) surfaceProgress.onLoopCompletion();
                     });
@@ -571,7 +585,7 @@ final class LiveWallpaperView extends FrameLayout {
                         if (token != generation || created != activePlayer) return;
                         try {
                             created.seekTo(0);
-                            created.start();
+                            if (token == generation) created.start();
                         } catch (RuntimeException ignored) {}
                     });
                 });
@@ -588,6 +602,7 @@ final class LiveWallpaperView extends FrameLayout {
                             try {
                                 created.setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING);
                             } catch (RuntimeException ignored) {}
+                            if (token != generation) return;
                             created.start();
                             Log.i("MarcoTV", "Live wallpaper prepared backend=" + backend
                                     + " video=" + vw + "x" + vh + " durMs=" + dur);
@@ -641,9 +656,9 @@ final class LiveWallpaperView extends FrameLayout {
                     safeRelease(mp, createdSurface, null);
                     return;
                 }
+                mp.prepareAsync();
                 activePlayer = mp;
                 ownedSurface = createdSurface;
-                mp.prepareAsync();
             } catch (Exception error) {
                 Log.w("MarcoTV", "Live wallpaper prepare exception backend=" + backend, error);
                 safeRelease(mp, createdSurface, null);
@@ -729,6 +744,7 @@ final class LiveWallpaperView extends FrameLayout {
 
     private void stopAndUnmountSurface() {
         final View stale = activeChild;
+        if (stale == null) return;
         activeChild = null;
         textureChild = null;
         surfaceChild = null;
@@ -747,16 +763,19 @@ final class LiveWallpaperView extends FrameLayout {
         cancelWatchdogs();
         setReady(false);
         if (!mediaExecutor.isShutdown()) {
+            pendingReleases++;
             mediaExecutor.execute(() -> {
                 teardownOnWorker(textureToRelease);
-                if (viewToRemoveAfterTeardown != null) {
-                    post(() -> {
-                        if (viewToRemoveAfterTeardown != activeChild
-                                && viewToRemoveAfterTeardown.getParent() == LiveWallpaperView.this) {
-                            removeView(viewToRemoveAfterTeardown);
-                        }
-                    });
-                }
+                mainHandler.post(() -> {
+                    if (viewToRemoveAfterTeardown != null && viewToRemoveAfterTeardown != activeChild
+                            && viewToRemoveAfterTeardown.getParent() == LiveWallpaperView.this) {
+                        removeView(viewToRemoveAfterTeardown);
+                    }
+                    pendingReleases--;
+                    while (pendingReleases == 0 && !releaseCallbacks.isEmpty()) {
+                        releaseCallbacks.removeFirst().run();
+                    }
+                });
             });
         } else {
             if (viewToRemoveAfterTeardown != null
@@ -792,7 +811,10 @@ final class LiveWallpaperView extends FrameLayout {
             // Stop and reset BEFORE release (never setSurface(null) while playing, which deadlocks Xiaomi MiPlayer/libvlc vout).
             try { mp.stop(); } catch (RuntimeException ignored) {}
             try { mp.reset(); } catch (RuntimeException ignored) {}
-            try { mp.release(); } catch (RuntimeException ignored) {}
+            try {
+                mp.release();
+                Log.i("MarcoTV", "Live wallpaper player released");
+            } catch (RuntimeException ignored) {}
         }
         if (surf != null) {
             try { surf.release(); } catch (RuntimeException ignored) {}

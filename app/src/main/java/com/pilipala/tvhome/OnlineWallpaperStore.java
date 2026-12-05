@@ -73,11 +73,13 @@ final class OnlineWallpaperStore {
     }
 
     private final Context context;
+    private final WallpaperLibrary library;
     private final Set<HttpURLConnection> activeConnections = Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
     private final java.util.concurrent.ConcurrentMap<String, HttpURLConnection> itemConnections = new java.util.concurrent.ConcurrentHashMap<>();
 
-    OnlineWallpaperStore(Context context) {
-        this.context = context.getApplicationContext();
+    OnlineWallpaperStore(MainActivity host) {
+        context = host.getApplicationContext();
+        library = host.wallpaperLibrary;
     }
 
     File dir() {
@@ -327,7 +329,7 @@ final class OnlineWallpaperStore {
             }
         }
         if (videoFile != null && videoFile.isFile()) {
-            Bitmap frame = WallpaperLibrary.extractVideoFrame(videoFile, 1920, 1080);
+            Bitmap frame = library.extractVideoFrame(videoFile, 1920, 1080);
             if (frame != null) {
                 try {
                     WallpaperLibrary.writeJpeg(frame, poster, 90);

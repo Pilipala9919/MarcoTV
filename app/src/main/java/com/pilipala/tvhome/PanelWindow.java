@@ -158,6 +158,7 @@ final class PanelWindow extends Dialog {
         }else if(host.drawer!=null){
             host.drawer.cancelConfirm();
         }
+        host.syncLiveWallpaper();
     }
     void present(TvDialog page,View content,boolean preview,boolean centered,boolean network){
         if(closing&&super.isShowing())dismissNow();

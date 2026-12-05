@@ -1330,29 +1330,34 @@ final class CastManager implements DlnaServer.SoapHandler {
     }
 
     private void openInExternalPlayer() {
-        if (currentUri == null || currentUri.isEmpty()) return;
+        final String uri = currentUri;
+        if (uri == null || uri.isEmpty()) return;
+        host.launchAfterWallpaperRelease(result -> result.finished(uri.equals(currentUri) && launchExternalPlayer(uri)));
+    }
+
+    private boolean launchExternalPlayer(String uri) {
         try {
             Intent intent = new Intent(Intent.ACTION_VIEW);
-            if (currentUri.startsWith("file:")) {
+            boolean local = uri.startsWith("file:");
+            if (local) {
                 if (stagedVideoFile == null || !stagedVideoFile.isFile()) {
                     host.toast("本地投屏缓存文件已失效，请重新投射");
-                    return;
+                    return false;
                 }
                 Uri contentUri = UpdateApkProvider.stageCastFile(host, stagedVideoFile);
                 intent.setDataAndType(contentUri, "video/*");
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                host.startActivity(intent);
-                externalHandoffAt = SystemClock.elapsedRealtime();
-                stopPlayback(true);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             } else {
-                intent.setDataAndType(Uri.parse(currentUri), "video/*");
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                host.startActivity(intent);
-                stopPlayback(false);
+                intent.setDataAndType(Uri.parse(uri), "video/*");
             }
+            host.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            if (local) externalHandoffAt = SystemClock.elapsedRealtime();
+            stopPlayback(local);
+            return true;
         } catch (RuntimeException e) {
             UpdateApkProvider.clearCastFile();
             host.toast("电视未安装可处理此视频流的外部播放器");
+            return false;
         }
     }
 

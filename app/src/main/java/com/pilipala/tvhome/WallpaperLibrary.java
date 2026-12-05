@@ -8,6 +8,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
+import android.os.Handler;
 import android.util.AtomicFile;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -21,6 +22,11 @@ final class WallpaperLibrary {
     static final long MAX_VIDEO_BYTES = WallpaperCatalogPolicy.MAX_VIDEO_BYTES;
     static final long MAX_IMAGE_BYTES = WallpaperCatalogPolicy.MAX_WALLPAPER_BYTES;
     private static final Object LOCK = new Object();
+    private static final long[] POSTER_TIMES_US = {0L, 100_000L};
+    private static final String DESKTOP_REQUIRED = "请先回到 Marco TV 桌面后重试";
+    private interface FramePermission {
+        boolean canDecode();
+    }
 
     static final class Entry {
         final String id;
@@ -56,9 +62,15 @@ final class WallpaperLibrary {
     }
 
     private final Context context;
+    private final FramePermission framePermission;
+    private final Handler mainHandler;
+    private final ArrayDeque<Runnable> frameReleaseCallbacks = new ArrayDeque<>();
+    private int activeFrameReaders;
 
-    WallpaperLibrary(Context context) {
-        this.context = context.getApplicationContext();
+    WallpaperLibrary(MainActivity host) {
+        context = host.getApplicationContext();
+        framePermission = host::canDecodeWallpaperFrames;
+        mainHandler = host.handler;
     }
 
     File dir() {
@@ -235,6 +247,7 @@ final class WallpaperLibrary {
     }
 
     Entry importVideo(File sourceFile, String rawTitle, String originalFileName) throws IOException {
+        requireFramePermission();
         if (sourceFile == null || !sourceFile.isFile() || sourceFile.length() <= 0 || sourceFile.length() > MAX_VIDEO_BYTES) {
             throw new IOException("动态壁纸文件需小于 80 MB");
         }
@@ -243,8 +256,10 @@ final class WallpaperLibrary {
         }
         int width = 0, height = 0, durationSec = 0;
         Bitmap frame = null;
-        MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+        if (!acquireFrameReader()) throw new InterruptedIOException(DESKTOP_REQUIRED);
+        MediaMetadataRetriever mmr = null;
         try {
+            mmr = new MediaMetadataRetriever();
             mmr.setDataSource(sourceFile.getAbsolutePath());
             String ws = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
             String hs = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
@@ -256,18 +271,13 @@ final class WallpaperLibrary {
             if (width <= 0 || height <= 0) {
                 throw new IOException("无法识别视频画面，请上传标准 MP4（H.264）视频");
             }
-            if (android.os.Build.VERSION.SDK_INT >= 27) {
-                frame = mmr.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 1920, 1080);
-                if (frame == null) frame = mmr.getScaledFrameAtTime(100_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 1920, 1080);
-            }
-            if (frame == null) frame = mmr.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
-            if (frame == null) frame = mmr.getFrameAtTime();
+            frame = readVideoFrame(mmr, 1920, 1080);
         } catch (IOException e) {
             throw e;
         } catch (Throwable error) {
             throw new IOException("视频格式暂不被当前电视支持，请转为 MP4（H.264）后重试");
         } finally {
-            try { mmr.release(); } catch (Throwable ignored) {}
+            releaseFrameReader(mmr);
         }
         if (frame == null) {
             throw new IOException("无法提取视频首帧，请换一个 MP4 视频");
@@ -492,18 +502,63 @@ final class WallpaperLibrary {
         }
     }
 
-    static Bitmap extractVideoFrame(File videoFile, int maxW, int maxH) {
-        MediaMetadataRetriever mmr = new MediaMetadataRetriever();
-        try {
-            mmr.setDataSource(videoFile.getAbsolutePath());
-            Bitmap raw = null;
-            if (android.os.Build.VERSION.SDK_INT >= 27) {
-                raw = mmr.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, maxW, maxH);
-                if (raw == null) raw = mmr.getScaledFrameAtTime(100_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, maxW, maxH);
+    private void requireFramePermission() throws InterruptedIOException {
+        if (!framePermission.canDecode()) throw new InterruptedIOException(DESKTOP_REQUIRED);
+    }
+
+    private synchronized boolean acquireFrameReader() {
+        if (!framePermission.canDecode()) return false;
+        activeFrameReaders++;
+        return true;
+    }
+
+    private void releaseFrameReader(MediaMetadataRetriever mmr) {
+        if (mmr != null) {
+            try { mmr.release(); } catch (Throwable ignored) {}
+        }
+        synchronized (this) {
+            if (--activeFrameReaders == 0) {
+                while (!frameReleaseCallbacks.isEmpty()) mainHandler.post(frameReleaseCallbacks.removeFirst());
             }
-            if (raw == null) raw = mmr.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
-            if (raw == null) raw = mmr.getFrameAtTime(100_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
-            if (raw == null) raw = mmr.getFrameAtTime();
+        }
+    }
+
+    /** Called on the main thread after revoking frame permission for an app launch. */
+    void afterFrameReadersReleased(Runnable callback) {
+        synchronized (this) {
+            if (activeFrameReaders > 0) {
+                frameReleaseCallbacks.addLast(callback);
+                return;
+            }
+        }
+        callback.run();
+    }
+
+    private Bitmap readVideoFrame(MediaMetadataRetriever mmr, int maxW, int maxH) throws InterruptedIOException {
+        // A previous native read may finish after HOME lost focus. Check again before each fallback.
+        if (android.os.Build.VERSION.SDK_INT >= 27) {
+            for (long timeUs : POSTER_TIMES_US) {
+                requireFramePermission();
+                Bitmap frame = mmr.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, maxW, maxH);
+                if (frame != null) return frame;
+            }
+        }
+        for (long timeUs : POSTER_TIMES_US) {
+            requireFramePermission();
+            Bitmap frame = mmr.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            if (frame != null) return frame;
+        }
+        requireFramePermission();
+        return mmr.getFrameAtTime();
+    }
+
+    Bitmap extractVideoFrame(File videoFile, int maxW, int maxH) {
+        if (!acquireFrameReader()) return null;
+        MediaMetadataRetriever mmr = null;
+        try {
+            mmr = new MediaMetadataRetriever();
+            mmr.setDataSource(videoFile.getAbsolutePath());
+            Bitmap raw = readVideoFrame(mmr, maxW, maxH);
             if (raw == null) return null;
             Bitmap scaled = scaleDown(raw, maxW, maxH);
             if (scaled != raw) raw.recycle();
@@ -511,7 +566,7 @@ final class WallpaperLibrary {
         } catch (Throwable ignored) {
             return null;
         } finally {
-            try { mmr.release(); } catch (Throwable ignored) {}
+            releaseFrameReader(mmr);
         }
     }
 
