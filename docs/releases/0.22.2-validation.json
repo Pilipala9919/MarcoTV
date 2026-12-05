@@ -1,0 +1,29 @@
+{
+  "version": "0.22.2",
+  "version_code": 51,
+  "date": "2026-12-01",
+  "release_channel": "stable",
+  "apk_sha256": "f9b25898bee67a2527e6d2ed365a50e555d44f05a8c92e6ef37fc1ff285000cb",
+  "restricted_apk_sha256": "d8cecdf221333fbd22369b64007cd23a0222d8d493f5ace2f1232464e2d5ec9f",
+  "signer_sha256": "484874b8ec541bfb73f10bb584e8f814cb81ba08ec0926cebe4aa94f407c74c9",
+  "hardware_baseline": {
+    "version": "0.22.2-rc.2",
+    "model": "Xiaomi MiTV-ASTP0",
+    "system": "Android 9",
+    "verified": [
+      "Signed upgrade and launch",
+      "Control center brightness changes visibly",
+      "Wi-Fi page matches control center and Back restores focus",
+      "Both action buttons retain the full focus highlight"
+    ]
+  },
+  "not_verified": [
+    "Affected Android 6 TV from issue #11",
+    "Additional TV brands and Restricted firmware",
+    "Cold-boot behavior across TV models"
+  ],
+  "release_checks": {
+    "offline_suites_passed": 19,
+    "installation_web_route_combinations": 72
+  }
+}

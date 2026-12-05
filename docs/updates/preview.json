@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "edition": "standard",
-  "versionCode": 51,
-  "versionName": "0.22.2",
+  "versionCode": 52,
+  "versionName": "0.22.3",
   "minSdk": 23,
-  "size": 1823173,
-  "sha256": "f9b25898bee67a2527e6d2ed365a50e555d44f05a8c92e6ef37fc1ff285000cb",
-  "url": "https://github.com/Pilipala9919/MarcoTV/releases/download/v0.22.2/MarcoTV-0.22.2.apk",
+  "size": 1827269,
+  "sha256": "7eb01a24c0a1dbda95908b63cda8d8ed409d3f106888ea9d7b803f32c9dde857",
+  "url": "https://github.com/Pilipala9919/MarcoTV/releases/download/v0.22.3/MarcoTV-0.22.3.apk",
   "prerelease": false,
-  "notes": "- 时钟旁新增控制中心，提供 Wi-Fi、媒体音量、桌面亮度、互联授权和电视设置。Wi-Fi 子页沿用玻璃样式，底部按钮聚焦时完整显示。桌面亮度调节 Marco TV 的画面。\n- 首页左上角展开后可打开「全部应用」。磨砂玻璃抽屉支持宽幅应用图标，长按可管理或卸载。\n- Marco 互联支持已授权手机扫码发送 APK、ZIP 等文件，电视上可查看、另存或打开收到的文件。另修复 Android 6 上部分壁纸传输失败。\n- 兼容模式在已有原厂桌面前台证据时尝试恢复重启后的桌面。效果取决于电视固件。\n\n适用于 Android 6.0 及以上。控制中心和 Wi-Fi 入口已在小米 MiTV-ASTP0（Android 9）上验证。受限系统版适用于拦截第三方 HOME 声明的设备，请按对应版本安装。Lite 版与安装助手沿用现有版本。\n"
+  "notes": "离开桌面打开应用时，Marco TV 会释放动态壁纸的视频解码器。回到桌面并显示壁纸后，动态壁纸自动恢复。图库和手机导入也会在桌面退到后台时停止提取新的视频封面。\n\n在小米 MiTV-ASTP0（Android 9）上，用本次修复的标准版候选包和 Marco Movie 实播 3840 × 2160、71.0 Mb/s 的 HEVC 测试片。27 次播放中采样的壁纸解码器占用均为 0，按 Home 回桌面后原壁纸恢复出帧。\n\n标准版与受限系统兼容版均适用于 Android 6.0 及以上，请选择与当前安装一致的版本。\n"
 }
