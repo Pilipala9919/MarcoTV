@@ -170,18 +170,34 @@ public final class DrawerHomeChecks extends Instrumentation {
    overlay[0].show();
   });
   try{
-   final boolean[] focused={false};
-   for(int i=0;i<50&&!focused[0];i++){
-    ui(()->focused[0]=overlay[0].getWindow().getDecorView().hasWindowFocus());
-    if(!focused[0])Thread.sleep(50);
+   final boolean[] transferred={false};
+   for(int i=0;i<100&&!transferred[0];i++){
+    ui(()->transferred[0]=overlay[0].getWindow().getDecorView().hasWindowFocus()
+        && !host.hasWindowFocus() && !host.canDecodeWallpaperFrames());
+    if(!transferred[0])Thread.sleep(50);
    }
-   ui(()->check("focus_loss_stops_wallpaper_with_activity_still_resumed",
-       focused[0]&&host.foreground&&!host.canDecodeWallpaperFrames()));
+   ui(()->check("focus_loss_stops_wallpaper_with_activity_still_resumed overlay="
+       +overlay[0].getWindow().getDecorView().hasWindowFocus()+" home="+host.hasWindowFocus()
+       +" resumed="+host.foreground+" framesAllowed="+host.canDecodeWallpaperFrames(),
+       transferred[0]&&host.foreground));
   }finally{
    ui(()->overlay[0].dismiss());
   }
   waitForHomeWindow();
   ui(()->check("returning_focus_allows_wallpaper_again",host.canDecodeWallpaperFrames()));
+  java.util.concurrent.CountDownLatch dispatched=new java.util.concurrent.CountDownLatch(1);
+  ui(()->host.launchAfterWallpaperRelease(result->{
+   result.finished(true);
+   dispatched.countDown();
+  }));
+  if(!dispatched.await(10,java.util.concurrent.TimeUnit.SECONDS))throw new AssertionError("Wallpaper release timed out");
+  ui(()->{
+   // Android also reports user interaction just before it pauses an Activity for an app launch.
+   host.onUserInteraction();
+   check("departure_callback_keeps_wallpaper_released",!host.canDecodeWallpaperFrames());
+   host.launchAfterWallpaperRelease(result->result.finished(false));
+   check("failed_launch_restores_visible_wallpaper",host.canDecodeWallpaperFrames());
+  });
  }
  void checkControlCenter() throws Exception {
   ui(()->{host.exitMenus();host.home.setIdle(false);host.home.row=-1;host.home.headerMenu.collapseToBrand();host.home.requestFocus();});

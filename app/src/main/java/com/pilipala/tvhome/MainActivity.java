@@ -532,11 +532,6 @@ public final class MainActivity extends Activity {
 
     @Override public void onUserInteraction() {
         super.onUserInteraction();
-        // A launch intent may be handled without ever opening a window.
-        if (appHandoff == AppHandoff.DISPATCHED && hasWindowFocus()) {
-            appHandoff = AppHandoff.NONE;
-            syncLiveWallpaper();
-        }
         HomeSetup.endNativeBootCover(this);
     }
 
