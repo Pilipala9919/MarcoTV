@@ -122,3 +122,5 @@ CLAUDE.md
 !scripts/test_auto_launch.py
 !scripts/InputSourceChecks.java
 !scripts/test_input_source.py
+!scripts/CompatibilityMatrixChecks.java
+!scripts/test_compat_matrix.py

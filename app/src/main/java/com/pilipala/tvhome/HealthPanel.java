@@ -180,23 +180,70 @@ final class HealthPanel {
     }
     void diagnostics(){
         host.showDialog(new TvDialog.Builder(host).setPageId("diagnostics").setTitle("本地诊断")
-                .setOrder("diagnostics","status","preview","export","enabled","clear","feedback")
+                .setOrder("diagnostics","status","preview","export","matrix","enabled","clear","feedback")
                 .setMessage("自动记录："+(Diagnostics.enabled(host)?"已开启":"已关闭")+"\n本地最多保留 7 天、5 MB。关闭不删除已有记录。报告仅在问题反馈中主动提交或单独同意自动提交时发送。\n\n断电或系统结束进程可能无法记录原因；无响应仅是线索。")
-                .setItems(new String[]{"状态中心","预览诊断报告","导出诊断报告",Diagnostics.enabled(host)?"关闭自动记录":"开启自动记录","清除所有记录","问题反馈 / 扫码提交"},(d,w)->{
+                .setItems(new String[]{"状态中心","预览诊断报告","导出诊断报告","生成矩阵行",Diagnostics.enabled(host)?"关闭自动记录":"开启自动记录","清除所有记录","问题反馈 / 扫码提交"},(d,w)->{
             if(w==0)status();
             else if(w==1)report(false);
             else if(w==2)report(true);
-            else if(w==3){
+            else if(w==3)showMatrixRow();
+            else if(w==4){
                 Diagnostics.setEnabled(host,!Diagnostics.enabled(host));
                 diagnostics();
             }
-            else if(w==5)new FeedbackPanel(host).show();
+            else if(w==6)new FeedbackPanel(host).show();
             else host.showDialog(new TvDialog.Builder(host).setTitle("清除本地诊断？").setMessage("删除电视内部异常记录。已导出的文件需要在保存位置另行删除。")
                     .setPositiveButton("清除",(x,y)->{
                 Diagnostics.clear(host);
                 host.toast("记录正在清除");
             }).setNegativeButton("返回",null).create());
         }).setNegativeButton("返回",null).create());
+    }
+    String matrixRowSnippet(){
+        SharedPreferences p = HomeSetup.prefs(host);
+        boolean homeVerified = p.contains("setup_home_seen");
+        boolean bootVerified = HomeSetup.BOOT_STATE_RECOVERY_ARRIVED.equals(p.getString("boot_req_state", ""))
+                || HomeSetup.BOOT_STATE_RECOVERY_ARRIVED.equals(p.getString("setup_boot_state", ""));
+        String today = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(new Date());
+        CompatibilityMatrixFormatter.DeviceReport r = new CompatibilityMatrixFormatter.DeviceReport(
+                Build.MANUFACTURER, Build.MODEL, Build.VERSION.RELEASE, Build.VERSION.SDK_INT,
+                Build.DISPLAY, ProjectInfo.VERSION, today,
+                BuildEdition.RESTRICTED, SystemIntegration.homeIsOurs(host),
+                homeVerified, HomeKeyService.connected, bootVerified);
+        return CompatibilityMatrixFormatter.formatSnippet(r);
+    }
+    void showMatrixRow(){
+        final String snippet = matrixRowSnippet();
+        String guide = "以下为已脱敏的兼容性矩阵 Markdown 行（不含序列号、Wi-Fi 名称、IP 或应用清单）。\n"
+                + "未验证项目默认填「— 未测」，贴到 GitHub Issue 前可按实测结果手动改为 ✅ 实测 / ⚠️ 部分 / ❌ 不可用：\n\n"
+                + snippet;
+        host.showDialog(new TvDialog.Builder(host).setPageId("compat_matrix_row").setTitle("生成矩阵行（已脱敏）")
+                .setMessage(guide)
+                .setPositiveButton("导出矩阵行",(d,w)->{
+                    try{
+                        File folder=new File(host.getCacheDir(),"exports");
+                        folder.mkdirs();
+                        File file=new File(folder,"MarcoTV-compat-matrix-"+System.currentTimeMillis()+".md");
+                        try(Writer out=new OutputStreamWriter(new FileOutputStream(file),"UTF-8")){
+                            out.write(snippet+"\n");
+                        }
+                        host.files.export(file,"text/markdown");
+                    }catch(IOException e){
+                        host.toast("矩阵行导出失败");
+                    }
+                })
+                .setNeutralButton("复制 Markdown",(d,w)->{
+                    try{
+                        ClipboardManager cm=(ClipboardManager)host.getSystemService(Context.CLIPBOARD_SERVICE);
+                        if(cm!=null){
+                            cm.setPrimaryClip(ClipData.newPlainText("MarcoTV Compatibility Matrix", snippet));
+                            host.toast("已复制脱敏矩阵行，可粘贴到 Issue");
+                        }else host.toast("当前系统不支持剪贴板，请使用「导出矩阵行」");
+                    }catch(RuntimeException e){
+                        host.toast("复制失败，请使用「导出矩阵行」");
+                    }
+                })
+                .setNegativeButton("返回",null).create());
     }
     String reportText(){
         return reportHeader()+Diagnostics.recent(host);
@@ -226,7 +273,7 @@ final class HealthPanel {
                     }catch(IOException e){
                         host.toast("报告保存失败");
                     }
-                }).setNegativeButton("返回",null).create());
+                }).setNeutralButton("生成矩阵行",(d,w)->showMatrixRow()).setNegativeButton("返回",null).create());
             });
         });
     }

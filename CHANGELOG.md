@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **兼容性公开矩阵与脱敏矩阵行生成（C1）**：
+  - 新建 `docs/兼容性矩阵.md`，按「品牌/型号/系统/固件 × 安装/默认桌面/Home 守护/开机/唤醒/动态壁纸/最近任务/投屏/控制中心音量/亮度」建立公开实测矩阵（仅填入小米 `MiTV-ASTP0` 已有实测记录，其余一律标记「— 未测」）。
+  - 新增 `CompatibilityMatrixFormatter` 并在 `HealthPanel` 本地诊断与诊断导出页增加「生成矩阵行」按钮，支持生成不含序列号/IP/SSID 的脱敏 Markdown 表格行并一键复制或导出，方便贴入 GitHub Issue；新增离线测试 `test_compat_matrix.py`。
 - **信号源增强（F3）**：
   - 新增 `InputSourcePolicy` 与纯 Canvas 矢量绘制的 `InputIconDrawable`（风格与 `SettingsIconDrawable` 一致），输入源卡片支持改名与 6 款设备图标选择（游戏机 / Apple TV / 电脑 / 机顶盒 / 摄像机 / 通用 HDMI），图标（`icon:<id>`）与名称（`name:<id>`）同步纳入 `SettingsCatalog` 与 `BackupStore` 白名单，手动添加的 `包名/组件名` 卡片不受影响。
   - `AppCatalog` 在 `TvInputManager` 列表为空时按品牌（小米 / 海信 VIDAA / 海思 TPV）使用显式 `ComponentName` Intent 探测厂商兜底信号源（探测失败不显示），并将全部 10 条显式 Intent 逐条写入代码注释与 `docs/使用说明.md`（均标注「待实测」）；新增离线测试 `test_input_source.py`。

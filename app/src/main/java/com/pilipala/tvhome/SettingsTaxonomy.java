@@ -154,7 +154,7 @@ final class SettingsTaxonomy {
                                 "导出设置与自定义封面到 U 盘或电脑，或从本机快照一键恢复（不上传云端）。")),
                 new Section("诊断与高级恢复",
                         new Item("diagnostics", "本地诊断与问题反馈", Item.DRILL,
-                                "查看、导出或清除本机脱敏异常记录，或预览后提交问题反馈。"),
+                                "查看、导出或清除本机脱敏异常记录，生成脱敏兼容性矩阵 Markdown 行，或预览后提交问题反馈。"),
                         new Item("adb_restore", "ADB 自动恢复", Item.DRILL,
                                 "高级功能：开机或运行期间自动恢复调试开关，建议按需开启 24 小时后自动停止。"),
                         new Item("recover_now", "立即执行已启用的恢复", Item.DRILL,
