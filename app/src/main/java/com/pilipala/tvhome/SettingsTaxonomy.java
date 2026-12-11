@@ -58,7 +58,7 @@ final class SettingsTaxonomy {
                 "管理桌面卡片样式、时钟字体、风景壁纸以及闲置屏保与休眠策略。",
                 new Section("桌面外观",
                         new Item("magic_desktop", "Magic Desktop 个性化", Item.DRILL,
-                                "实时 3D 预览并调整卡片高度、位置、圆角、时钟字体、壁纸压暗与动效时长，修改后自动保存。"),
+                                "实时 3D 预览并调整卡片高度、位置、圆角、自动生成磁贴、时钟字体、壁纸压暗与动效时长，修改后自动保存。"),
                         new Item("wallpaper", "桌面壁纸", Item.DRILL,
                                 "在「我的壁纸」中通过缩略图切换静态或动态壁纸，或通过手机「扫码导入壁纸」上传图片与 MP4 动态壁纸。"),
                         new Item("weather", "桌面天气", Item.DRILL,

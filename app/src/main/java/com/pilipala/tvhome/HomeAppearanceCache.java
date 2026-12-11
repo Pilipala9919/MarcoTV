@@ -24,7 +24,7 @@ final class HomeAppearanceCache {
             "clock_shadow", "weather_precip_mode", "weather_size"
     };
     private static final String[] BOOL_KEYS = {
-            "ambient_pure_wallpaper", "ambient_weather", "weather_enabled",
+            "auto_compose_tiles", "ambient_pure_wallpaper", "ambient_weather", "weather_enabled",
             "weather_show_icon", "weather_show_current", "weather_show_range",
             "weather_show_city", "weather_icon_colorful"
     };

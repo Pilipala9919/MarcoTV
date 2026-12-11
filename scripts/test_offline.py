@@ -21,6 +21,7 @@ SUITES = [
     'test_aot_compiler.py',
     'test_control_center.py',
     'test_home_hierarchy.py',
+    'test_tile_composer.py',
     'test_ambient_weather.py',
     'test_release_tools.py',
     'test_settings.py',

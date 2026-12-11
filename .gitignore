@@ -108,3 +108,5 @@ CLAUDE.md
 !scripts/test_control_center.py
 !scripts/HomeHierarchyChecks.java
 !scripts/test_home_hierarchy.py
+!scripts/TileComposerChecks.java
+!scripts/test_tile_composer.py

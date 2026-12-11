@@ -57,6 +57,10 @@ final class PersonalizationPanel extends LinearLayout {
         slider("选中放大", "focus_scale", 0, 30, 16, "%", null);
         slider("未选中名称亮度", "label_opacity", 0, 100, 0, "%", null);
         labelAlwaysShowPreset();
+        booleanToggle("自动生成磁贴", "auto_compose_tiles", true,
+                "已开启 · 无横幅应用自动合成 16:9 横幅磁贴",
+                "已关闭 · 退回默认图标卡片样式",
+                () -> host.loadApplications());
         slider("卡片质感", "card_surface", 0, 100, 55, "%", null);
         slider("界面动效时长", "motion_duration", 120, 500, 260, " ms", null);
 
@@ -529,6 +533,7 @@ final class PersonalizationPanel extends LinearLayout {
     }
 
     private void applyDefaults() {
+        boolean autoComposeWasOff = !host.preferences.getBoolean("auto_compose_tiles", true);
         SharedPreferences.Editor editor = host.preferences.edit();
         editor.putInt("clock_style", 0);
         editor.putInt("clock_color_mode", 0);
@@ -564,6 +569,7 @@ final class PersonalizationPanel extends LinearLayout {
         }
         host.home.refreshAppearance();
         host.home.invalidate();
+        if (autoComposeWasOff) host.loadApplications();
         host.screensaver.resume();
         host.toast("已恢复默认值");
     }

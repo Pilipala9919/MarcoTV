@@ -20,46 +20,106 @@ final class AppCatalog {
         this.host = host;
     }
 
-    private Tile applicationTile(ResolveInfo resolve) {
+    private static final class ComposeTask {
+        final String packageName;
+        final String cacheKey;
+        final Bitmap iconBitmap;
+        final String label;
+        final boolean lean;
+
+        ComposeTask(String packageName, String cacheKey, Bitmap iconBitmap, String label, boolean lean) {
+            this.packageName = packageName;
+            this.cacheKey = cacheKey;
+            this.iconBitmap = iconBitmap;
+            this.label = label;
+            this.lean = lean;
+        }
+    }
+
+    private Tile applicationTile(ResolveInfo resolve, boolean autoCompose, List<ComposeTask> pendingCompose) {
         PackageManager pm = host.getPackageManager();
         Tile tile = new Tile();
         tile.id = resolve.activityInfo.packageName;
-        tile.label = resolve.loadLabel(pm).toString();
+        String rawLabel = resolve.loadLabel(pm).toString();
+        tile.label = rawLabel;
         tile.intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                 .setComponent(new ComponentName(tile.id, resolve.activityInfo.name))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-        for (boolean banner : new boolean[]{true, false}) {
-            Bitmap cached = ArtworkCache.get("pkg:" + tile.id + ":" + (banner ? 1 : 0));
-            if (cached != null) {
-                tile.artwork = cached;
-                tile.banner = banner;
-                return tile;
-            }
-        }
-        Drawable art = loadHighResDrawable(pm, resolve, true);
-        tile.banner = art != null;
-        if (art == null && (resolve.activityInfo.icon != 0 || resolve.activityInfo.applicationInfo.icon != 0)) {
-            art = loadHighResDrawable(pm, resolve, false);
-        }
-        boolean lean = ArtworkCache.lean(host);
-        String cacheKey = "pkg:" + tile.id + ":" + (tile.banner ? 1 : 0);
-        if (art != null && !tile.banner) {
-            tile.artwork = ArtworkStyle.card(art, lean);
+
+        Bitmap cachedBanner = ArtworkCache.get("pkg:" + tile.id + ":banner");
+        if (cachedBanner != null) {
+            tile.artwork = cachedBanner;
             tile.banner = true;
-            ArtworkCache.put("pkg:"+tile.id+":1",tile.artwork);
             return tile;
         }
-        if (art != null) {
-            int w = tile.banner ? (lean ? 512 : 640) : 256;
-            int h = tile.banner ? (lean ? 288 : 360) : 256;
+        String coverStyle = host.cards.cover(tile.id);
+        boolean hasCustomCover = !"original".equals(coverStyle);
+        boolean lean = ArtworkCache.lean(host);
+        Drawable bannerArt = loadHighResDrawable(pm, resolve, true);
+        if (bannerArt != null) {
+            int w = lean ? TileComposer.LEAN_WIDTH : TileComposer.RICH_WIDTH;
+            int h = lean ? TileComposer.LEAN_HEIGHT : TileComposer.RICH_HEIGHT;
             tile.artwork = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
             tile.artwork.setHasMipMap(true);
             Canvas canvas = new Canvas(tile.artwork);
-            art.setBounds(0, 0, w, h);
-            art.draw(canvas);
-            ArtworkCache.put(cacheKey, tile.artwork);
+            bannerArt.setBounds(0, 0, w, h);
+            bannerArt.draw(canvas);
+            tile.banner = true;
+            ArtworkCache.put("pkg:" + tile.id + ":banner", tile.artwork);
+            return tile;
+        }
+        if (hasCustomCover) {
+            return tile;
+        }
+        if (autoCompose) {
+            String displayLabel = host.cards.name(tile.id, rawLabel);
+            long updatedAt = packageUpdateTime(pm, tile.id);
+            String composedKey = TileComposer.cacheKey(tile.id, displayLabel, updatedAt, lean);
+            Bitmap composed = ArtworkCache.get(composedKey);
+            if (composed == null) {
+                composed = ArtworkCache.getDisk(tile.id, composedKey);
+                if (composed != null) ArtworkCache.put(composedKey, composed);
+            }
+            if (composed != null) {
+                tile.artwork = composed;
+                tile.banner = true;
+                return tile;
+            }
+            Drawable icon = (resolve.activityInfo.icon != 0 || resolve.activityInfo.applicationInfo.icon != 0)
+                    ? loadHighResDrawable(pm, resolve, false) : null;
+            if (icon != null) {
+                Bitmap iconBitmap = TileComposer.rasterizeIcon(icon);
+                if (iconBitmap != null) {
+                    tile.artwork = iconBitmap;
+                    tile.banner = false;
+                    tile.tint = TileComposer.extractDominant(iconBitmap);
+                    pendingCompose.add(new ComposeTask(tile.id, composedKey, iconBitmap, displayLabel, lean));
+                }
+            }
+            return tile;
+        }
+        Bitmap legacy = ArtworkCache.get("pkg:" + tile.id + ":legacy");
+        if (legacy != null) {
+            tile.artwork = legacy;
+            tile.banner = true;
+            return tile;
+        }
+        Drawable icon = (resolve.activityInfo.icon != 0 || resolve.activityInfo.applicationInfo.icon != 0)
+                ? loadHighResDrawable(pm, resolve, false) : null;
+        if (icon != null) {
+            tile.artwork = ArtworkStyle.card(icon, lean);
+            tile.banner = true;
+            ArtworkCache.put("pkg:" + tile.id + ":legacy", tile.artwork);
         }
         return tile;
+    }
+
+    private static long packageUpdateTime(PackageManager pm, String packageName) {
+        try {
+            return pm.getPackageInfo(packageName, 0).lastUpdateTime;
+        } catch (Exception ignored) {
+            return 0L;
+        }
     }
 
     private static Drawable loadHighResDrawable(PackageManager pm, ResolveInfo resolve, boolean banner) {
@@ -86,9 +146,11 @@ final class AppCatalog {
         final Row current = host.home.row>=0&&host.home.row<host.home.rows.size()?host.home.rows.get(host.home.row):null;
         final String focusedId = current==null||current.selected<0||current.selected>=current.tiles.size()?null:current.tiles.get(current.selected).id;
         final String focusedRow = current==null?null:current.orderKey;
+        final boolean autoCompose = host.appearance().getBoolean("auto_compose_tiles", true);
         host.appReads.execute(() -> {
             if(generation!=loadGeneration||Thread.currentThread().isInterrupted())return;
             ArrayList<Row> result = new ArrayList<>();
+            ArrayList<ComposeTask> pendingCompose = new ArrayList<>();
             Row apps = new Row("我的应用", "\ue333");
             Row inputs = new Row("输入源", "\ue890");
             Row others = new Row("其他应用", "\ue5c3");
@@ -102,7 +164,7 @@ final class AppCatalog {
                     String id = r.activityInfo.packageName;
                     if (!excluded.contains(id) && !seen.contains(id)) {
                         try {
-                            apps.tiles.add(applicationTile(r));
+                            apps.tiles.add(applicationTile(r, autoCompose, pendingCompose));
                             seen.add(id);
                         } catch (Exception | OutOfMemoryError e) {
                             Diagnostics.event("APP_TILE_FAILED");
@@ -115,7 +177,7 @@ final class AppCatalog {
                     String id = r.activityInfo.packageName;
                     if (!excluded.contains(id) && !seen.contains(id)) {
                         try {
-                            Tile t = applicationTile(r);
+                            Tile t = applicationTile(r, autoCompose, pendingCompose);
                             seen.add(id);
                             if (id.equals("com.xiaomi.mitv.tvplayer") || id.equals("com.mitv.tvplayer")) apps.tiles.add(t);
                             else others.tiles.add(t);
@@ -129,7 +191,7 @@ final class AppCatalog {
                     for (ResolveInfo r : pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).setPackage(tvPlayer), 0)) {
                         if (r != null && r.activityInfo != null && r.activityInfo.exported && !seen.contains(tvPlayer)) {
                             try {
-                                apps.tiles.add(applicationTile(r));
+                                apps.tiles.add(applicationTile(r, autoCompose, pendingCompose));
                                 seen.add(tvPlayer);
                                 break;
                             } catch (Exception | OutOfMemoryError e) {
@@ -149,7 +211,7 @@ final class AppCatalog {
                         resolved.activityInfo=info;
                         for(Iterator<Tile> it=apps.tiles.iterator();it.hasNext();)if(it.next().id.equals(id))it.remove();
                         for(Iterator<Tile> it=others.tiles.iterator();it.hasNext();)if(it.next().id.equals(id))it.remove();
-                        apps.tiles.add(applicationTile(resolved));
+                        apps.tiles.add(applicationTile(resolved, autoCompose, pendingCompose));
                         seen.add(id);
                     } catch(PackageManager.NameNotFoundException|RuntimeException ignored) { }
                 }
@@ -256,6 +318,15 @@ final class AppCatalog {
                     host.home.describeFocus();
                     host.home.invalidate();
                     if(host.phone!=null)host.phone.catalogChanged();
+                    for (ComposeTask task : pendingCompose) {
+                        TileComposer.composeAsync(task.packageName, task.cacheKey, task.iconBitmap, task.label, task.lean,
+                                composed -> host.handler.post(() -> {
+                                    if (host.isDestroyed() || generation != loadGeneration) return;
+                                    if (!host.appearance().getBoolean("auto_compose_tiles", true)) return;
+                                    if (!"original".equals(host.cards.cover(task.packageName))) return;
+                                    applyCoverImage(task.packageName, composed);
+                                }));
+                    }
                 }
             });
         });

@@ -52,7 +52,7 @@ final class SettingsCatalog {
         specs.put("recent_double_ms",new int[]{200,700,400});
         INT_SPECS=Collections.unmodifiableMap(specs);
         Set<String> home=new LinkedHashSet<>(specs.keySet());
-        home.addAll(Arrays.asList("control_center_enabled","ambient_enabled","ambient_pure_wallpaper","ambient_weather","weather_enabled","weather_show_icon","weather_show_current","weather_show_range","weather_show_city","weather_icon_colorful","now_playing","recent_enabled","recent_wake","tv_sort","wallpaper_label","wallpaper_id","order_tv","order_inputs","order_favorites","order_other"));
+        home.addAll(Arrays.asList("auto_compose_tiles","control_center_enabled","ambient_enabled","ambient_pure_wallpaper","ambient_weather","weather_enabled","weather_show_icon","weather_show_current","weather_show_range","weather_show_city","weather_icon_colorful","now_playing","recent_enabled","recent_wake","tv_sort","wallpaper_label","wallpaper_id","order_tv","order_inputs","order_favorites","order_other"));
         HOME_KEYS=Collections.unmodifiableSet(home);
     }
     static int[] range(String key){
@@ -77,7 +77,7 @@ final class SettingsCatalog {
         if(group.equals("cards"))return (key.contains(":")||key.equals("pin_order"))?"s":"set";
         if(group.equals("cast"))return key.equals("cast_confirm")?"b":"i";
         if(key.startsWith("opened:"))return "l";
-        if(key.equals("control_center_enabled")||key.equals("ambient_enabled")||key.equals("ambient_pure_wallpaper")||key.equals("ambient_weather")
+        if(key.equals("auto_compose_tiles")||key.equals("control_center_enabled")||key.equals("ambient_enabled")||key.equals("ambient_pure_wallpaper")||key.equals("ambient_weather")
                 ||key.equals("weather_enabled")||key.equals("weather_show_icon")||key.equals("weather_show_current")
                 ||key.equals("weather_show_range")||key.equals("weather_show_city")||key.equals("weather_icon_colorful")
                 ||key.equals("now_playing")||key.equals("recent_enabled")||key.equals("recent_wake"))return "b";

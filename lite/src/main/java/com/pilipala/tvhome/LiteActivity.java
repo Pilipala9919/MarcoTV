@@ -58,6 +58,8 @@ public final class LiteActivity extends Activity {
         String id,origLabel,label,version,cover;
         Intent intent;
         Bitmap icon;
+        int tileTopColor,tileBottomColor;
+        LinearGradient tileGradient;
         boolean pinned,hidden,favorite,systemApp,updatedSystemApp;
         long opened,pinOrder;
         int customOrder=Integer.MAX_VALUE,favOrder=Integer.MAX_VALUE;
@@ -422,6 +424,7 @@ public final class LiteActivity extends Activity {
                             return a.label.compareToIgnoreCase(b.label);
                         }
                     });
+                    int[] iconPixels=new int[96*96];
                     for(int i=0;i<Math.min(iconLimit,found.size());i++){
                         if(destroyed)break;
                         try{
@@ -432,6 +435,12 @@ public final class LiteActivity extends Activity {
                             float f=84f/Math.max(w,h);
                             d.setBounds((int)(48-w*f/2),(int)(48-h*f/2),(int)(48+w*f/2),(int)(48+h*f/2));
                             d.draw(new Canvas(a.icon));
+                            a.icon.getPixels(iconPixels,0,96,0,0,96,96);
+                            int dominant=TilePalette.extractDominantColor(iconPixels,96,96);
+                            int[] grad=TilePalette.gradientColors(dominant);
+                            a.tileTopColor=grad[0];
+                            a.tileBottomColor=grad[1];
+                            a.tileGradient=new LinearGradient(0f,0f,0f,1f,grad[0],grad[1],Shader.TileMode.CLAMP);
                         }catch(Exception ignored){}
                     }
                 }catch(Exception failure){
@@ -1907,7 +1916,17 @@ public final class LiteActivity extends Activity {
                 }
                 if(!drewCustomImg){
                     p.setColor(Color.WHITE);
-                    p.setShader(colorCover>=0?colorCoverFills[colorCover]:(focus?focusFill:cardFill));
+                    if(colorCover>=0){
+                        p.setShader(colorCoverFills[colorCover]);
+                    }else if(app.tileGradient!=null){
+                        shaderMatrix.reset();
+                        shaderMatrix.setScale(1f,Math.max(1f,hh*2f));
+                        shaderMatrix.postTranslate(x,cy-hh);
+                        app.tileGradient.setLocalMatrix(shaderMatrix);
+                        p.setShader(app.tileGradient);
+                    }else{
+                        p.setShader(focus?focusFill:cardFill);
+                    }
                     c.drawRoundRect(rect,radius,radius,p);
                     p.setShader(null);
                     if(surfacePct>0){

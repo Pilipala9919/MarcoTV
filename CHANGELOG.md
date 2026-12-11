@@ -22,6 +22,10 @@
   - 新增 `HomeHierarchyPolicy`，桌面时钟 `clock_size` 默认值从 `96` 降至 `68`（约 70%，保留 `36–160` 自定义上限，屏保 `ambient_clock_size` 保持 `176` 与 Lite 默认 `96` 不变），并对旧版默认 `96` 执行一次 `clock_size_v023` 迁移（已自定义的非 `96` 尺寸完全保留）。
   - 行标题由 `34px Bold` 调整为 `30px Medium`（透明度 `85%`），焦点磁贴名称维持 `36px Bold`、未选中名称默认隐藏，并在 Magic Desktop 中新增与 `label_opacity` 联动的「始终显示名称（55%）」快捷预设。
   - 首页左上角收起态品牌徽标新增带 4px 内边距的深色毛玻璃胶囊底，亮壁纸下保持清晰对比度，并可平滑过渡至展开菜单栏；新增离线测试 `test_home_hierarchy.py`。
+- **自动磁贴生成与 Lite 同步（V2）**：
+  - 新增纯 Java / API 14 兼容的 `TilePalette`（24×24 采样跳过透明与近黑白像素、HSL 饱和度加权众数主色提取、顶部 +8% / 底部 −10% 竖向渐变、WCAG 对比度自动黑白墨字选择）与异步 `TileComposer`（对无横幅且无用户封面的应用合成 16:9 横幅位图：竖向渐变 + 极低透明度放大模糊图标纹理 + 左侧 1/3 52% 高度图标 + 右侧 Title 字号应用名，走现有 banner 路径）。
+  - 为 `ArtworkCache` 增加 `cacheDir/composed-tiles` 磁盘缓存层（16 MB 上限、按包失效、完全独立于 `filesDir` 与 `BackupStore` 白名单，不进备份且可随时重建）。
+  - 在 Magic Desktop 新增「自动生成磁贴（默认开）」开关（同步 `SettingsCatalog` / `BackupStore` 白名单 `auto_compose_tiles`），关闭时可退回原有图标卡片样式；同步将 `TilePalette` 主色提取与纯色竖向渐变（无模糊纹理）下放至 Marco TV Lite，并新增离线测试 `test_tile_composer.py`。
 
 ## 0.22.1 · 2026-11-28
 
