@@ -31,6 +31,7 @@ final class PersonalizationPanel extends LinearLayout {
     private final List<Runnable> toggleRefreshes = new ArrayList<>();
     private final Map<String, View> groups = new LinkedHashMap<>();
     private TvDialog page;
+    private ChoiceMenu focusDamping;
     private ChoiceMenu clockStyle;
     private ChoiceMenu clockColorMode;
     private ChoiceMenu weatherSource;
@@ -63,6 +64,16 @@ final class PersonalizationPanel extends LinearLayout {
                 () -> host.loadApplications());
         slider("卡片质感", "card_surface", 0, 100, 55, "%", null);
         slider("界面动效时长", "motion_duration", 120, 500, 260, " ms", null);
+        focusDamping = new ChoiceMenu(host, "焦点弹性", MotionSpring.DAMPING_LABELS,
+                Math.max(0, Math.min(1, host.preferences.getInt("focus_damping_mode", MotionSpring.MODE_STEADY))), value -> {
+            host.preferences.edit().putInt("focus_damping_mode", value).apply();
+            host.home.refreshAppearance();
+            host.home.invalidate();
+        }, () -> selectScene("focus_damping_mode"));
+        focusDamping.setOnBeforeOpen(() -> collapseAllExcept(null));
+        LinearLayout.LayoutParams dampingParams = new LinearLayout.LayoutParams(-1, -2);
+        dampingParams.bottomMargin = dp(6);
+        addView(focusDamping, dampingParams);
 
         section("clock", "时间与屏保");
         clockStyle = new ChoiceMenu(host, "时钟字体", ClockScene.STYLES, host.preferences.getInt("clock_style", 0), value -> {
@@ -172,6 +183,7 @@ final class PersonalizationPanel extends LinearLayout {
     }
 
     private void collapseAllExcept(ParameterCard keep) {
+        if (focusDamping != null && focusDamping.isExpanded()) focusDamping.closeMenu(false);
         if (clockStyle != null && clockStyle.isExpanded()) clockStyle.closeMenu(false);
         if (clockColorMode != null && clockColorMode.isExpanded()) clockColorMode.closeMenu(false);
         if (weatherSource != null && weatherSource.isExpanded()) weatherSource.closeMenu(false);
@@ -182,6 +194,10 @@ final class PersonalizationPanel extends LinearLayout {
     }
 
     private boolean handleBack() {
+        if (focusDamping != null && focusDamping.isExpanded()) {
+            focusDamping.closeMenu(true);
+            return true;
+        }
         if (clockStyle != null && clockStyle.isExpanded()) {
             clockStyle.closeMenu(true);
             return true;
@@ -535,6 +551,7 @@ final class PersonalizationPanel extends LinearLayout {
     private void applyDefaults() {
         boolean autoComposeWasOff = !host.preferences.getBoolean("auto_compose_tiles", true);
         SharedPreferences.Editor editor = host.preferences.edit();
+        editor.putInt("focus_damping_mode", MotionSpring.MODE_STEADY);
         editor.putInt("clock_style", 0);
         editor.putInt("clock_color_mode", 0);
         editor.putInt("weather_source", 0);
@@ -548,6 +565,8 @@ final class PersonalizationPanel extends LinearLayout {
             editor.putInt(entry.getKey(), def);
         }
         editor.apply();
+        focusDamping.setValue(MotionSpring.MODE_STEADY);
+        focusDamping.closeMenu(false);
         clockStyle.setValue(0);
         clockStyle.closeMenu(false);
         clockColorMode.setValue(0);

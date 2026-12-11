@@ -24,6 +24,7 @@ final class SettingsCatalog {
         specs.put("label_opacity",new int[]{0,100,0});
         specs.put("card_surface",new int[]{0,100,55});
         specs.put("motion_duration",new int[]{120,500,260});
+        specs.put("focus_damping_mode",new int[]{0,1,0});
         specs.put("clock_style",new int[]{0,3,0});
         specs.put("clock_color_mode",new int[]{0,9,0});
         specs.put("clock_hue",new int[]{0,360,210});

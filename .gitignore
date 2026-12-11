@@ -114,3 +114,5 @@ CLAUDE.md
 !scripts/test_shelf_scroll.py
 !scripts/AllAppsDrawerChecks.java
 !scripts/test_all_apps_drawer.py
+!scripts/FocusParallaxChecks.java
+!scripts/test_focus_parallax.py

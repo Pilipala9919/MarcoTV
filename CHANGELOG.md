@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **焦点视差与可选回弹（M1）**：
+  - `MotionSpring` 新增阻尼比参数（默认保持 `1.0` 临界阻尼），精确解析支持欠阻尼（如 `0.78`）与过阻尼响应，保留既有快速反向位置/速度连续性；在 Magic Desktop 新增「焦点弹性：稳重 (1.0) / 灵动 (0.78)」选项并同步至 `HomeAppearanceCache`、`SettingsCatalog` / `BackupStore` 白名单与 `SettingsTaxonomy`。
+  - 新增独立 `FocusParallax`（独立双轴 `MotionSpring`），焦点磁贴按最近方向键触发 `±6px`、背景层与内容层 `1:1.6` 位移视差并在 `300ms` 内平滑回中；扩展 `test_motion.py` 欠阻尼超调幅度与收敛时间测试（原有 10 项全部通过）并新增 `test_focus_parallax.py`。
 - **全部应用页重做（V4）**：
   - 将 `AllAppsDrawer` 重构为全屏模糊壁纸 + 60% 暗化背景（不再使用卡片式弹窗），采用 6 列 16:9 磁贴网格，复用 V2 `TileComposer` 合成磁贴与首页 `drawTile` 一致的弹簧放大上浮、阴影、表面高光/掠光及边缘高光焦点效果。
   - 顶部精简为标题「全部应用 · N」、筛选胶囊（全部 / TV / 手机 / 已隐藏）与右上「菜单键：更多」提示，移除说明文字与底部通栏按钮；返回键直接返回，菜单键呼出 `ChoiceMenu` 提供「查找其他入口 / 应用管理与卸载」，保留既有长按管理/卸载/添加到桌面流程并同步更新 `DrawerHomeChecks` 与离线测试 `test_all_apps_drawer.py`。

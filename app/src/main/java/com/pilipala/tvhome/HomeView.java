@@ -99,6 +99,8 @@ final class HomeView extends View {
     private float labelOpacity;
     private float surfaceStrength;
     private float motionSpeed=1;
+    private float focusDampingRatio=MotionSpring.DAMPING_STEADY;
+    final FocusParallax focusParallax=new FocusParallax();
     final HomeAppearanceCache appearanceCache = new HomeAppearanceCache();
     private WallpaperLayerView wallpaperLayer;
     void attachWallpaperLayer(WallpaperLayerView layer) {
@@ -409,7 +411,17 @@ final class HomeView extends View {
         labelOpacity = appearanceCache.labelOpacity;
         surfaceStrength = appearanceCache.surfaceStrength;
         motionSpeed = appearanceCache.motionSpeed;
+        focusDampingRatio = appearanceCache.focusDampingRatio;
+        applyFocusDamping();
         syncWallpaperLayer();
+    }
+
+    private void applyFocusDamping() {
+        for (Row r : rows) {
+            for (Tile t : r.tiles) {
+                t.emphasis.setDampingRatio(focusDampingRatio);
+            }
+        }
     }
 
     void onPreferencesChanged() {
@@ -438,6 +450,7 @@ final class HomeView extends View {
         edge.snap(0);
         headerMenu.collapseToBrand();
         headerMenuExpand.snap(0);
+        focusParallax.reset();
         stopMotion();
         row = 0;
         section.snap(0);
@@ -494,7 +507,11 @@ final class HomeView extends View {
         for(int i=0;i<headerFocus.length;i++)headerFocus[i].target(row==-1&&sel==i?1:0);
         for (int i = 0; i < rows.size(); i++) {
             Row r = rows.get(i);
-            for (int j = 0; j < r.tiles.size(); j++) r.tiles.get(j).emphasis.target(i == row && j == r.selected ? 1 : 0);
+            for (int j = 0; j < r.tiles.size(); j++) {
+                Tile t = r.tiles.get(j);
+                t.emphasis.setDampingRatio(focusDampingRatio);
+                t.emphasis.target(i == row && j == r.selected ? 1 : 0);
+            }
         }
         if (!motionScheduled && host.foreground && isAttachedToWindow()) {
             motionScheduled = true;
@@ -522,6 +539,7 @@ final class HomeView extends View {
         moving|=edge.step(dt);
         moving|=entrance.step(dt);
         moving|=headerMenuExpand.step(dt);
+        moving|=focusParallax.step(dt);
         for(MotionSpring focus:headerFocus)moving|=focus.step(dt);
         moving|=headerLeft.step(dt);
         moving|=headerRight.step(dt);
@@ -542,6 +560,7 @@ final class HomeView extends View {
     }
 
     void stopMotion() {
+        focusParallax.reset();
         for(Row r:rows)for(Tile t:r.tiles)t.press.snap(0);
         Choreographer.getInstance().removeFrameCallback(motionFrame);
         motionScheduled = false;
@@ -1352,15 +1371,24 @@ final class HomeView extends View {
         float baseHeight = tileHeight(tile);
         if (x + baseWidth * 0.75f < -120 || x - baseWidth * 0.75f > 2040) return;
         float emphasis = clampedEmphasis(tile);
+        float rawEmphasis = Math.max(-0.08f, Math.min(1.15f, tile.emphasis.value));
         float press = Math.max(0, Math.min(1, tile.press.value));
-        float zoom = (1 + focusScale * emphasis) * (1 - .035f * press);
-        float y = shelfY - 16 * emphasis;
+        float zoom = (1 + focusScale * rawEmphasis) * (1 - .035f * press);
+        float bgPx = focusParallax.backgroundOffsetX(emphasis);
+        float bgPy = focusParallax.backgroundOffsetY(emphasis);
+        float relContentPx = focusParallax.relativeContentOffsetX(emphasis);
+        float relContentPy = focusParallax.relativeContentOffsetY(emphasis);
+        float cardCenterX = x + bgPx;
+        float y = shelfY - 16 * rawEmphasis + bgPy;
         float contentZoom = zoom * Math.min(1f, Math.min(baseWidth / 320f, baseHeight / 180f));
         float w = baseWidth * zoom, h = baseHeight * zoom;
-        if ((emphasis < 0.002f || emphasis > 0.998f) && press < 0.002f) {
-            rect.set(Math.round(x - w / 2), Math.round(y - h / 2), Math.round(x + w / 2), Math.round(y + h / 2));
+        boolean settled = (emphasis < 0.002f || emphasis > 0.998f) && press < 0.002f
+                && Math.abs(rawEmphasis - emphasis) < 0.001f
+                && Math.abs(bgPx) < 0.05f && Math.abs(bgPy) < 0.05f;
+        if (settled) {
+            rect.set(Math.round(cardCenterX - w / 2), Math.round(y - h / 2), Math.round(cardCenterX + w / 2), Math.round(y + h / 2));
         } else {
-            rect.set(x - w / 2, y - h / 2, x + w / 2, y + h / 2);
+            rect.set(cardCenterX - w / 2, y - h / 2, cardCenterX + w / 2, y + h / 2);
         }
         float baseRad = tileRadius(tile);
         float cardRadius = Math.min(baseRad * zoom, Math.min(w, h) * 0.5f);
@@ -1398,9 +1426,10 @@ final class HomeView extends View {
         if (tile.artwork != null) {
             if (tile.banner) {
                 if (tile.shader == null) tile.shader = new BitmapShader(tile.artwork, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
-                float fit = Math.max(rect.width() / tile.artwork.getWidth(), rect.height() / tile.artwork.getHeight()) * (1f + 0.028f * emphasis);
+                float fit = Math.max(rect.width() / tile.artwork.getWidth(), rect.height() / tile.artwork.getHeight()) * (1f + 0.045f * emphasis);
                 artworkMatrix.setScale(fit, fit);
-                artworkMatrix.postTranslate(rect.centerX() - tile.artwork.getWidth() * fit / 2, rect.centerY() - tile.artwork.getHeight() * fit / 2);
+                artworkMatrix.postTranslate(rect.centerX() - tile.artwork.getWidth() * fit / 2 + relContentPx,
+                        rect.centerY() - tile.artwork.getHeight() * fit / 2 + relContentPy);
                 tile.shader.setLocalMatrix(artworkMatrix);
                 artworkPaint.setShader(tile.shader);
                 artworkPaint.setAlpha(Math.round(255 * opacity));
@@ -1408,19 +1437,20 @@ final class HomeView extends View {
                 artworkPaint.setShader(null);
             } else {
                 float size = 116 * contentZoom;
-                iconBounds.set(rect.centerX() - size / 2, rect.centerY() - size / 2, rect.centerX() + size / 2, rect.centerY() + size / 2);
+                iconBounds.set(rect.centerX() - size / 2 + relContentPx, rect.centerY() - size / 2 + relContentPy,
+                        rect.centerX() + size / 2 + relContentPx, rect.centerY() + size / 2 + relContentPy);
                 artworkPaint.setAlpha(Math.round(255 * opacity));
                 canvas.drawBitmap(tile.artwork, null, iconBounds, artworkPaint);
             }
         } else if (tile.tint != 0) {
-            icon(canvas, tile.glyph, rect.centerX(), rect.centerY() - 20 * contentZoom, 60 * contentZoom, alphaColor(DesignTokens.TILE_COVER_GLYPH, opacity));
+            icon(canvas, tile.glyph, rect.centerX() + relContentPx, rect.centerY() - 20 * contentZoom + relContentPy, 60 * contentZoom, alphaColor(DesignTokens.TILE_COVER_GLYPH, opacity));
             float coverMax = Math.max(100f, baseWidth - 85f);
             if (tile.coverLabel == null || Math.abs(tile.coverLabelWidth - coverMax) > 1f) {
                 tile.coverLabelWidth = coverMax;
                 tile.coverLabel = clippedLabel(tile.label, coverMax, DesignTokens.TEXT_BODY);
             }
-            text(canvas, tile.coverLabel, rect.centerX(), rect.centerY() + 48 * contentZoom, DesignTokens.TEXT_BODY * contentZoom, bold, alphaColor(Color.WHITE, opacity), Paint.Align.CENTER);
-        } else icon(canvas, tile.kind == 1 ? "\ue333" : "\ue859", rect.centerX(), rect.centerY(), 112 * contentZoom, alphaColor(Color.WHITE, opacity));
+            text(canvas, tile.coverLabel, rect.centerX() + relContentPx, rect.centerY() + 48 * contentZoom + relContentPy, DesignTokens.TEXT_BODY * contentZoom, bold, alphaColor(Color.WHITE, opacity), Paint.Align.CENTER);
+        } else icon(canvas, tile.kind == 1 ? "\ue333" : "\ue859", rect.centerX() + relContentPx, rect.centerY() + relContentPy, 112 * contentZoom, alphaColor(Color.WHITE, opacity));
         if (surfaceStrength > 0) {
             surfaceMatrix.setScale(rect.width(), rect.height());
             surfaceMatrix.postTranslate(rect.left, rect.top);
@@ -1711,6 +1741,8 @@ final class HomeView extends View {
             return true;
         }
         Row r = rows.get(row);
+        int prevRow = row;
+        int prevSelected = r.selected;
         if (code == KeyEvent.KEYCODE_DPAD_LEFT) {
             if(r.selected==0&&event.getRepeatCount()==0){
                 edgeSelected=0;
@@ -1719,10 +1751,20 @@ final class HomeView extends View {
                 return true;
             }
             r.selected=Math.max(0,r.selected-1);
+            if (r.selected != prevSelected) focusParallax.impulse(-1, 0);
         }
-        else if (code == KeyEvent.KEYCODE_DPAD_RIGHT) r.selected = Math.max(0,Math.min(r.tiles.size() - 1, r.selected + 1));
-        else if (code == KeyEvent.KEYCODE_DPAD_UP) row=row==0&&host.playback.item!=null?-2:row-1;
-        else if (code == KeyEvent.KEYCODE_DPAD_DOWN) row = Math.min(rows.size() - 1, row + 1);
+        else if (code == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            r.selected = Math.max(0,Math.min(r.tiles.size() - 1, r.selected + 1));
+            if (r.selected != prevSelected) focusParallax.impulse(1, 0);
+        }
+        else if (code == KeyEvent.KEYCODE_DPAD_UP) {
+            row=row==0&&host.playback.item!=null?-2:row-1;
+            if (row >= 0 && row != prevRow) focusParallax.impulse(0, -1);
+        }
+        else if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
+            row = Math.min(rows.size() - 1, row + 1);
+            if (row != prevRow) focusParallax.impulse(0, 1);
+        }
         ensureVisible();
         animateFocus();
         describeFocus();

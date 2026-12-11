@@ -17,7 +17,7 @@ import java.util.Set;
 final class HomeAppearanceCache {
     private static final String[] INT_KEYS = {
             "card_radius", "focus_scale", "label_opacity", "label_mode", "card_surface",
-            "motion_duration", "card_width", "card_height", "card_depth", "card_row_position",
+            "motion_duration", "focus_damping_mode", "card_width", "card_height", "card_depth", "card_row_position",
             "wallpaper_dim", "ambient_dim", "ambient_transition",
             "clock_size", "ambient_clock_size", "ambient_clock_brightness",
             "clock_style", "clock_tilt", "clock_color_mode", "clock_hue", "clock_lightness",
@@ -34,6 +34,8 @@ final class HomeAppearanceCache {
     float labelOpacity = 0f;
     float surfaceStrength = 0.55f;
     float motionSpeed = 1f;
+    int focusDampingMode = 0;
+    float focusDampingRatio = 1.0f;
     float cardWidthPx = 320f;
     float cardHeightPx = 180f;
     int cardDepth = 0;
@@ -69,6 +71,8 @@ final class HomeAppearanceCache {
         labelOpacity = appearance.getInt("label_opacity", defaultLabel) / 100f;
         surfaceStrength = Math.max(0, Math.min(100, appearance.getInt("card_surface", 55))) / 100f;
         motionSpeed = 260f / Math.max(120, Math.min(500, appearance.getInt("motion_duration", 260)));
+        focusDampingMode = Math.max(0, Math.min(1, appearance.getInt("focus_damping_mode", 0)));
+        focusDampingRatio = focusDampingMode == 1 ? 0.78f : 1.0f;
         cardWidthPx = 3.2f * Math.max(60, Math.min(160, appearance.getInt("card_width", 100)));
         cardHeightPx = 1.8f * Math.max(70, Math.min(130, appearance.getInt("card_height", 100)));
         cardDepth = Math.max(0, Math.min(100, appearance.getInt("card_depth", 0)));
