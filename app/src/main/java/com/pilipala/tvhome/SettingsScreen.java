@@ -692,6 +692,7 @@ final class SettingsScreen extends LinearLayout {
     private boolean readToggle(String key) {
         SharedPreferences sys = SystemIntegration.prefs(host);
         switch (key) {
+            case "control_center_enabled": return host.preferences.getBoolean("control_center_enabled", true);
             case "ambient_enabled": return host.preferences.getBoolean("ambient_enabled", true);
             case "ambient_pure_wallpaper": return host.preferences.getBoolean("ambient_pure_wallpaper", false);
             case "now_playing": return host.playback.enabled();
@@ -839,6 +840,12 @@ final class SettingsScreen extends LinearLayout {
             case "weather":
                 new WeatherPanel(host).show();
                 break;
+            case "control_center_enabled": {
+                boolean next = !host.preferences.getBoolean("control_center_enabled", true);
+                host.preferences.edit().putBoolean("control_center_enabled", next).apply();
+                refreshCategory(SettingsTaxonomy.GENERAL);
+                break;
+            }
             case "ambient_enabled": {
                 boolean next = !host.preferences.getBoolean("ambient_enabled", true);
                 host.preferences.edit().putBoolean("ambient_enabled", next).apply();

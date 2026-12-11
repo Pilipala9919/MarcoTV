@@ -22,6 +22,7 @@ final class DesktopStage extends FrameLayout {
     final LiveWallpaperView liveWallpaper;
     final WallpaperLayerView wallpaperLayer;
     final HomeView home;
+    final ControlCenter controlCenter;
 
     private final GradientDrawable borderDrawable = new GradientDrawable();
     private float cornerRadius;
@@ -67,6 +68,9 @@ final class DesktopStage extends FrameLayout {
         sceneContainer.addView(wallpaperLayer, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         sceneContainer.addView(home, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         addView(sceneContainer, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
+        controlCenter = new ControlCenter(host);
+        addView(controlCenter, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
         home.attachWallpaperLayer(wallpaperLayer);
         home.overviewRenderer.attachStage(this);

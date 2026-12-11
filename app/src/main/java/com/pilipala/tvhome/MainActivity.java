@@ -40,9 +40,17 @@ public final class MainActivity extends Activity {
         return localPreview!=null?localPreview:previewPreferences==null?preferences:previewPreferences;
     }
     boolean canShowUpdateNotice(){
-        return foreground&&!dialogs.open()&&(recents==null||!recents.visible);
+        return foreground&&!dialogs.open()&&(recents==null||!recents.visible)&&(controlCenter==null||!controlCenter.isOpen());
     }
     RecentApps recents;
+    ControlCenter controlCenter;
+    boolean controlCenterEnabled(){
+        return preferences!=null&&preferences.getBoolean("control_center_enabled",true);
+    }
+    void openControlCenter(){
+        if(!controlCenterEnabled()||controlCenter==null||home==null||dialogs.open())return;
+        controlCenter.open(home.captureFocusSnapshot());
+    }
     private final HomePressTracker homePressTracker=new HomePressTracker();
     String focusAfterLoad;
     NowPlaying playback;
@@ -184,6 +192,7 @@ public final class MainActivity extends Activity {
         wallpaperLibrary = new WallpaperLibrary(this);
         home = new HomeView(this);
         stage = new DesktopStage(this, home);
+        controlCenter = stage.controlCenter;
         setContentView(stage);
         phone = new PhoneManager(this);
         cast = new CastManager(this);
@@ -368,6 +377,7 @@ public final class MainActivity extends Activity {
         handler.removeCallbacks(clock);
         screensaver.pause();
         if(recents!=null)recents.stop();
+        if(controlCenter!=null)controlCenter.closeImmediate();
         if (home != null) {
             home.stopMotion();
             if (home.fade != null) home.fade.cancel();
@@ -426,6 +436,7 @@ public final class MainActivity extends Activity {
         arrivalGate.onNewIntent(intent, recent);
         captureHomeReturnTrace(intent, "new_intent");
         recents.close();
+        if(controlCenter!=null)controlCenter.closeImmediate();
         if(cast!=null&&cast.isPlaying())cast.stopPlayback();
         closeMenus();
         ambientRequested = intent.getBooleanExtra("ambient", false);
@@ -531,6 +542,7 @@ public final class MainActivity extends Activity {
         menuEpoch++;
         if(panels!=null)panels.close();
         dialogs.close();
+        if(controlCenter!=null)controlCenter.closeImmediate();
         if(home!=null)home.preview(null);
     }
 

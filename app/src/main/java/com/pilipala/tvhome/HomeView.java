@@ -71,7 +71,7 @@ final class HomeView extends View {
         invalidate();
     }
     boolean idleMode;
-    private boolean wakingKey, longPressed;
+    private boolean wakingKey, longPressed, menuLongPressed, menuDownTracking;
     private final CardMover mover;
     boolean isMoving(){
         return mover.active();
@@ -1499,11 +1499,50 @@ final class HomeView extends View {
                 host.navigator.appManager();
                 break;
             case OPEN_WIFI:
-                host.network.show();
+                if (host.controlCenterEnabled()) host.openControlCenter();
+                else host.network.show();
                 break;
             default:
                 break;
         }
+    }
+    ControlCenterModel.FocusSnapshot captureFocusSnapshot() {
+        int tileSel = (row >= 0 && row < rows.size()) ? rows.get(row).selected : 0;
+        return new ControlCenterModel.FocusSnapshot(row, tileSel, headerMenu.selected(), headerMenu.isExpanded());
+    }
+    void restoreFocusSnapshot(ControlCenterModel.FocusSnapshot snap) {
+        if (snap == null) return;
+        if (snap.row == -1) {
+            row = -1;
+            headerMenu.restore(snap.headerSlot, snap.headerExpanded);
+        } else if (snap.row == -2 && host.playback != null && host.playback.item != null) {
+            row = -2;
+            headerMenu.onLeaveTopRow();
+        } else if (!rows.isEmpty()) {
+            row = Math.max(0, Math.min(snap.row, rows.size() - 1));
+            Row r = rows.get(row);
+            if (!r.tiles.isEmpty()) r.selected = Math.max(0, Math.min(snap.tileSelected, r.tiles.size() - 1));
+            headerMenu.onLeaveTopRow();
+        }
+        ensureVisible();
+        animateFocus();
+        describeFocus();
+        invalidate();
+    }
+    boolean focusRowByOrderKey(String orderKey) {
+        if (orderKey == null) return false;
+        for (int i = 0; i < rows.size(); i++) {
+            if (orderKey.equals(rows.get(i).orderKey) && !rows.get(i).tiles.isEmpty()) {
+                headerMenu.onLeaveTopRow();
+                row = i;
+                ensureVisible();
+                animateFocus();
+                describeFocus();
+                invalidate();
+                return true;
+            }
+        }
+        return false;
     }
     @Override public boolean onKeyDown(int code, KeyEvent event) {
         if(host.recents.visible)return host.recents.key(code,event);
@@ -1546,10 +1585,22 @@ final class HomeView extends View {
             return true;
         }
         if (code == KeyEvent.KEYCODE_MENU) {
+            if (!host.controlCenterEnabled()) {
+                if (event.getRepeatCount() == 0) {
+                    headerMenu.onLeaveTopRow();
+                    animateFocus();
+                    host.settings();
+                }
+                return true;
+            }
             if (event.getRepeatCount() == 0) {
-                headerMenu.onLeaveTopRow();
-                animateFocus();
-                host.settings();
+                menuLongPressed = false;
+                menuDownTracking = true;
+                event.startTracking();
+            } else if ((event.isLongPress() || event.getRepeatCount() >= 3) && !menuLongPressed) {
+                menuLongPressed = true;
+                menuDownTracking = false;
+                host.openControlCenter();
             }
             return true;
         }
@@ -1569,6 +1620,11 @@ final class HomeView extends View {
             return true;
         }
         if (row == -1) {
+            if (code == KeyEvent.KEYCODE_DPAD_UP
+                    && ControlCenterModel.shouldOpenFromTopBarUp(host.controlCenterEnabled(), row)) {
+                host.openControlCenter();
+                return true;
+            }
             if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
                 headerMenu.onLeaveTopRow();
                 if (!rows.isEmpty() || host.playback.item != null) {
@@ -1626,11 +1682,36 @@ final class HomeView extends View {
         return true;
     }
 
+    @Override public boolean onKeyLongPress(int code, KeyEvent event) {
+        if (code == KeyEvent.KEYCODE_MENU && host.controlCenterEnabled() && !menuLongPressed) {
+            menuLongPressed = true;
+            menuDownTracking = false;
+            host.openControlCenter();
+            return true;
+        }
+        return super.onKeyLongPress(code, event);
+    }
+
     @Override public boolean onKeyUp(int code, KeyEvent event) {
         if(host.recents.visible)return host.recents.key(code,event);
         if(mover.swallowKeyUp())return true;
         if (wakingKey) {
             wakingKey = false;
+            return true;
+        }
+        if (code == KeyEvent.KEYCODE_MENU) {
+            if (menuLongPressed) {
+                menuLongPressed = false;
+                menuDownTracking = false;
+                return true;
+            }
+            if (menuDownTracking) {
+                menuDownTracking = false;
+                headerMenu.onLeaveTopRow();
+                animateFocus();
+                host.settings();
+                return true;
+            }
             return true;
         }
         if(edgeOpen&&isConfirmKey(code)){

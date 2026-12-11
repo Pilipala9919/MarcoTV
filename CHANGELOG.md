@@ -13,6 +13,11 @@
 - **AOT 后台预编译与状态展示（A3）**：
   - 新增 `AotCompiler` 与 `HomeShellSetup.compileSpeed()`，在本机 ADB 授权完成、任务桥启动完成及在线更新后首次启动时，按 `versionCode` 后台最多执行一次 `cmd package compile -m speed -f com.pilipala.tvhome`（不阻塞 UI，失败静默仅记诊断，无重试风暴）。
   - 在「设置 → 系统与关于」与「状态中心 / 详细状态」新增只读项「编译优化：已完成 / 未执行 / 不支持」，并新增离线测试 `test_aot_compiler.py`。
+- **Marco 控制中心（F1）**：
+  - 新增 `ControlCenter`（右侧 560px 浮动玻璃面板，复用 160px 模糊壁纸底图 + `0xB3101722` 叠色 + 1.5px 白色 22% 描边 + `UiMotion` 40px 滑入淡入）与纯逻辑 `ControlCenterModel`。
+  - 支持顶栏按上、Wi-Fi 图标按上/确定及长按菜单键呼出（保留单击菜单键打开设置），返回或最左按左键恢复原焦点，Home 键立即关闭。
+  - 集成时间/网络信号/实时 `TrafficStats` 网速（关闭即停）/可用内存、复用 `VolumeRepeatEngine` 且带系统回读校验的媒体音量滑块、按写入能力显隐的亮度滑块、5 枚圆形快捷键（信号源/无线投屏/Marco 互联/最近任务/屏保）、3 枚横排卡片（Wi-Fi 与网络/Magic Desktop/全部设置）及新版本更新胶囊。
+  - 同步接入 `SettingsTaxonomy` 开关与说明、`BackupStore` 白名单（`control_center_enabled`）、`docs/使用说明.md` 与 `test_control_center.py` 离线校验。
 
 ## 0.22.1 · 2026-11-28
 

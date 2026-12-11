@@ -104,3 +104,5 @@ CLAUDE.md
 !scripts/test_render_cache.py
 !scripts/AotCompilerChecks.java
 !scripts/test_aot_compiler.py
+!scripts/ControlCenterChecks.java
+!scripts/test_control_center.py

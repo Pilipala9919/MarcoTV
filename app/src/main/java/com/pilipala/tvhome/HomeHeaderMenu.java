@@ -64,6 +64,17 @@ final class HomeHeaderMenu {
         }
     }
 
+    void restore(int slot, boolean wantExpanded) {
+        if (slot < SLOT_BRAND || slot > SLOT_WIFI) slot = SLOT_BRAND;
+        if (slot == SLOT_WIFI) {
+            expanded = false;
+            selected = SLOT_WIFI;
+        } else {
+            expanded = wantExpanded;
+            selected = expanded ? slot : SLOT_BRAND;
+        }
+    }
+
     boolean onLeft() {
         if (!expanded) {
             if (selected == SLOT_WIFI) {
