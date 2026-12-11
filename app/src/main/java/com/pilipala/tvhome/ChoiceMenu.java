@@ -25,9 +25,13 @@ final class ChoiceMenu extends LinearLayout {
     private final LinearLayout menu;
     private final RadioButton[] options;
     private Runnable onBeforeOpen;
+    private Listener onOptionConfirmed;
     private int value;
     void setOnBeforeOpen(Runnable action){
         onBeforeOpen=action;
+    }
+    void setOnOptionConfirmed(Listener action){
+        onOptionConfirmed=action;
     }
     ChoiceMenu(Context context,String title,String[] names,int value,Listener listener,Runnable focused){
         super(context);
@@ -83,6 +87,7 @@ final class ChoiceMenu extends LinearLayout {
             row.setOnClickListener(v->{
                 setValue(selected);
                 closeMenu();
+                if(onOptionConfirmed!=null)onOptionConfirmed.changed(selected);
             });
             menu.addView(row,new LinearLayout.LayoutParams(-1,android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
         }

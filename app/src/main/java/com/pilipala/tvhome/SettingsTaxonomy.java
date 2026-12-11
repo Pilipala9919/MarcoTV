@@ -80,7 +80,7 @@ final class SettingsTaxonomy {
                         new Item("add_app", "添加应用到桌面", Item.DRILL,
                                 "浏览已安装应用并手动添加到桌面，适合未自动显示的 TV 或手机应用。"),
                         new Item("all_apps", "全部应用", Item.DRILL,
-                                "以网格查看全部可启动应用，按确定打开，长按可管理、卸载或添加到桌面。"),
+                                "全屏模糊壁纸 6 列 16:9 磁贴网格，支持全部/TV/手机/已隐藏筛选；按确定打开，长按管理、卸载或添加到桌面，按菜单键查找其他入口。"),
                         new Item("app_manager", "应用管理与卸载", Item.DRILL,
                                 "集中查看全部已安装应用（支持按可卸载/已隐藏/系统筛选），直接执行系统确认卸载、恢复显示或打开系统应用信息。"),
                         new Item("tv_sort", "应用排序", Item.DRILL,

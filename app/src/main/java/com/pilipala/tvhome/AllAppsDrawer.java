@@ -2,158 +2,858 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.pilipala.tvhome;
 
+import android.animation.ArgbEvaluator;
 import android.content.*;
 import android.content.pm.*;
 import android.graphics.*;
 import android.graphics.drawable.*;
+import android.text.TextUtils;
 import android.view.*;
 import android.widget.*;
 import java.text.Collator;
 import java.util.*;
 
-/** Launchable application grid, independent of desktop visibility and add-to-home. */
+/**
+ * Fullscreen blurred-backdrop All Apps drawer with 6-column 16:9 tiles reusing V2 TileComposer
+ * artwork and HomeView drawTile-consistent focus effects, top filter capsules, and Menu-key ChoiceMenu.
+ */
 final class AllAppsDrawer {
     final MainActivity host;
     int generation;
-    AllAppsDrawer(MainActivity h){
-        host=h;
+    private int activeFilter = AllAppsDrawerModel.FILTER_ALL;
+    private DrawerRootView activeRoot;
+    private int lastBackdropGeneration = -1;
+
+    AllAppsDrawer(MainActivity h) {
+        host = h;
     }
+
     static final class Entry {
-        String label,id;
+        String label, id;
         Intent intent;
-        Bitmap icon;
+        Bitmap artwork;
+        boolean banner;
+        boolean ownsArtwork;
+        boolean tvApp;
+        boolean hidden;
+        int tint;
+        String glyph;
+        String composedKey;
+        boolean lean;
     }
-    int dp(int n){
-        return Math.round(n*host.getResources().getDisplayMetrics().density);
+
+    int dp(float n) {
+        return Math.round(n * host.getResources().getDisplayMetrics().density);
     }
-    void show(){
-        final int request=++generation;
-        host.showDialog(new TvDialog.Builder(host).setPageId("all_apps").centered().setTitle("全部应用").setMessage("正在读取应用…")
-                .setNegativeButton("返回",null).create());
-        final int epoch=host.menuEpoch;
-        host.loader.execute(()->{
-            ArrayList<Entry> entries=new ArrayList<>();
-            HashSet<String> seen=new HashSet<>();
-            PackageManager pm=host.getPackageManager();
-            try{
-                for(String category:new String[]{Intent.CATEGORY_LEANBACK_LAUNCHER,Intent.CATEGORY_LAUNCHER})for(ResolveInfo info:pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN)
-                        .addCategory(category),0)){
-                    ActivityInfo a=info.activityInfo;
-                    if(a==null||!AppEntries.launchable(host,a)||a.packageName.equals(host.getPackageName())||!seen.add(a.packageName))continue;
-                    Entry e=new Entry();
-                    e.id=a.packageName;
-                    e.label=String.valueOf(info.loadLabel(pm));
-                    e.intent=new Intent(Intent.ACTION_MAIN).setComponent(new ComponentName(a.packageName,a.name))
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-                    entries.add(e);
+
+    void notifyWallpaperChanged(int wallpaperGeneration) {
+        lastBackdropGeneration = wallpaperGeneration;
+        if (activeRoot != null && activeRoot.isAttachedToWindow()) {
+            activeRoot.invalidate();
+        }
+    }
+
+    void show() {
+        activeFilter = AllAppsDrawerModel.FILTER_ALL;
+        final int request = ++generation;
+        final int epoch = host.menuEpoch;
+        FrameLayout loadingView = new FrameLayout(host) {
+            @Override protected void onDraw(Canvas canvas) {
+                super.onDraw(canvas);
+                drawBlurredBackdrop(canvas);
+            }
+        };
+        loadingView.setWillNotDraw(false);
+        TextView loadingText = new TextView(host);
+        loadingText.setText("全部应用 · 正在读取…");
+        loadingText.setTextColor(DesignTokens.TEXT_PRIMARY_DRAWER);
+        loadingText.setTextSize(18f);
+        loadingText.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        loadingView.addView(loadingText, lp);
+        host.showDialog(new TvDialog.Builder(host)
+                .setPageId("all_apps")
+                .fullscreen()
+                .setTitle("全部应用")
+                .setView(loadingView)
+                .create());
+
+        final boolean autoCompose = host.appearance().getBoolean("auto_compose_tiles", true);
+        final boolean lean = ArtworkCache.lean(host);
+        host.loader.execute(() -> {
+            ArrayList<Entry> entries = new ArrayList<>();
+            HashSet<String> seen = new HashSet<>();
+            PackageManager pm = host.getPackageManager();
+            try {
+                for (String category : new String[]{Intent.CATEGORY_LEANBACK_LAUNCHER, Intent.CATEGORY_LAUNCHER}) {
+                    boolean leanbackCategory = Intent.CATEGORY_LEANBACK_LAUNCHER.equals(category);
+                    for (ResolveInfo info : pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(category), 0)) {
+                        if (request != generation || epoch != host.menuEpoch || host.isDestroyed()) break;
+                        ActivityInfo a = info.activityInfo;
+                        if (a == null || !AppEntries.launchable(host, a)
+                                || a.packageName.equals(host.getPackageName())
+                                || !seen.add(a.packageName)) {
+                            continue;
+                        }
+                        Entry e = new Entry();
+                        e.id = a.packageName;
+                        String rawLabel = String.valueOf(info.loadLabel(pm));
+                        e.label = host.cards.name(e.id, rawLabel);
+                        e.intent = new Intent(Intent.ACTION_MAIN)
+                                .setComponent(new ComponentName(a.packageName, a.name))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                        e.tvApp = leanbackCategory
+                                || "com.xiaomi.mitv.tvplayer".equals(e.id)
+                                || "com.mitv.tvplayer".equals(e.id);
+                        e.hidden = host.cards.contains("hidden", e.id);
+                        e.lean = lean;
+                        loadEntryArtwork(pm, info, e, autoCompose, lean);
+                        entries.add(e);
+                    }
                 }
-                Collator order=Collator.getInstance(Locale.CHINA);
-                Collections.sort(entries,(a,b)->order.compare(a.label,b.label));
-                for(int i=0;i<entries.size();i++){
-                    if(request!=generation||epoch!=host.menuEpoch||host.isDestroyed())break;
-                    try{
-                        Entry e=entries.get(i);
-                        Drawable icon=pm.getApplicationIcon(e.id);
-                        e.icon=Bitmap.createBitmap(56,56,Bitmap.Config.ARGB_8888);
-                        int w=Math.max(1,icon.getIntrinsicWidth()),h=Math.max(1,icon.getIntrinsicHeight());
-                        float scale=48f/Math.max(w,h);
-                        icon.setBounds((int)(28-w*scale/2),(int)(28-h*scale/2),(int)(28+w*scale/2),(int)(28+h*scale/2));
-                        icon.draw(new Canvas(e.icon));
-                    }catch(Exception ignored){}
-                }
-            }catch(RuntimeException failure){
-                recycle(entries);
-                host.handler.post(()->{
-                    if(request==generation&&epoch==host.menuEpoch&&host.isPage("all_apps"))host.showDialog(new TvDialog.Builder(host)
-                            .setPageId("all_apps").centered().setTitle("全部应用").setMessage("读取失败，请返回后重新打开。")
-                            .setNegativeButton("返回",null).create());
+                Collator order = Collator.getInstance(Locale.CHINA);
+                Collections.sort(entries, (a, b) -> order.compare(a.label, b.label));
+            } catch (RuntimeException failure) {
+                recycleOwned(entries);
+                host.handler.post(() -> {
+                    if (request == generation && epoch == host.menuEpoch && host.isPage("all_apps")) {
+                        host.showDialog(new TvDialog.Builder(host)
+                                .setPageId("all_apps")
+                                .centered()
+                                .setTitle("全部应用")
+                                .setMessage("读取失败，请返回后重新打开。")
+                                .create());
+                    }
                 });
                 return;
             }
-            host.handler.post(()->{
-                if(request!=generation||host.isDestroyed()||epoch!=host.menuEpoch||!host.isPage("all_apps")){
-                    recycle(entries);
+            host.handler.post(() -> {
+                if (request != generation || host.isDestroyed() || epoch != host.menuEpoch || !host.isPage("all_apps")) {
+                    recycleOwned(entries);
                     return;
                 }
-                present(entries);
+                present(entries, request, epoch, autoCompose);
             });
         });
     }
-    private static void recycle(List<Entry> entries){
-        for(Entry e:entries)if(e.icon!=null&&!e.icon.isRecycled()){
-            e.icon.recycle();
-            e.icon=null;
+
+    private void loadEntryArtwork(PackageManager pm, ResolveInfo info, Entry e, boolean autoCompose, boolean lean) {
+        String coverStyle = host.cards.cover(e.id);
+        if ("image".equals(coverStyle)) {
+            Bitmap custom = host.cards.loadImage(e.id);
+            if (custom != null) {
+                e.artwork = custom;
+                e.banner = true;
+                return;
+            }
+        } else if (!"original".equals(coverStyle)) {
+            e.artwork = null;
+            e.banner = false;
+            e.tint = coverTint(coverStyle);
+            e.glyph = "\ue5c3";
+            return;
+        }
+
+        Bitmap cachedBanner = ArtworkCache.get("pkg:" + e.id + ":banner");
+        if (cachedBanner != null) {
+            e.artwork = cachedBanner;
+            e.banner = true;
+            return;
+        }
+        Drawable bannerArt = loadHighResDrawable(pm, info, true);
+        if (bannerArt != null) {
+            int w = lean ? TileComposer.LEAN_WIDTH : TileComposer.RICH_WIDTH;
+            int h = lean ? TileComposer.LEAN_HEIGHT : TileComposer.RICH_HEIGHT;
+            Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            bmp.setHasMipMap(true);
+            Canvas canvas = new Canvas(bmp);
+            bannerArt.setBounds(0, 0, w, h);
+            bannerArt.draw(canvas);
+            e.artwork = bmp;
+            e.banner = true;
+            ArtworkCache.put("pkg:" + e.id + ":banner", bmp);
+            return;
+        }
+
+        if (autoCompose) {
+            long updatedAt = packageUpdateTime(pm, e.id);
+            String composedKey = TileComposer.cacheKey(e.id, e.label, updatedAt, lean);
+            e.composedKey = composedKey;
+            Bitmap composed = ArtworkCache.get(composedKey);
+            if (composed == null) {
+                composed = ArtworkCache.getDisk(e.id, composedKey);
+                if (composed != null) ArtworkCache.put(composedKey, composed);
+            }
+            if (composed != null) {
+                e.artwork = composed;
+                e.banner = true;
+                return;
+            }
+            Drawable icon = loadHighResDrawable(pm, info, false);
+            if (icon != null) {
+                Bitmap iconBitmap = TileComposer.rasterizeIcon(icon);
+                if (iconBitmap != null) {
+                    e.artwork = iconBitmap;
+                    e.banner = false;
+                    e.ownsArtwork = true;
+                    e.tint = TileComposer.extractDominant(iconBitmap);
+                }
+            }
+            return;
+        }
+
+        Bitmap legacy = ArtworkCache.get("pkg:" + e.id + ":legacy");
+        if (legacy != null) {
+            e.artwork = legacy;
+            e.banner = true;
+            return;
+        }
+        Drawable icon = loadHighResDrawable(pm, info, false);
+        if (icon != null) {
+            Bitmap card = ArtworkStyle.card(icon, lean);
+            if (card != null) {
+                e.artwork = card;
+                e.banner = true;
+                ArtworkCache.put("pkg:" + e.id + ":legacy", card);
+            }
         }
     }
-    void present(ArrayList<Entry> entries){
-        GridLayout grid=new GridLayout(host);
-        grid.setColumnCount(5);
-        grid.setOrientation(GridLayout.HORIZONTAL);
-        grid.setFocusable(false);
-        int[] ids=new int[entries.size()];
-        for(int i=0;i<ids.length;i++)ids[i]=View.generateViewId();
-        for(int i=0;i<entries.size();i++){
-            Entry e=entries.get(i);
-            TextView item=new TextView(host);
-            item.setId(ids[i]);
-            item.setTag(e.id);
-            item.setText(e.label);
-            item.setGravity(Gravity.CENTER);
-            item.setTextColor(DesignTokens.TEXT_PRIMARY_DRAWER);
-            item.setTextSize(13);
-            item.setIncludeFontPadding(false);
-            item.setLineSpacing(dp(1),1f);
-            item.setMaxLines(2);
-            item.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            item.setPadding(dp(6),dp(DesignTokens.SPACE_1),dp(6),dp(6));
-            item.setFocusable(true);
-            item.setClickable(true);
-            item.setContentDescription(e.label+"，确定打开，长按管理或卸载");
-            GradientDrawable bg=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{DesignTokens.DRAWER_TILE_TOP,DesignTokens.DRAWER_TILE_BOTTOM});
-            bg.setCornerRadius(dp(14));
-            item.setBackground(bg);
-            if(e.icon!=null){
-                Drawable icon=new BitmapDrawable(host.getResources(),e.icon);
-                icon.setBounds(0,0,dp(42),dp(42));
-                item.setCompoundDrawables(null,icon,null,null);
-                item.setCompoundDrawablePadding(dp(6));
-            }
-            GridLayout.LayoutParams lp=new GridLayout.LayoutParams();
-            lp.width=0;
-            lp.height=dp(110);
-            lp.columnSpec=GridLayout.spec(i%5,1f);
-            lp.rowSpec=GridLayout.spec(i/5);
-            lp.setMargins(dp(4),dp(4),dp(4),dp(4));
-            grid.addView(item,lp);
-            if(i%5>0)item.setNextFocusLeftId(ids[i-1]);
-            if(i%5<4&&i+1<ids.length)item.setNextFocusRightId(ids[i+1]);
-            if(i>=5)item.setNextFocusUpId(ids[i-5]);
-            if(i+5<ids.length)item.setNextFocusDownId(ids[i+5]);
-            item.setOnFocusChangeListener((v,focus)->{
-                bg.setStroke(dp(2),focus?DesignTokens.DRAWER_TILE_FOCUS_STROKE:Color.TRANSPARENT);
-                v.animate().scaleX(focus?1.04f:1).scaleY(focus?1.04f:1).setDuration(140).start();
-                if(focus)v.requestRectangleOnScreen(new Rect(0,0,v.getWidth(),v.getHeight()));
-            });
-            item.setOnClickListener(v->{
-                Tile tile=new Tile();
-                tile.id=e.id;
-                tile.label=e.label;
-                tile.intent=e.intent;
-                host.launch(tile);
-            });
-            item.setOnLongClickListener(v->{
-                host.navigator.managePackage(e.id,e.label,e.intent);
-                return true;
-            });
+
+    private static int coverTint(String style) {
+        if ("blue".equals(style)) return DesignTokens.COVER_BLUE;
+        if ("green".equals(style)) return DesignTokens.COVER_GREEN;
+        if ("amber".equals(style)) return DesignTokens.COVER_AMBER;
+        return DesignTokens.COVER_PURPLE;
+    }
+
+    private static long packageUpdateTime(PackageManager pm, String packageName) {
+        try {
+            return pm.getPackageInfo(packageName, 0).lastUpdateTime;
+        } catch (Exception ignored) {
+            return 0L;
         }
-        TvDialog dialog=new TvDialog.Builder(host).setPageId("all_apps").centered().setTitle("全部应用 · "+entries.size())
-                .setMessage(entries.isEmpty()?"没有找到可启动应用。可到添加应用查找其他入口。":"方向键选择 · 确定打开 · 长按管理/卸载或添加到桌面。包含已隐藏的应用，仅显示可启动入口。")
-                .setView(grid).setPositiveButton("应用管理与卸载",(d,w)->host.navigator.appManager())
-                .setNeutralButton("查找其他入口",(d,w)->host.library.show()).setNegativeButton("返回",null)
+    }
+
+    private static Drawable loadHighResDrawable(PackageManager pm, ResolveInfo resolve, boolean banner) {
+        try {
+            ActivityInfo ai = resolve.activityInfo;
+            int resId = banner
+                    ? (ai.banner != 0 ? ai.banner : ai.applicationInfo.banner)
+                    : (ai.icon != 0 ? ai.icon : ai.applicationInfo.icon);
+            if (resId != 0) {
+                android.content.res.Resources res = pm.getResourcesForApplication(ai.applicationInfo);
+                Drawable hi = res.getDrawableForDensity(resId, android.util.DisplayMetrics.DENSITY_XXXHIGH, null);
+                if (hi != null) return hi;
+            }
+        } catch (Throwable ignored) {}
+        try {
+            return banner ? resolve.activityInfo.loadBanner(pm) : resolve.loadIcon(pm);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static void recycleOwned(List<Entry> entries) {
+        if (entries == null) return;
+        for (Entry e : entries) {
+            if (e.ownsArtwork && e.artwork != null && !e.artwork.isRecycled()) {
+                e.artwork.recycle();
+                e.artwork = null;
+                e.ownsArtwork = false;
+            }
+        }
+    }
+
+    private void drawBlurredBackdrop(Canvas canvas) {
+        if (host.home != null) {
+            host.home.overviewRenderer.drawBackdrop(canvas, DesignTokens.DRAWER_BACKDROP_DIM);
+        } else {
+            canvas.drawColor(DesignTokens.BG_LAYER_0);
+        }
+    }
+
+    void present(ArrayList<Entry> entries, final int request, final int epoch, final boolean autoCompose) {
+        final DrawerRootView root = new DrawerRootView(entries);
+        activeRoot = root;
+
+        TvDialog dialog = new TvDialog.Builder(host)
+                .setPageId("all_apps")
+                .fullscreen()
+                .setTitle(AllAppsDrawerModel.titleText(entries.size()))
+                .setView(root)
+                .setBackHandler(root::handleBack)
+                .setKeyHandler(root::handleKey)
                 .create();
-        dialog.onLeave(()->{
-            if(!host.dialogs.hasPage("all_apps"))recycle(entries);
+        dialog.onReturn(() -> {
+            root.refreshHiddenFlags();
+            root.invalidate();
+        });
+        dialog.onLeave(() -> {
+            if (!host.dialogs.hasPage("all_apps")) {
+                if (activeRoot == root) activeRoot = null;
+                recycleOwned(entries);
+            }
         });
         host.showDialog(dialog);
+
+        if (autoCompose) {
+            for (Entry e : entries) {
+                if (!e.banner && e.composedKey != null && e.artwork != null && !e.artwork.isRecycled()) {
+                    final Bitmap sourceIcon = e.artwork;
+                    TileComposer.composeAsync(e.id, e.composedKey, sourceIcon, e.label, e.lean,
+                            composed -> host.handler.post(() -> {
+                                if (host.isDestroyed() || request != generation || epoch != host.menuEpoch) return;
+                                if (!host.appearance().getBoolean("auto_compose_tiles", true)) return;
+                                if (!"original".equals(host.cards.cover(e.id))) return;
+                                e.artwork = composed;
+                                e.banner = true;
+                                e.ownsArtwork = false;
+                                root.updateArtworkForPackage(e.id, composed);
+                            }));
+                }
+            }
+        }
+    }
+
+    final class DrawerRootView extends FrameLayout {
+        private final ArgbEvaluator colors = new ArgbEvaluator();
+        private final ArrayList<Entry> allEntries;
+        private final TextView titleView;
+        private final TextView[] filterChips = new TextView[AllAppsDrawerModel.FILTER_LABELS.length];
+        private final GradientDrawable[] chipBgs = new GradientDrawable[AllAppsDrawerModel.FILTER_LABELS.length];
+        private final int[] chipIds = new int[AllAppsDrawerModel.FILTER_LABELS.length];
+        private final MotionScrollView scrollView;
+        final GridLayout grid;
+        private final TextView emptyView;
+        private final FrameLayout menuOverlay;
+        private final ChoiceMenu moreMenu;
+        private final HashMap<String, TileCellView> visibleCells = new HashMap<>();
+        private View focusBeforeMenu;
+
+        DrawerRootView(ArrayList<Entry> entries) {
+            super(host);
+            this.allEntries = entries;
+            setWillNotDraw(false);
+            setClipChildren(false);
+            setClipToPadding(false);
+            setDescendantFocusability(FOCUS_AFTER_DESCENDANTS);
+
+            LinearLayout content = new LinearLayout(host);
+            content.setOrientation(LinearLayout.VERTICAL);
+            content.setClipChildren(false);
+            content.setClipToPadding(false);
+            content.setPadding(dp(34), dp(22), dp(34), dp(22));
+            addView(content, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            // Top header bar: Title ("全部应用 · N") + Filter capsules + top-right hint ("菜单键：更多")
+            LinearLayout topBar = new LinearLayout(host);
+            topBar.setOrientation(LinearLayout.HORIZONTAL);
+            topBar.setGravity(Gravity.CENTER_VERTICAL);
+            topBar.setClipChildren(false);
+            topBar.setClipToPadding(false);
+            LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            barLp.bottomMargin = dp(16);
+            content.addView(topBar, barLp);
+
+            titleView = new TextView(host);
+            titleView.setTextColor(DesignTokens.TEXT_WHITE);
+            titleView.setTextSize(21f);
+            titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            titleView.setIncludeFontPadding(false);
+            LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            titleLp.rightMargin = dp(22);
+            topBar.addView(titleView, titleLp);
+
+            LinearLayout chipsRow = new LinearLayout(host);
+            chipsRow.setOrientation(LinearLayout.HORIZONTAL);
+            chipsRow.setGravity(Gravity.CENTER_VERTICAL);
+            chipsRow.setClipChildren(false);
+            for (int i = 0; i < AllAppsDrawerModel.FILTER_LABELS.length; i++) {
+                final int filterIndex = i;
+                chipIds[i] = View.generateViewId();
+                TextView chip = new TextView(host);
+                chip.setId(chipIds[i]);
+                chip.setText(AllAppsDrawerModel.FILTER_LABELS[i]);
+                chip.setTextSize(13f);
+                chip.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                chip.setIncludeFontPadding(false);
+                chip.setGravity(Gravity.CENTER);
+                chip.setPadding(dp(14), dp(7), dp(14), dp(7));
+                chip.setFocusable(true);
+                chip.setFocusableInTouchMode(true);
+                chip.setClickable(true);
+                chip.setContentDescription("筛选：" + AllAppsDrawerModel.FILTER_LABELS[i]);
+                GradientDrawable bg = TvDialog.background(DesignTokens.DRAWER_CHIP_BG, dp(18));
+                bg.setStroke(dp(1), DesignTokens.DRAWER_CHIP_STROKE);
+                chip.setBackground(bg);
+                chipBgs[i] = bg;
+                filterChips[i] = chip;
+                UiMotion focusMotion = new UiMotion(chip, 0, 28, progress -> updateChipStyle(filterIndex, progress));
+                chip.setOnFocusChangeListener((v, focused) -> focusMotion.to(focused ? 1f : 0f));
+                chip.setOnClickListener(v -> {
+                    if (activeFilter != filterIndex) {
+                        activeFilter = filterIndex;
+                        refreshChips();
+                        rebuildGrid(false);
+                    }
+                });
+                chip.setOnTouchListener((v, event) -> {
+                    if (event.getActionMasked() == MotionEvent.ACTION_DOWN) { v.requestFocus(); return true; }
+                    if (event.getActionMasked() == MotionEvent.ACTION_UP) { v.performClick(); return true; }
+                    return true;
+                });
+                LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                cLp.rightMargin = dp(8);
+                chipsRow.addView(chip, cLp);
+            }
+            for (int i = 0; i < filterChips.length; i++) {
+                if (i > 0) filterChips[i].setNextFocusLeftId(chipIds[i - 1]);
+                if (i + 1 < filterChips.length) filterChips[i].setNextFocusRightId(chipIds[i + 1]);
+            }
+            topBar.addView(chipsRow, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView menuHint = new TextView(host);
+            menuHint.setText(AllAppsDrawerModel.MENU_HINT);
+            menuHint.setTextColor(DesignTokens.TEXT_SECONDARY_HINT);
+            menuHint.setTextSize(12.5f);
+            menuHint.setIncludeFontPadding(false);
+            topBar.addView(menuHint, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            // Scrollable 6-column 16:9 tile grid
+            scrollView = new MotionScrollView(host);
+            scrollView.setVerticalScrollBarEnabled(false);
+            scrollView.setFillViewport(true);
+            scrollView.setClipChildren(false);
+            scrollView.setClipToPadding(false);
+            scrollView.setPadding(dp(4), dp(8), dp(4), dp(14));
+
+            FrameLayout gridHost = new FrameLayout(host);
+            gridHost.setClipChildren(false);
+            gridHost.setClipToPadding(false);
+
+            grid = new GridLayout(host);
+            grid.setColumnCount(AllAppsDrawerModel.COLUMNS);
+            grid.setOrientation(GridLayout.HORIZONTAL);
+            grid.setFocusable(false);
+            grid.setClipChildren(false);
+            grid.setClipToPadding(false);
+            gridHost.addView(grid, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            emptyView = new TextView(host);
+            emptyView.setText("当前筛选下暂无应用");
+            emptyView.setTextColor(DesignTokens.TEXT_SECONDARY);
+            emptyView.setTextSize(15f);
+            emptyView.setGravity(Gravity.CENTER);
+            emptyView.setVisibility(GONE);
+            gridHost.addView(emptyView, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(180), Gravity.CENTER));
+
+            scrollView.addView(gridHost, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            content.addView(scrollView, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+            // Menu-key ChoiceMenu overlay anchored top-right
+            menuOverlay = new FrameLayout(host);
+            menuOverlay.setVisibility(GONE);
+            menuOverlay.setClickable(true);
+            menuOverlay.setOnClickListener(v -> closeMoreMenu());
+
+            LinearLayout menuCard = new LinearLayout(host);
+            menuCard.setOrientation(LinearLayout.VERTICAL);
+            menuCard.setPadding(dp(12), dp(12), dp(12), dp(12));
+            GradientDrawable menuBg = TvDialog.background(DesignTokens.DRAWER_MENU_BG, dp(DesignTokens.RADIUS_M));
+            menuBg.setStroke(dp(1), DesignTokens.DRAWER_MENU_STROKE);
+            menuCard.setBackground(menuBg);
+
+            moreMenu = new ChoiceMenu(host, "更多操作", AllAppsDrawerModel.MENU_OPTIONS, 0, v -> {}, () -> {});
+            moreMenu.setOnOptionConfirmed(index -> {
+                closeMoreMenu();
+                if (index == AllAppsDrawerModel.MENU_OPTION_OTHER_ENTRIES) {
+                    host.library.show();
+                } else if (index == AllAppsDrawerModel.MENU_OPTION_APP_MANAGER) {
+                    host.navigator.appManager();
+                }
+            });
+            menuCard.addView(moreMenu, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            LayoutParams cardLp = new LayoutParams(dp(250), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.RIGHT);
+            cardLp.topMargin = dp(64);
+            cardLp.rightMargin = dp(34);
+            menuOverlay.addView(menuCard, cardLp);
+            addView(menuOverlay, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            refreshChips();
+            rebuildGrid(true);
+        }
+
+        private void updateChipStyle(int index, float focusProgress) {
+            boolean active = index == activeFilter;
+            int restBg = active ? DesignTokens.DRAWER_CHIP_ACTIVE_BG : DesignTokens.DRAWER_CHIP_BG;
+            int restStroke = active ? DesignTokens.DRAWER_CHIP_ACTIVE_STROKE : DesignTokens.DRAWER_CHIP_STROKE;
+            int restText = active ? DesignTokens.TEXT_WHITE : DesignTokens.TEXT_PRIMARY_DRAWER;
+            chipBgs[index].setColor((Integer) colors.evaluate(focusProgress, restBg, DesignTokens.FOCUS_WHITE));
+            chipBgs[index].setStroke(dp(1), (Integer) colors.evaluate(focusProgress, restStroke, DesignTokens.FOCUS_STROKE));
+            filterChips[index].setTextColor((Integer) colors.evaluate(focusProgress, restText, DesignTokens.FOCUS_INK));
+        }
+
+        private void refreshChips() {
+            for (int i = 0; i < filterChips.length; i++) {
+                updateChipStyle(i, filterChips[i].hasFocus() ? 1f : 0f);
+            }
+        }
+
+        void refreshHiddenFlags() {
+            boolean changed = false;
+            for (Entry e : allEntries) {
+                boolean nowHidden = host.cards.contains("hidden", e.id);
+                if (nowHidden != e.hidden) {
+                    e.hidden = nowHidden;
+                    changed = true;
+                }
+            }
+            if (changed && activeFilter == AllAppsDrawerModel.FILTER_HIDDEN) {
+                rebuildGrid(false);
+            }
+        }
+
+        void updateArtworkForPackage(String packageName, Bitmap composed) {
+            TileCellView cell = visibleCells.get(packageName);
+            if (cell != null) {
+                cell.setComposedArtwork(composed);
+            }
+        }
+
+        private void rebuildGrid(boolean focusFirstTile) {
+            grid.removeAllViews();
+            visibleCells.clear();
+
+            ArrayList<Entry> filtered = new ArrayList<>();
+            for (Entry e : allEntries) {
+                if (AllAppsDrawerModel.matchesFilter(e.tvApp, e.hidden, activeFilter)) {
+                    filtered.add(e);
+                }
+            }
+            titleView.setText(AllAppsDrawerModel.titleText(filtered.size()));
+            emptyView.setVisibility(filtered.isEmpty() ? VISIBLE : GONE);
+
+            int screenW = host.getResources().getDisplayMetrics().widthPixels;
+            int usableW = Math.max(dp(480), screenW - dp(76));
+            int colGap = dp(10);
+            int tileW = Math.max(dp(96), (usableW - colGap * AllAppsDrawerModel.COLUMNS) / AllAppsDrawerModel.COLUMNS);
+            int artH = AllAppsDrawerModel.tileHeightForWidth(tileW);
+            int labelH = dp(24);
+            int cellH = artH + labelH + dp(10);
+
+            int[] ids = new int[filtered.size()];
+            for (int i = 0; i < ids.length; i++) ids[i] = View.generateViewId();
+
+            int activeChipId = chipIds[AllAppsDrawerModel.clampFilter(activeFilter)];
+            for (int i = 0; i < filterChips.length; i++) {
+                filterChips[i].setNextFocusDownId(ids.length > 0 ? ids[0] : View.NO_ID);
+            }
+
+            float focusScale = Math.min(0.10f, Math.max(0.04f, host.home.appearanceCache.focusScale * 0.55f));
+            float surfaceStrength = host.home.appearanceCache.surfaceStrength;
+            float baseRadius = Math.max(dp(6), Math.min(dp(16), host.home.appearanceCache.cardRadius * 0.42f * host.getResources().getDisplayMetrics().density / 2f));
+
+            for (int i = 0; i < filtered.size(); i++) {
+                final Entry e = filtered.get(i);
+                TileCellView cell = new TileCellView(e, artH, baseRadius, focusScale, surfaceStrength);
+                cell.setId(ids[i]);
+                cell.setTag(e.id);
+                cell.setContentDescription(e.label + "，确定打开，长按管理或卸载");
+                visibleCells.put(e.id, cell);
+
+                GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
+                lp.width = 0;
+                lp.height = cellH;
+                lp.columnSpec = GridLayout.spec(i % AllAppsDrawerModel.COLUMNS, 1f);
+                lp.rowSpec = GridLayout.spec(i / AllAppsDrawerModel.COLUMNS);
+                lp.setMargins(dp(5), dp(5), dp(5), dp(5));
+                grid.addView(cell, lp);
+
+                int leftIdx = AllAppsDrawerModel.leftNeighbor(i);
+                int rightIdx = AllAppsDrawerModel.rightNeighbor(i, ids.length);
+                int upIdx = AllAppsDrawerModel.upNeighbor(i);
+                int downIdx = AllAppsDrawerModel.downNeighbor(i, ids.length);
+                if (leftIdx >= 0) cell.setNextFocusLeftId(ids[leftIdx]);
+                if (rightIdx >= 0) cell.setNextFocusRightId(ids[rightIdx]);
+                cell.setNextFocusUpId(upIdx >= 0 ? ids[upIdx] : activeChipId);
+                if (downIdx >= 0) cell.setNextFocusDownId(ids[downIdx]);
+
+                cell.setOnClickListener(v -> {
+                    Tile tile = new Tile();
+                    tile.id = e.id;
+                    tile.label = e.label;
+                    tile.intent = e.intent;
+                    host.launch(tile);
+                });
+                cell.setOnLongClickListener(v -> {
+                    host.navigator.managePackage(e.id, e.label, e.intent);
+                    return true;
+                });
+            }
+
+            if (focusFirstTile && grid.getChildCount() > 0) {
+                grid.getChildAt(0).requestFocus();
+            } else if (filtered.isEmpty()) {
+                filterChips[AllAppsDrawerModel.clampFilter(activeFilter)].requestFocus();
+            }
+        }
+
+        private void openMoreMenu() {
+            if (menuOverlay.getVisibility() == VISIBLE) return;
+            focusBeforeMenu = findFocus();
+            menuOverlay.setVisibility(VISIBLE);
+            menuOverlay.bringToFront();
+            moreMenu.openMenu();
+        }
+
+        private void closeMoreMenu() {
+            if (menuOverlay.getVisibility() != VISIBLE) return;
+            moreMenu.closeMenu(false);
+            menuOverlay.setVisibility(GONE);
+            if (focusBeforeMenu != null && focusBeforeMenu.isAttachedToWindow()) {
+                focusBeforeMenu.requestFocus();
+            } else if (grid.getChildCount() > 0) {
+                grid.getChildAt(0).requestFocus();
+            } else {
+                filterChips[AllAppsDrawerModel.clampFilter(activeFilter)].requestFocus();
+            }
+            focusBeforeMenu = null;
+        }
+
+        boolean handleBack() {
+            if (menuOverlay.getVisibility() == VISIBLE) {
+                closeMoreMenu();
+                return true;
+            }
+            return false;
+        }
+
+        boolean handleKey(KeyEvent event) {
+            if (event.getKeyCode() == KeyEvent.KEYCODE_MENU) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                    if (menuOverlay.getVisibility() == VISIBLE) closeMoreMenu();
+                    else openMoreMenu();
+                }
+                return true;
+            }
+            return false;
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            drawBlurredBackdrop(canvas);
+        }
+    }
+
+    /**
+     * 16:9 tile cell drawn with HomeView.drawTile-consistent floating shadow, specular surface
+     * gradient, sheen, inner rim bevel, and MotionSpring/UiMotion focus lift.
+     */
+    final class TileCellView extends View {
+        private final Entry entry;
+        private final int artworkHeight;
+        private final float cornerRadius;
+        private final float focusScale;
+        private final float surfaceStrength;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
+        private final Paint surfacePaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+        private final android.text.TextPaint textPaint = new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+        private CharSequence cachedClippedLabel;
+        private float cachedLabelWidth = -1f;
+        private boolean cachedLabelBold;
+        private final RectF cardRect = new RectF();
+        private final RectF iconRect = new RectF();
+        private final RectF rimRect = new RectF();
+        private final Matrix artworkMatrix = new Matrix();
+        private final Matrix surfaceMatrix = new Matrix();
+        private final LinearGradient surfaceGradient = new LinearGradient(0, 0, 0, 1,
+                DesignTokens.TILE_SURFACE_GRADIENT, new float[]{0f, .14f, .28f, .62f, 1f}, Shader.TileMode.CLAMP);
+        private final LinearGradient sheenGradient = new LinearGradient(0, 0, .78f, .56f,
+                DesignTokens.TILE_SHEEN_GRADIENT, new float[]{0f, .34f, 1f}, Shader.TileMode.CLAMP);
+        private final LinearGradient rimGradient = new LinearGradient(0, 0, 0, 1,
+                DesignTokens.TILE_RIM_GRADIENT, new float[]{0f, .45f, 1f}, Shader.TileMode.CLAMP);
+        private final Typeface medium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+        private final Typeface bold = Typeface.create("sans-serif", Typeface.BOLD);
+        private BitmapShader shader;
+        private Bitmap shaderBitmap;
+        private float emphasis;
+        private UiMotion focusMotion;
+
+        TileCellView(Entry entry, int artworkHeight, float cornerRadius, float focusScale, float surfaceStrength) {
+            super(host);
+            this.entry = entry;
+            this.artworkHeight = artworkHeight;
+            this.cornerRadius = cornerRadius;
+            this.focusScale = focusScale;
+            this.surfaceStrength = surfaceStrength;
+            setFocusable(true);
+            setFocusableInTouchMode(true);
+            setClickable(true);
+            setLongClickable(true);
+            setLayerType(LAYER_TYPE_NONE, null);
+
+            focusMotion = new UiMotion(this, 0f, 22f, value -> {
+                emphasis = Math.max(0f, Math.min(1f, value));
+                float zoom = 1f + focusScale * emphasis;
+                setScaleX(zoom);
+                setScaleY(zoom);
+                setTranslationY(-dp(4) * emphasis);
+                setZ(dp(8) * emphasis);
+                invalidate();
+            });
+            setOnFocusChangeListener((v, focused) -> {
+                focusMotion.to(focused ? 1f : 0f);
+                if (focused) {
+                    v.requestRectangleOnScreen(new Rect(0, 0, v.getWidth(), v.getHeight()));
+                }
+            });
+            setOnTouchListener((v, event) -> {
+                if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    v.requestFocus();
+                    return false;
+                }
+                return false;
+            });
+        }
+
+        String labelText() {
+            return entry.label == null ? "" : entry.label;
+        }
+
+        void setComposedArtwork(Bitmap composed) {
+            shader = null;
+            shaderBitmap = null;
+            invalidate();
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            if (focusMotion != null) focusMotion.dispose();
+            super.onDetachedFromWindow();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            int vw = getWidth();
+            int vh = getHeight();
+            if (vw <= 0 || vh <= 0) return;
+
+            float padX = dp(4);
+            float padTop = dp(4);
+            float artW = Math.max(1f, vw - padX * 2f);
+            float artH = Math.min(artworkHeight, Math.max(1f, vh - dp(24)));
+            cardRect.set(padX, padTop, padX + artW, padTop + artH);
+            float rad = Math.min(cornerRadius, Math.min(artW, artH) * 0.45f);
+
+            // Soft floating elevation shadow (deeper on focus)
+            paint.setShader(null);
+            paint.setStyle(Paint.Style.FILL);
+            float shadowDy = dp(3) + dp(5) * emphasis;
+            rimRect.set(cardRect.left + dp(2), cardRect.top + shadowDy, cardRect.right - dp(2), cardRect.bottom + shadowDy);
+            paint.setColor(withAlpha(DesignTokens.TILE_SHADOW_AMBIENT, 0.35f + 0.45f * emphasis));
+            canvas.drawRoundRect(rimRect, rad, rad, paint);
+
+            // Base fill
+            int baseColor = entry.tint != 0 ? entry.tint : (entry.banner ? Color.BLACK : DesignTokens.DRAWER_TILE_BG);
+            paint.setColor(baseColor);
+            canvas.drawRoundRect(cardRect, rad, rad, paint);
+
+            // 16:9 artwork (reusing V2 composed banner or native TV banner)
+            Bitmap art = entry.artwork;
+            if (art != null && !art.isRecycled()) {
+                if (entry.banner) {
+                    if (shader == null || shaderBitmap != art) {
+                        shaderBitmap = art;
+                        shader = new BitmapShader(art, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+                    }
+                    float fit = Math.max(artW / art.getWidth(), artH / art.getHeight()) * (1f + 0.028f * emphasis);
+                    artworkMatrix.setScale(fit, fit);
+                    artworkMatrix.postTranslate(
+                            cardRect.centerX() - art.getWidth() * fit * 0.5f,
+                            cardRect.centerY() - art.getHeight() * fit * 0.5f);
+                    shader.setLocalMatrix(artworkMatrix);
+                    paint.setShader(shader);
+                    paint.setAlpha(255);
+                    canvas.drawRoundRect(cardRect, rad, rad, paint);
+                    paint.setShader(null);
+                } else {
+                    float iconSide = Math.min(artW, artH) * 0.54f;
+                    iconRect.set(cardRect.centerX() - iconSide * 0.5f, cardRect.centerY() - iconSide * 0.5f,
+                            cardRect.centerX() + iconSide * 0.5f, cardRect.centerY() + iconSide * 0.5f);
+                    paint.setAlpha(255);
+                    canvas.drawBitmap(art, null, iconRect, paint);
+                }
+            }
+
+            // Specular surface + focus sheen + crisp tvOS inner rim matching HomeView.drawTile
+            if (surfaceStrength > 0f) {
+                surfaceMatrix.setScale(cardRect.width(), cardRect.height());
+                surfaceMatrix.postTranslate(cardRect.left, cardRect.top);
+                surfaceGradient.setLocalMatrix(surfaceMatrix);
+                surfacePaint.setStyle(Paint.Style.FILL);
+                surfacePaint.setShader(surfaceGradient);
+                surfacePaint.setAlpha(Math.round(255f * surfaceStrength));
+                canvas.drawRoundRect(cardRect, rad, rad, surfacePaint);
+
+                if (emphasis > 0.01f) {
+                    sheenGradient.setLocalMatrix(surfaceMatrix);
+                    surfacePaint.setShader(sheenGradient);
+                    surfacePaint.setAlpha(Math.round(255f * surfaceStrength * emphasis));
+                    canvas.drawRoundRect(cardRect, rad, rad, surfacePaint);
+                }
+                surfacePaint.setShader(null);
+
+                float stroke = dp(1) + dp(1.2f) * emphasis;
+                float inset = stroke * 0.5f;
+                rimRect.set(cardRect);
+                rimRect.inset(inset, inset);
+                rimGradient.setLocalMatrix(surfaceMatrix);
+                surfacePaint.setShader(rimGradient);
+                surfacePaint.setStyle(Paint.Style.STROKE);
+                surfacePaint.setStrokeWidth(stroke);
+                surfacePaint.setAlpha(Math.round(255f * Math.max(0.26f, surfaceStrength * (0.28f + 0.72f * emphasis))));
+                canvas.drawRoundRect(rimRect, Math.max(0f, rad - inset), Math.max(0f, rad - inset), surfacePaint);
+                surfacePaint.setShader(null);
+                surfacePaint.setStyle(Paint.Style.FILL);
+            } else if (emphasis > 0.01f) {
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(dp(2));
+                paint.setColor(withAlpha(DesignTokens.FOCUS_STROKE, emphasis));
+                canvas.drawRoundRect(cardRect, rad, rad, paint);
+                paint.setStyle(Paint.Style.FILL);
+            }
+
+            // Tile title below card
+            String name = labelText();
+            if (!name.isEmpty()) {
+                boolean isBold = emphasis > 0.5f;
+                textPaint.setTypeface(isBold ? bold : medium);
+                textPaint.setTextSize(dp(11.5f));
+                textPaint.setColor(isBold ? DesignTokens.TEXT_WHITE : DesignTokens.TEXT_PRIMARY_DRAWER);
+                textPaint.setAlpha(Math.round(255f * (0.76f + 0.24f * emphasis)));
+                float availW = Math.max(dp(24), artW - dp(4));
+                if (cachedClippedLabel == null || Math.abs(cachedLabelWidth - availW) > 1f || cachedLabelBold != isBold) {
+                    cachedLabelWidth = availW;
+                    cachedLabelBold = isBold;
+                    cachedClippedLabel = TextUtils.ellipsize(name, textPaint, availW, TextUtils.TruncateAt.END);
+                }
+                float textX = cardRect.left + dp(2);
+                float textY = cardRect.bottom + dp(16);
+                canvas.drawText(cachedClippedLabel, 0, cachedClippedLabel.length(), textX, textY, textPaint);
+            }
+        }
+
+        private int withAlpha(int color, float alpha) {
+            float c = Math.max(0f, Math.min(1f, alpha));
+            return (color & DesignTokens.RGB_MASK) | (Math.round(Color.alpha(color) * c) << 24);
+        }
     }
 }

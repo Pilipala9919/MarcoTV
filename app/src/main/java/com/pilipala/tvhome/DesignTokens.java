@@ -204,8 +204,21 @@ final class DesignTokens {
     static final int[] TILE_DEPTH_GRADIENT = {0x38FFFFFF, 0x0CFFFFFF, 0x22FFFFFF, 0x08FFFFFF, 0x34FFFFFF};
     static final int[] SHELF_FADE_MASK_GRADIENT = {0x00000000, 0xFF000000};
 
-    // AllAppsDrawer card tokens
+    // AllAppsDrawer card & fullscreen blurred drawer tokens
     static final int DRAWER_TILE_TOP = 0xFF304657;
     static final int DRAWER_TILE_BOTTOM = 0xFF202D3C;
     static final int DRAWER_TILE_FOCUS_STROKE = 0xFFC4E9F0;
+    static final int DRAWER_BACKDROP_DIM = 0x99000000;
+    static final int DRAWER_CHIP_BG = 0x26FFFFFF;
+    static final int DRAWER_CHIP_ACTIVE_BG = 0x409E7DF3;
+    static final int DRAWER_CHIP_ACTIVE_STROKE = 0x99B694F6;
+    static final int DRAWER_CHIP_STROKE = 0x28FFFFFF;
+    static final int DRAWER_TILE_BG = 0xFF1D2836;
+    static final int DRAWER_TILE_STROKE_REST = 0x24FFFFFF;
+    static final int DRAWER_MENU_BG = 0xEE141C27;
+    static final int DRAWER_MENU_STROKE = 0x38FFFFFF;
+    static final int COVER_BLUE = 0xFF183857;
+    static final int COVER_GREEN = 0xFF194A43;
+    static final int COVER_AMBER = 0xFF63432C;
+    static final int COVER_PURPLE = 0xFF302D45;
 }

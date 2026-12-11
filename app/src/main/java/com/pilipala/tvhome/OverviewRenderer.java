@@ -43,6 +43,10 @@ final class OverviewRenderer {
         overviewBackdrop.draw(canvas,view.wallpaper,view.getWidth(),view.getHeight());
     }
 
+    void drawBackdrop(Canvas canvas, int scrimColor){
+        overviewBackdrop.drawWithScrim(canvas,view.wallpaper,view.getWidth(),view.getHeight(),scrimColor);
+    }
+
     /** Updates overviewMatrix and applies GPU-native 3D transform to DesktopStage without forcing HomeView redraws. */
     void applyStage(float overview){
         if(overview<=0.001f){

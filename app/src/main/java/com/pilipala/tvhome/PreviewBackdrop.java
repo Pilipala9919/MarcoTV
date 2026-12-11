@@ -42,12 +42,13 @@ final class PreviewBackdrop {
                 blur(scratch,pixels,w,h,false);
             }
             blurred.setPixels(pixels,0,w,0,0,w,h);
-            // Pre-bake the dark veil into the tiny blur cache so every preview frame is a single drawBitmap.
-            small.drawColor(0x980B121C);
             shader=new BitmapShader(blurred,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
         }
     }
     void draw(Canvas canvas,Bitmap wallpaper,int viewWidth,int viewHeight){
+        drawWithScrim(canvas,wallpaper,viewWidth,viewHeight,0x980B121C);
+    }
+    void drawWithScrim(Canvas canvas,Bitmap wallpaper,int viewWidth,int viewHeight,int scrimColor){
         prepare(wallpaper,viewWidth,viewHeight);
         if(blurred==null){
             canvas.drawColor(0xFF0B121C);
@@ -57,6 +58,11 @@ final class PreviewBackdrop {
         paint.setShader(null);
         paint.setColor(Color.WHITE);
         canvas.drawBitmap(blurred,null,bounds,paint);
+        if(Color.alpha(scrimColor)>0){
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(scrimColor);
+            canvas.drawRect(0,0,viewWidth,viewHeight,paint);
+        }
     }
     void drawMask(Canvas canvas,Path mask,int viewWidth,int viewHeight){
         paint.setStyle(Paint.Style.FILL);

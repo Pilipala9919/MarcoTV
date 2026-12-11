@@ -23,6 +23,7 @@ SUITES = [
     'test_home_hierarchy.py',
     'test_tile_composer.py',
     'test_shelf_scroll.py',
+    'test_all_apps_drawer.py',
     'test_ambient_weather.py',
     'test_release_tools.py',
     'test_settings.py',
