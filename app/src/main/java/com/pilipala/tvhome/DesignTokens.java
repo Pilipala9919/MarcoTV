@@ -202,6 +202,7 @@ final class DesignTokens {
     static final int[] TILE_SHEEN_GRADIENT = {0x24FFFFFF, 0x0AFFFFFF, 0x00000000};
     static final int[] TILE_RIM_GRADIENT = {0xF4FFFFFF, 0x76FFFFFF, 0x34FFFFFF};
     static final int[] TILE_DEPTH_GRADIENT = {0x38FFFFFF, 0x0CFFFFFF, 0x22FFFFFF, 0x08FFFFFF, 0x34FFFFFF};
+    static final int[] SHELF_FADE_MASK_GRADIENT = {0x00000000, 0xFF000000};
 
     // AllAppsDrawer card tokens
     static final int DRAWER_TILE_TOP = 0xFF304657;

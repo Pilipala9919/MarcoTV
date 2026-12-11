@@ -150,6 +150,10 @@ final class HomeView extends View {
             DesignTokens.TILE_RIM_GRADIENT,new float[]{0,.45f,1},Shader.TileMode.CLAMP);
     private final LinearGradient depthSlabGradient=new LinearGradient(0,0,1,0,
             DesignTokens.TILE_DEPTH_GRADIENT,new float[]{0f,.18f,.50f,.82f,1f},Shader.TileMode.CLAMP);
+    private final Paint bottomFadePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final LinearGradient bottomFadeGradient = new LinearGradient(
+            0f, HomeShelfScrollPolicy.BOTTOM_FADE_TOP, 0f, HomeShelfScrollPolicy.CLIP_BOTTOM,
+            DesignTokens.SHELF_FADE_MASK_GRADIENT, null, Shader.TileMode.CLAMP);
     private final MotionSpring entrance=new MotionSpring(1,15,.001f);
     private final MotionSpring edge=new MotionSpring(0,20,.001f);
     private final MotionSpring headerMenuExpand=new MotionSpring(0,22,.001f);
@@ -388,6 +392,8 @@ final class HomeView extends View {
         // Keep the window GPU renderer, without caching the entire animated screen
         // in an extra hardware layer on memory-constrained television GPUs.
         setLayerType(View.LAYER_TYPE_NONE, null);
+        bottomFadePaint.setShader(bottomFadeGradient);
+        bottomFadePaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_OUT));
         measureHeader();
         loadAppearance();
     }
@@ -735,33 +741,38 @@ final class HomeView extends View {
             if (rows.isEmpty()) shadowText(canvas, host.allTiles.isEmpty() ? "正在读取应用…" : "没有可见卡片，按菜单键恢复", 112, 480, DesignTokens.TEXT_HEADLINE, normal, alphaColor(desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE,
                     contentAlpha), Paint.Align.LEFT, contentAlpha);
             else {
-                // Keep the moving shelves inside the content area, clear of the fixed clock.
-                int shelfClip = canvas.save();
-                canvas.clipRect(0, 285, 1920, 1068);
+                // Keep the moving shelves inside the content area, clear of the fixed clock,
+                // with continuous distance attenuation, 40% next-row tile preview, and a 60px bottom fade mask.
+                float centerY = shelfCenterY();
+                float pitch = HomeShelfScrollPolicy.rowPitch(centerY, cardHeight());
+                float edgeAlpha = 1f - edge.value * .35f;
+                boolean needsBottomFade = false;
                 for (int i = 0; i < rows.size(); i++) {
                     float distance = i - section.value;
-                    if (Math.abs(distance) < 0.96f) {
-                        float fade = Math.max(0f, 1f - Math.abs(distance) * 1.12f);
-                        float opacity = contentAlpha * fade * fade;
-                        if (opacity > 0.004f) {
-                            canvas.save();
-                            canvas.translate(edge.value*390,0);
-                            drawRow(canvas, rows.get(i), shelfCenterY() + distance * 560, opacity*(1-edge.value*.35f));
-                            canvas.restore();
-                        }
+                    float rowH = rowMaxHeight(rows.get(i));
+                    float rowY = HomeShelfScrollPolicy.rowCenterY(centerY, distance, pitch);
+                    if (HomeShelfScrollPolicy.isRowVisible(rowY, rowH, distance)
+                            && HomeShelfScrollPolicy.intersectsBottomFade(rowY, rowH)) {
+                        needsBottomFade = true;
+                        break;
                     }
                 }
-                canvas.restoreToCount(shelfClip);
-                int next = Math.max(0, row) + 1;
-                float rowH = row >= 0 && row < rows.size() ? rowMaxHeight(rows.get(row)) : cardHeight();
-                float bottomLabelY = shelfCenterY() + rowH / 2f + 68f;
-                float nextHintFade = Math.max(0f, Math.min(1f, (945f - bottomLabelY) / 65f));
-                if (next < rows.size() && nextHintFade > 0.01f) {
-                    Row r = rows.get(next);
-                    float nextAlpha = contentAlpha * .34f * nextHintFade;
-                    drawShelfIcon(canvas, r.orderKey, 130, 1000, nextAlpha);
-                    shadowText(canvas, r.title, 166, 1011, HomeHierarchyPolicy.ROW_TITLE_SIZE, medium, alphaColor(desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE, nextAlpha), Paint.Align.LEFT, nextAlpha);
+                int shelfClip = canvas.save();
+                canvas.clipRect(0, HomeShelfScrollPolicy.CLIP_TOP, 1920, HomeShelfScrollPolicy.CLIP_BOTTOM);
+                if (needsBottomFade) {
+                    int upperSave = canvas.save();
+                    canvas.clipRect(0, HomeShelfScrollPolicy.CLIP_TOP, 1920, HomeShelfScrollPolicy.BOTTOM_FADE_TOP);
+                    drawVisibleShelves(canvas, centerY, pitch, contentAlpha * edgeAlpha, true, false);
+                    canvas.restoreToCount(upperSave);
+
+                    int fadeLayer = canvas.saveLayer(0, HomeShelfScrollPolicy.BOTTOM_FADE_TOP, 1920, HomeShelfScrollPolicy.CLIP_BOTTOM, null);
+                    drawVisibleShelves(canvas, centerY, pitch, contentAlpha * edgeAlpha, false, true);
+                    canvas.drawRect(0, HomeShelfScrollPolicy.BOTTOM_FADE_TOP, 1920, HomeShelfScrollPolicy.CLIP_BOTTOM, bottomFadePaint);
+                    canvas.restoreToCount(fadeLayer);
+                } else {
+                    drawVisibleShelves(canvas, centerY, pitch, contentAlpha * edgeAlpha, true, true);
                 }
+                canvas.restoreToCount(shelfClip);
             }
             if(edge.value>.002f&&previewKey==null)drawEdge(canvas,contentAlpha);
         }
@@ -1290,15 +1301,36 @@ final class HomeView extends View {
         return y>shelfCenterY()-cardHeight()/2-50&&y<shelfCenterY()+cardHeight()/2+60;
     }
 
-    private void drawRow(Canvas canvas, Row r, float y, float opacity) {
+    private void drawVisibleShelves(Canvas canvas, float centerY, float pitch, float baseOpacity,
+            boolean includeUpper, boolean includeLower) {
+        for (int i = 0; i < rows.size(); i++) {
+            float distance = i - section.value;
+            Row r = rows.get(i);
+            float rowH = rowMaxHeight(r);
+            float rowY = HomeShelfScrollPolicy.rowCenterY(centerY, distance, pitch);
+            if (!HomeShelfScrollPolicy.isRowVisible(rowY, rowH, distance)) continue;
+            if (!includeUpper && !HomeShelfScrollPolicy.intersectsBottomFade(rowY, rowH)) continue;
+            if (!includeLower && HomeShelfScrollPolicy.visualTop(rowY, rowH, distance) >= HomeShelfScrollPolicy.BOTTOM_FADE_TOP) continue;
+            float opacity = baseOpacity * HomeShelfScrollPolicy.rowOpacity(distance);
+            if (opacity <= HomeShelfScrollPolicy.MIN_VISIBLE_OPACITY) continue;
+            canvas.save();
+            canvas.translate(edge.value * 390, 0);
+            drawRow(canvas, r, rowY, opacity, distance);
+            canvas.restore();
+        }
+    }
+
+    private void drawRow(Canvas canvas, Row r, float y, float opacity, float distance) {
         float arrival=Math.max(0,Math.min(1,entrance.value));
         y+=30*(1-arrival);
         opacity*=.65f+.35f*arrival;
         float rowMaxH=rowMaxHeight(r);
+        float titleLift=HomeShelfScrollPolicy.titleLift(distance);
+        float labelScale=HomeShelfScrollPolicy.tileLabelAlphaScale(distance);
         float rowTitleOpacity = opacity * HomeHierarchyPolicy.ROW_TITLE_OPACITY;
-        drawShelfIcon(canvas, r.orderKey, 130, y - rowMaxH/2-86, rowTitleOpacity);
+        drawShelfIcon(canvas, r.orderKey, 130, y - rowMaxH/2 - titleLift, rowTitleOpacity);
         int shelfInk = desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE;
-        shadowText(canvas, r.title, 166, y - rowMaxH/2-75, HomeHierarchyPolicy.ROW_TITLE_SIZE, medium, alphaColor(shelfInk, rowTitleOpacity), Paint.Align.LEFT, rowTitleOpacity);
+        shadowText(canvas, r.title, 166, y - rowMaxH/2 - titleLift + 11f, HomeHierarchyPolicy.ROW_TITLE_SIZE, medium, alphaColor(shelfInk, rowTitleOpacity), Paint.Align.LEFT, rowTitleOpacity);
         if(r.tiles.isEmpty())shadowText(canvas,"暂无应用，按左键展开菜单添加",112,y,DesignTokens.TEXT_BODY,normal,alphaColor(desktopBrightShelf?DesignTokens.HOME_EMPTY_DARK:DesignTokens.HOME_EMPTY_LIGHT,opacity),Paint.Align.LEFT,opacity);
         int raised = -1;
         for (int i = 0; i < r.tiles.size(); i++) if (raised < 0 || r.tiles.get(i).emphasis.value > r.tiles.get(raised).emphasis.value) raised = i;
@@ -1310,12 +1342,12 @@ final class HomeView extends View {
             float cx = cursor + tw * 0.5f - r.scroll.value;
             cursor += tw + CARD_GAP;
             if (i == raised) raisedX = cx;
-            else drawTile(canvas, tile, cx, y, opacity);
+            else drawTile(canvas, tile, cx, y, opacity, labelScale);
         }
-        if (raised >= 0) drawTile(canvas, r.tiles.get(raised), raisedX, y, opacity);
+        if (raised >= 0) drawTile(canvas, r.tiles.get(raised), raisedX, y, opacity, labelScale);
     }
 
-    private void drawTile(Canvas canvas, Tile tile, float x, float shelfY, float opacity) {
+    private void drawTile(Canvas canvas, Tile tile, float x, float shelfY, float opacity, float labelScale) {
         float baseWidth = tileWidth(tile);
         float baseHeight = tileHeight(tile);
         if (x + baseWidth * 0.75f < -120 || x - baseWidth * 0.75f > 2040) return;
@@ -1417,13 +1449,13 @@ final class HomeView extends View {
             surfacePaint.setShader(null);
             surfacePaint.setStyle(Paint.Style.FILL);
         }
-        if (emphasis > .005f || labelOpacity > 0) {
+        if (labelScale > 0.005f && (emphasis > .005f || labelOpacity > 0)) {
             float labelMax = Math.max(120f, baseWidth - 20f);
             if (tile.displayLabel == null || Math.abs(tile.displayLabelWidth - labelMax) > 1f) {
                 tile.displayLabelWidth = labelMax;
                 tile.displayLabel = clippedLabel(tile.label, labelMax, HomeHierarchyPolicy.FOCUS_TILE_LABEL_SIZE);
             }
-            float textAlpha = opacity * (labelOpacity + (1 - labelOpacity) * emphasis);
+            float textAlpha = opacity * labelScale * (labelOpacity + (1 - labelOpacity) * emphasis);
             shadowText(canvas, tile.displayLabel, Math.max(112, x - baseWidth / 2f), shelfY + baseHeight / 2 + thickness * 0.85f + 68 - 4 * emphasis, HomeHierarchyPolicy.FOCUS_TILE_LABEL_SIZE, bold,
                     alphaColor(desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE, textAlpha), Paint.Align.LEFT, textAlpha);
         }

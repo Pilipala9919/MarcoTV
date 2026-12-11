@@ -1,0 +1,104 @@
+// Copyright (C) 2026 Pilipala
+// SPDX-License-Identifier: GPL-3.0-only
+package com.pilipala.tvhome;
+
+/**
+ * Pure geometry and attenuation policy for continuous vertical shelf scrolling and next-row preview.
+ * Zero Android runtime dependencies so host-side offline checks can verify scroll continuity directly.
+ */
+final class HomeShelfScrollPolicy {
+    private HomeShelfScrollPolicy() {}
+
+    static final float CLIP_TOP = 285f;
+    static final float CLIP_BOTTOM = 1080f;
+    static final float BOTTOM_FADE_HEIGHT = 60f;
+    static final float BOTTOM_FADE_TOP = CLIP_BOTTOM - BOTTOM_FADE_HEIGHT;
+
+    static final float NEXT_ROW_PEEK_RATIO = 0.40f;
+    static final float NEXT_ROW_OPACITY = 0.45f;
+    static final float ACTIVE_TITLE_LIFT = 86f;
+    static final float PREVIEW_TITLE_LIFT = 40f;
+    static final float MIN_VISIBLE_OPACITY = 0.004f;
+
+    /**
+     * Vertical center-to-center pitch between adjacent shelves.
+     * Targets exposing the top 40% of the next row's tiles at the default shelf position while
+     * enforcing safe clearance below the active row's tile label across all card heights and positions.
+     */
+    static float rowPitch(float shelfCenterY, float cardHeight) {
+        float h = Math.max(60f, cardHeight);
+        float desiredNextTop = CLIP_BOTTOM - h * NEXT_ROW_PEEK_RATIO;
+        float desiredNextCenter = desiredNextTop + h * 0.5f;
+        float targetPitch = desiredNextCenter - shelfCenterY;
+        float minPitch = h + 144f;
+        float maxPitch = Math.max(minPitch, h + 240f);
+        return Math.max(minPitch, Math.min(maxPitch, targetPitch));
+    }
+
+    static float rowCenterY(float shelfCenterY, float distance, float pitch) {
+        return shelfCenterY + distance * pitch;
+    }
+
+    /**
+     * Continuous distance-based shelf opacity with no hard cutoff at 0.96 rows:
+     * - distance == 0: 1.0 (active row)
+     * - distance == +1: 0.45 (next-row preview)
+     * - distance > +1: continues smooth linear attenuation
+     * - distance < 0: smooth quadratic fade-out above the active row toward the top clip boundary
+     */
+    static float rowOpacity(float distance) {
+        if (distance >= 0f) {
+            if (distance <= 1f) {
+                return 1f - (1f - NEXT_ROW_OPACITY) * distance;
+            }
+            return NEXT_ROW_OPACITY * Math.max(0f, 1f - (distance - 1f) * 0.65f);
+        }
+        float up = Math.max(0f, 1f + distance);
+        return up * up;
+    }
+
+    /**
+     * Suppresses tile labels on previewed/off-center rows (exact 0 at |distance| >= 0.6, including +1.0).
+     */
+    static float tileLabelAlphaScale(float distance) {
+        float abs = Math.abs(distance);
+        if (abs >= 0.6f) return 0f;
+        return 1f - abs / 0.6f;
+    }
+
+    /**
+     * Smoothly tightens row heading lift from 86px (active row with zoomed/lifted focused tile)
+     * to 40px (unfocused next-row preview) so the preview heading never overlaps the active tile label.
+     */
+    static float titleLift(float distance) {
+        float t = Math.max(0f, Math.min(1f, distance));
+        return ACTIVE_TITLE_LIFT + (PREVIEW_TITLE_LIFT - ACTIVE_TITLE_LIFT) * t;
+    }
+
+    static float visualTop(float rowCenterY, float rowHeight, float distance) {
+        return rowCenterY - rowHeight * 0.5f - titleLift(distance) - 24f;
+    }
+
+    static float visualBottom(float rowCenterY, float rowHeight) {
+        return rowCenterY + rowHeight * 0.5f + 96f;
+    }
+
+    static boolean isRowVisible(float rowCenterY, float rowHeight, float distance) {
+        if (rowOpacity(distance) <= MIN_VISIBLE_OPACITY) return false;
+        return visualBottom(rowCenterY, rowHeight) > CLIP_TOP
+                && visualTop(rowCenterY, rowHeight, distance) < CLIP_BOTTOM;
+    }
+
+    static boolean intersectsBottomFade(float rowCenterY, float rowHeight) {
+        return visualBottom(rowCenterY, rowHeight) > BOTTOM_FADE_TOP;
+    }
+
+    /** Fraction of the next row's tile height visible above CLIP_BOTTOM at distance == +1. */
+    static float exposedNextRowRatio(float shelfCenterY, float cardHeight) {
+        float h = Math.max(60f, cardHeight);
+        float pitch = rowPitch(shelfCenterY, h);
+        float nextTop = rowCenterY(shelfCenterY, 1f, pitch) - h * 0.5f;
+        float visible = Math.max(0f, Math.min(h, CLIP_BOTTOM - nextTop));
+        return visible / h;
+    }
+}
