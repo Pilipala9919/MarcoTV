@@ -24,17 +24,17 @@ import java.util.*;
 /** Full-screen Apple TV-style two-column settings hub: 5 categories on left, grouped settings on right. */
 final class SettingsScreen extends LinearLayout {
     private static final ArgbEvaluator COLORS = new ArgbEvaluator();
-    private static final int CANVAS_BG = 0xFF0E121A;
-    private static final int GROUP_BG = 0xFF161B24;
-    private static final int GROUP_STROKE = 0x1AFFFFFF;
-    private static final int FOCUS_BG = 0xFFF4F6FA;
-    private static final int FOCUS_INK = 0xFF101318;
-    private static final int FOCUS_SUB = 0xFF3E4857;
-    private static final int REST_TEXT = 0xFFEEF2F7;
-    private static final int REST_SUB = 0xFF8A96A8;
-    private static final int SIDEBAR_SELECTED_BG = 0xFF212835;
-    private static final int SIDEBAR_SELECTED_STROKE = 0x3A667892;
-    private static final int SIDEBAR_ACCENT = 0xFF9E7DF3;
+    private static final int CANVAS_BG = DesignTokens.BG_LAYER_1;
+    private static final int GROUP_BG = DesignTokens.BG_LAYER_2;
+    private static final int GROUP_STROKE = DesignTokens.GLASS_GROUP_STROKE;
+    private static final int FOCUS_BG = DesignTokens.FOCUS_WHITE;
+    private static final int FOCUS_INK = DesignTokens.FOCUS_INK;
+    private static final int FOCUS_SUB = DesignTokens.FOCUS_SUB;
+    private static final int REST_TEXT = DesignTokens.TEXT_PRIMARY;
+    private static final int REST_SUB = DesignTokens.TEXT_SECONDARY_SUB;
+    private static final int SIDEBAR_SELECTED_BG = DesignTokens.BG_LAYER_3;
+    private static final int SIDEBAR_SELECTED_STROKE = DesignTokens.SIDEBAR_SELECTED_STROKE;
+    private static final int SIDEBAR_ACCENT = DesignTokens.ACCENT;
 
     private final MainActivity host;
     private TvDialog dialog;
@@ -174,7 +174,7 @@ final class SettingsScreen extends LinearLayout {
         TextView heading = label("设置", 24, Color.WHITE, true);
         titleBox.addView(heading);
 
-        TextView version = label("Marco TV  ·  " + ProjectInfo.VERSION, 11.5f, 0xFF7D899C, false);
+        TextView version = label(DesignTokens.BRAND_APP + "  ·  " + ProjectInfo.VERSION, 11.5f, DesignTokens.TEXT_MUTED, false);
         version.setPadding(0, dp(3), 0, 0);
         titleBox.addView(version);
 
@@ -203,16 +203,16 @@ final class SettingsScreen extends LinearLayout {
         infoCard.setOrientation(VERTICAL);
         infoCard.setPadding(dp(14), dp(12), dp(14), dp(12));
         infoCard.setMinimumHeight(dp(92));
-        GradientDrawable infoBg = TvDialog.background(0xFF141923, dp(14));
-        infoBg.setStroke(dp(1), 0x1AFFFFFF);
+        GradientDrawable infoBg = TvDialog.background(DesignTokens.BG_LAYER_2_INFO, dp(14));
+        infoBg.setStroke(dp(1), DesignTokens.GLASS_GROUP_STROKE);
         infoCard.setBackground(infoBg);
 
-        infoTitle = label("", 12.5f, 0xFFE3EAF4, true);
+        infoTitle = label("", 12.5f, DesignTokens.TEXT_PRIMARY_INFO, true);
         infoTitle.setSingleLine(true);
         infoTitle.setEllipsize(TextUtils.TruncateAt.END);
         infoCard.addView(infoTitle);
 
-        infoBody = label("", 11.5f, 0xFF8C98AA, false);
+        infoBody = label("", 11.5f, DesignTokens.TEXT_SECONDARY_INFO, false);
         infoBody.setLineSpacing(dp(3), 1f);
         infoBody.setMaxLines(4);
         infoBody.setEllipsize(TextUtils.TruncateAt.END);
@@ -223,7 +223,7 @@ final class SettingsScreen extends LinearLayout {
         cardLp.topMargin = dp(10);
         sidebar.addView(infoCard, cardLp);
 
-        remoteHint = label("上下切分类  ·  右键进入  ·  返回退出", 10.5f, 0xFF697588, false);
+        remoteHint = label("上下切分类  ·  右键进入  ·  返回退出", 10.5f, DesignTokens.TEXT_MUTED_REMOTE, false);
         remoteHint.setSingleLine(true);
         remoteHint.setEllipsize(TextUtils.TruncateAt.END);
         remoteHint.setPadding(dp(6), dp(9), dp(4), 0);
@@ -258,7 +258,7 @@ final class SettingsScreen extends LinearLayout {
         icon.setImageDrawable(new SettingsIconDrawable(index));
         row.addView(icon, new LayoutParams(dp(26), dp(26)));
 
-        final TextView title = label(category.title, 15, 0xFFB6C0D0, true);
+        final TextView title = label(category.title, 15, DesignTokens.TEXT_SECONDARY_TAB, true);
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
         LayoutParams titleLp = new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -300,15 +300,15 @@ final class SettingsScreen extends LinearLayout {
     private void applyTabStyle(CategoryTab tab) {
         boolean selected = tab.index == activeCategory;
         float p = tab.focusProgress;
-        int restBg = selected ? SIDEBAR_SELECTED_BG : 0x00212835;
-        int restStroke = selected ? SIDEBAR_SELECTED_STROKE : 0x00FFFFFF;
-        int restText = selected ? Color.WHITE : 0xFFB6C0D0;
+        int restBg = selected ? SIDEBAR_SELECTED_BG : DesignTokens.BG_LAYER_3_TRANSPARENT;
+        int restStroke = selected ? SIDEBAR_SELECTED_STROKE : DesignTokens.TRANSPARENT_WHITE;
+        int restText = selected ? Color.WHITE : DesignTokens.TEXT_SECONDARY_TAB;
         tab.background.setColor((Integer) COLORS.evaluate(p, restBg, FOCUS_BG));
-        tab.background.setStroke(dp(1), (Integer) COLORS.evaluate(p, restStroke, 0xFFFFFFFF));
+        tab.background.setStroke(dp(1), (Integer) COLORS.evaluate(p, restStroke, DesignTokens.FOCUS_STROKE));
         tab.title.setTextColor((Integer) COLORS.evaluate(p, restText, FOCUS_INK));
         tab.accentBar.setVisibility(selected && p < 0.25f ? VISIBLE : INVISIBLE);
         tab.chevronView.setVisibility(selected || p > 0.1f ? VISIBLE : INVISIBLE);
-        tab.chevron.setTintColor((Integer) COLORS.evaluate(p, 0xFF7B889C, FOCUS_INK));
+        tab.chevron.setTintColor((Integer) COLORS.evaluate(p, DesignTokens.TEXT_MUTED_CHEVRON, FOCUS_INK));
         float scale = 1f + 0.02f * p;
         tab.view.setScaleX(scale);
         tab.view.setScaleY(scale);
@@ -329,7 +329,7 @@ final class SettingsScreen extends LinearLayout {
         rightTitle.setSingleLine(true);
         header.addView(rightTitle, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        statusBadge = label("", 11.5f, 0xFFB9C6D8, true);
+        statusBadge = label("", 11.5f, DesignTokens.TEXT_SECONDARY_BADGE_INIT, true);
         statusBadge.setSingleLine(true);
         statusBadge.setPadding(dp(11), dp(4), dp(11), dp(4));
         header.addView(statusBadge, new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -362,9 +362,9 @@ final class SettingsScreen extends LinearLayout {
         List<RowHolder> list = categoryRows[catIndex];
         for (int s = 0; s < category.sections.length; s++) {
             SettingsTaxonomy.Section section = category.sections[s];
-            TextView secLabel = label(section.title, 12, 0xFF818EA2, true);
+            TextView secLabel = label(section.title, 12, DesignTokens.TEXT_MUTED_SECTION, true);
             secLabel.setLetterSpacing(0.03f);
-            secLabel.setPadding(dp(14), dp(s == 0 ? 2 : 16), dp(10), dp(7));
+            secLabel.setPadding(dp(14), dp(s == 0 ? 2 : DesignTokens.SPACE_2), dp(10), dp(7));
             page.addView(secLabel);
 
             LinearLayout group = new LinearLayout(host);
@@ -372,14 +372,14 @@ final class SettingsScreen extends LinearLayout {
             group.setClipChildren(false);
             group.setClipToPadding(false);
             group.setPadding(dp(4), dp(4), dp(4), dp(4));
-            GradientDrawable groupBg = TvDialog.background(GROUP_BG, dp(16));
+            GradientDrawable groupBg = TvDialog.background(GROUP_BG, dp(DesignTokens.SPACE_2));
             groupBg.setStroke(dp(1), GROUP_STROKE);
             group.setBackground(groupBg);
 
             for (int r = 0; r < section.items.length; r++) {
                 if (r > 0) {
                     View divider = new View(host);
-                    divider.setBackgroundColor(0x14FFFFFF);
+                    divider.setBackgroundColor(DesignTokens.GLASS_DIVIDER);
                     LayoutParams divLp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.75f)));
                     divLp.leftMargin = dp(14);
                     divLp.rightMargin = dp(14);
@@ -421,7 +421,7 @@ final class SettingsScreen extends LinearLayout {
         row.setFocusableInTouchMode(true);
         row.setClickable(true);
 
-        final GradientDrawable fill = TvDialog.background(Color.TRANSPARENT, dp(12));
+        final GradientDrawable fill = TvDialog.background(Color.TRANSPARENT, dp(DesignTokens.RADIUS_S));
         row.setBackground(fill);
 
         final TextView titleView = label(item.title, 15, REST_TEXT, true);
@@ -456,10 +456,10 @@ final class SettingsScreen extends LinearLayout {
 
         final SettingsIconDrawable.Chevron chevRef = chevron;
         UiMotion focusMotion = new UiMotion(row, 0, 32, progress -> {
-            fill.setColor((Integer) COLORS.evaluate(progress, 0x00F4F6FA, FOCUS_BG));
+            fill.setColor((Integer) COLORS.evaluate(progress, DesignTokens.FOCUS_WHITE_TRANSPARENT, FOCUS_BG));
             titleView.setTextColor((Integer) COLORS.evaluate(progress, REST_TEXT, FOCUS_INK));
             valueView.setTextColor((Integer) COLORS.evaluate(progress, REST_SUB, FOCUS_SUB));
-            if (chevRef != null) chevRef.setTintColor((Integer) COLORS.evaluate(progress, 0xFF637085, FOCUS_INK));
+            if (chevRef != null) chevRef.setTintColor((Integer) COLORS.evaluate(progress, DesignTokens.TEXT_MUTED_ROW_CHEVRON, FOCUS_INK));
             float scale = 1f + 0.015f * progress;
             row.setScaleX(scale);
             row.setScaleY(scale);
@@ -601,59 +601,63 @@ final class SettingsScreen extends LinearLayout {
 
     private void updateCategoryBadge() {
         String text = "";
-        int fg = 0xFFB8C5D8;
-        int bgColor = 0x227D8CA3;
-        int stroke = 0x447D8CA3;
+        int fg = DesignTokens.TEXT_SECONDARY_BADGE;
+        int bgColor = DesignTokens.BADGE_NEUTRAL_BG;
+        int stroke = DesignTokens.BADGE_NEUTRAL_STROKE;
 
         switch (activeCategory) {
             case SettingsTaxonomy.GENERAL:
                 text = host.preferences.getBoolean("ambient_enabled", true) ? "屏保已开启" : "屏保已关闭";
                 if (host.preferences.getBoolean("ambient_enabled", true)) {
-                    fg = 0xFF7FD4FF; bgColor = 0x200A84FF; stroke = 0x550A84FF;
+                    fg = DesignTokens.ACCENT_BADGE_FG;
+                    bgColor = DesignTokens.ACCENT_BADGE_BG;
+                    stroke = DesignTokens.ACCENT_BADGE_STROKE;
                 }
                 break;
             case SettingsTaxonomy.APPS:
                 text = sortLabel();
-                fg = 0xFFB5B4FF; bgColor = 0x245E5CE6; stroke = 0x555E5CE6;
+                fg = DesignTokens.ACCENT_APPS_BADGE_FG;
+                bgColor = DesignTokens.ACCENT_APPS_BADGE_BG;
+                stroke = DesignTokens.ACCENT_APPS_BADGE_STROKE;
                 break;
             case SettingsTaxonomy.HOME: {
                 HomeSetupPolicy.DesktopState ds = SystemIntegration.desktopState(host);
                 if (ds.keyFilterStillActiveUnexpectedly) {
                     text = "● 按键过滤未撤销";
-                    fg = 0xFFFFB86C; bgColor = 0x22FFB86C; stroke = 0x66FFB86C;
+                    fg = DesignTokens.WARNING; bgColor = DesignTokens.WARNING_BG; stroke = DesignTokens.WARNING_STROKE;
                 } else if (SystemIntegration.homeIsOurs(host)) {
                     text = HomeSetup.paused(host) ? "● 系统默认桌面（守护已暂停）" : "● 系统默认桌面";
-                    fg = HomeSetup.paused(host) ? 0xFFFFD166 : 0xFF63E69A;
-                    bgColor = HomeSetup.paused(host) ? 0x22FFD166 : 0x2234C759;
-                    stroke = HomeSetup.paused(host) ? 0x66FFD166 : 0x6634C759;
+                    fg = HomeSetup.paused(host) ? DesignTokens.CAUTION : DesignTokens.SUCCESS_FG;
+                    bgColor = HomeSetup.paused(host) ? DesignTokens.CAUTION_BG : DesignTokens.SUCCESS_BG;
+                    stroke = HomeSetup.paused(host) ? DesignTokens.CAUTION_STROKE : DesignTokens.SUCCESS_STROKE;
                 } else if (HomeSetup.paused(host)) {
                     text = "● 已暂停接管";
-                    fg = 0xFFFFD166; bgColor = 0x22FFD166; stroke = 0x66FFD166;
+                    fg = DesignTokens.CAUTION; bgColor = DesignTokens.CAUTION_BG; stroke = DesignTokens.CAUTION_STROKE;
                 } else if (HomeKeyService.connected) {
                     HomeSetupPolicy.GuardMode bm = SystemIntegration.guardMode(host);
                     if (bm == HomeSetupPolicy.GuardMode.NATIVE_KEYS_ONLY) {
                         text = "● 原厂按键";
-                        fg = 0xFF63E69A; bgColor = 0x2234C759; stroke = 0x6634C759;
+                        fg = DesignTokens.SUCCESS_FG; bgColor = DesignTokens.SUCCESS_BG; stroke = DesignTokens.SUCCESS_STROKE;
                     } else if (bm == HomeSetupPolicy.GuardMode.KEY_FILTER) {
                         if (!HomeKeyService.runtimeKeyFilterRequested && !HomeKeyService.runtimeVolumeYieldActive) {
                             text = "● 按键过滤未生效";
-                            fg = 0xFFFFD166; bgColor = 0x22FFD166; stroke = 0x66FFD166;
+                            fg = DesignTokens.CAUTION; bgColor = DesignTokens.CAUTION_BG; stroke = DesignTokens.CAUTION_STROKE;
                         } else if (HomeKeyService.runtimeVolumeYieldFailed) {
                             text = "● 快速 Home · 让渡受限";
-                            fg = 0xFFFFD166; bgColor = 0x22FFD166; stroke = 0x66FFD166;
+                            fg = DesignTokens.CAUTION; bgColor = DesignTokens.CAUTION_BG; stroke = DesignTokens.CAUTION_STROKE;
                         } else {
                             text = TaskBridgeClient.volumeAssistActive()
                                     ? "● 快速 Home · 任务桥"
                                     : (HomeKeyService.runtimeVolumeYieldActive ? "● 快速 Home · 让渡中" : "● 快速 Home · 无桥");
-                            fg = 0xFF63E69A; bgColor = 0x2234C759; stroke = 0x6634C759;
+                            fg = DesignTokens.SUCCESS_FG; bgColor = DesignTokens.SUCCESS_BG; stroke = DesignTokens.SUCCESS_STROKE;
                         }
                     } else {
                         text = "● 窗口回拉（兼容模式）";
-                        fg = 0xFF63E69A; bgColor = 0x2234C759; stroke = 0x6634C759;
+                        fg = DesignTokens.SUCCESS_FG; bgColor = DesignTokens.SUCCESS_BG; stroke = DesignTokens.SUCCESS_STROKE;
                     }
                 } else if (HomeSetup.serviceEnabled(host)) {
                     text = "● Home 服务未绑定";
-                    fg = 0xFFFFD166; bgColor = 0x22FFD166; stroke = 0x66FFD166;
+                    fg = DesignTokens.CAUTION; bgColor = DesignTokens.CAUTION_BG; stroke = DesignTokens.CAUTION_STROKE;
                 } else {
                     text = BuildEdition.RESTRICTED ? "● 受限兼容版" : "● 原厂桌面";
                 }
@@ -663,16 +667,16 @@ final class SettingsScreen extends LinearLayout {
                 String net = networkShortStatus();
                 if (net.startsWith("已连接") || net.equals("有线网络")) {
                     text = "● " + net;
-                    fg = 0xFF63E69A; bgColor = 0x2234C759; stroke = 0x6634C759;
+                    fg = DesignTokens.SUCCESS_FG; bgColor = DesignTokens.SUCCESS_BG; stroke = DesignTokens.SUCCESS_STROKE;
                 } else {
                     text = "● 未连接网络";
-                    fg = 0xFFFFB86C; bgColor = 0x22FFB86C; stroke = 0x66FFB86C;
+                    fg = DesignTokens.WARNING; bgColor = DesignTokens.WARNING_BG; stroke = DesignTokens.WARNING_STROKE;
                 }
                 break;
             case SettingsTaxonomy.SYSTEM:
                 if (host.updates.updates.available != null) {
                     text = "● 发现新版 " + host.updates.updates.available.version;
-                    fg = 0xFF63E69A; bgColor = 0x2234C759; stroke = 0x6634C759;
+                    fg = DesignTokens.SUCCESS_FG; bgColor = DesignTokens.SUCCESS_BG; stroke = DesignTokens.SUCCESS_STROKE;
                 } else {
                     text = "v" + ProjectInfo.VERSION;
                 }
@@ -680,7 +684,7 @@ final class SettingsScreen extends LinearLayout {
         }
         statusBadge.setText(text);
         statusBadge.setTextColor(fg);
-        GradientDrawable pill = TvDialog.background(bgColor, dp(12));
+        GradientDrawable pill = TvDialog.background(bgColor, dp(DesignTokens.RADIUS_S));
         pill.setStroke(dp(1), stroke);
         statusBadge.setBackground(pill);
     }

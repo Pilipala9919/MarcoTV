@@ -289,7 +289,7 @@ final class TvDialog extends Dialog {
         if (spec.fullscreen) {
             panel.setPadding(0, 0, 0, 0);
             panel.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                    new int[]{0xFF0A0D13, 0xFF121722, 0xFF0C1018}));
+                    new int[]{DesignTokens.BG_LAYER_0, DesignTokens.BG_LAYER_1_MID, DesignTokens.BG_LAYER_1_END}));
             if (spec.view != null) {
                 panel.addView(spec.view, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                 choices.add(spec.view);
@@ -306,11 +306,11 @@ final class TvDialog extends Dialog {
             return;
         }
         boolean preview=spec.preview!=null;
-        panel.setPadding(dp(spec.network?14:preview?14:22), dp(spec.network?14:preview?12:20), dp(spec.network?14:preview?14:22), dp(spec.network?10:preview?12:16));
-        GradientDrawable bg = background(0xFF171B23, dp(22));
-        bg.setStroke(dp(1), 0x22FFFFFF);
+        panel.setPadding(dp(spec.network?14:preview?14:22), dp(spec.network?14:preview?12:20), dp(spec.network?14:preview?14:22), dp(spec.network?10:preview?12:DesignTokens.SPACE_2));
+        GradientDrawable bg = background(DesignTokens.BG_LAYER_2_DIALOG, dp(DesignTokens.RADIUS_M));
+        bg.setStroke(dp(1), DesignTokens.GLASS_DIALOG_STROKE);
         panel.setBackground(bg);
-        TextView brand = text("M A R C O T V", 10, 0xFF8390A3);
+        TextView brand = text("M A R C O  T V", 10, DesignTokens.TEXT_MUTED_BRAND);
         brand.setLetterSpacing(.12f);
         if(!preview&&!spec.network)panel.addView(brand);
         TextView title = text(spec.title, preview||spec.network?18:22, Color.WHITE);
@@ -321,7 +321,7 @@ final class TvDialog extends Dialog {
         title.setPadding(dp(spec.network?6:0), dp(preview||spec.network?0:6), 0, dp(preview||spec.network?6:12));
         panel.addView(title);
         MotionScrollView scroll = new MotionScrollView(getContext());
-        scroll.setFadeColor(0xFF171B23);
+        scroll.setFadeColor(DesignTokens.BG_LAYER_2_DIALOG);
         scroll.setFillViewport(false);
         scroll.setClipToPadding(true);
         scroll.setVerticalScrollBarEnabled(false);
@@ -330,10 +330,10 @@ final class TvDialog extends Dialog {
         body.setPadding(dp(3), dp(3), dp(3), dp(3));
         scroll.addView(body);
         if (spec.message != null && !preview) {
-            TextView message = text(spec.message, spec.network?12:14, 0xFFAAB4C4);
+            TextView message = text(spec.message, spec.network?12:14, DesignTokens.TEXT_SECONDARY);
             message.setLineSpacing(dp(spec.network?2:4), 1);
             messageView=message;
-            message.setPadding(dp(4),0,dp(4),dp(spec.network?8:12));
+            message.setPadding(dp(4),0,dp(4),dp(spec.network?DesignTokens.SPACE_1:12));
             body.addView(message);
         }
         if (spec.view != null) {
@@ -341,10 +341,10 @@ final class TvDialog extends Dialog {
             if (input instanceof EditText) {
                 EditText edit = (EditText) input;
                 edit.setTextColor(Color.WHITE);
-                edit.setHintTextColor(0xFF919BAD);
+                edit.setHintTextColor(DesignTokens.TEXT_SECONDARY_HINT);
                 edit.setTextSize(18);
                 edit.setPadding(dp(18), dp(13), dp(18), dp(13));
-                edit.setBackground(background(0xFF303642, dp(12)));
+                edit.setBackground(background(DesignTokens.BG_LAYER_3_INPUT, dp(DesignTokens.RADIUS_S)));
             }
             body.addView(input, new LinearLayout.LayoutParams(-1, -2));
             choices.add(input);
@@ -406,7 +406,7 @@ final class TvDialog extends Dialog {
             sort.setOnClickListener(v->beginMove(lastItem,false));
         }
         if (buttons.getChildCount()>0) panel.addView(buttons);
-        hint = text(spec.orderKey==null?"返回上一级  ·  Home 回桌面":"长按确定调整顺序  ·  返回上一级  ·  Home 回桌面", 11, 0xFF8993A4);
+        hint = text(spec.orderKey==null?"返回上一级  ·  Home 回桌面":"长按确定调整顺序  ·  返回上一级  ·  Home 回桌面", 11, DesignTokens.TEXT_MUTED_HINT);
         hint.setSingleLine(true);
         hint.setEllipsize(android.text.TextUtils.TruncateAt.END);
         hint.setPadding(dp(3), dp(10), 0, 0);
@@ -539,9 +539,9 @@ final class TvDialog extends Dialog {
         return p;
     }
     private TextView row(String value, boolean checked) {
-        final int restBg = checked ? 0xFF25354A : 0xFF222733;
-        final int restText = checked ? 0xFF8CCBFF : 0xFFE8EEF5;
-        final int focusedText = checked ? 0xFF0A5FD1 : 0xFF101318;
+        final int restBg = checked ? DesignTokens.DIALOG_CHECKED_BG : DesignTokens.BG_LAYER_3_ROW;
+        final int restText = checked ? DesignTokens.DIALOG_CHECKED_TEXT : DesignTokens.TEXT_PRIMARY_SOFT;
+        final int focusedText = checked ? DesignTokens.DIALOG_CHECKED_FOCUSED_TEXT : DesignTokens.FOCUS_INK;
         TextView t = text(value, 16, restText);
         t.setTypeface(Typeface.create("sans-serif-medium", 0));
         t.setMinHeight(dp(44));
@@ -562,12 +562,12 @@ final class TvDialog extends Dialog {
             }
             return true;
         });
-        final GradientDrawable fill=background(restBg,dp(12));
-        if(checked)fill.setStroke(dp(1),0x405AC8FA);
+        final GradientDrawable fill=background(restBg,dp(DesignTokens.RADIUS_S));
+        if(checked)fill.setStroke(dp(1),DesignTokens.DIALOG_CHECKED_STROKE);
         t.setBackground(fill);
         UiMotion focusMotion=new UiMotion(t,0,32,progress->{
-            fill.setColor((Integer)COLORS.evaluate(progress,restBg,0xFFF4F6FA));
-            fill.setStroke(dp(1),(Integer)COLORS.evaluate(progress,checked?0x405AC8FA:0x00FFFFFF,0xFFFFFFFF));
+            fill.setColor((Integer)COLORS.evaluate(progress,restBg,DesignTokens.FOCUS_WHITE));
+            fill.setStroke(dp(1),(Integer)COLORS.evaluate(progress,checked?DesignTokens.DIALOG_CHECKED_STROKE:DesignTokens.TRANSPARENT_WHITE,DesignTokens.FOCUS_STROKE));
             t.setTextColor((Integer)COLORS.evaluate(progress,restText,focusedText));
         });
         t.setOnFocusChangeListener((v, focus) -> {

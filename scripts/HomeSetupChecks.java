@@ -312,14 +312,14 @@ public final class HomeSetupChecks {
                 &&!OemLauncherExperimentPolicy.isValidPostDisableHome("android/com.android.internal.app.ResolverActivity","com.pilipala.tvhome")
                 &&!OemLauncherExperimentPolicy.isValidPostDisableHome("","com.pilipala.tvhome")
                 &&OemLauncherExperimentPolicy.isValidPostDisableHome("com.pilipala.tvhome/com.pilipala.tvhome.HomeActivity","com.pilipala.tvhome"));
-        // Collapsible top-left MarcoTV header menu state machine checks
+        // Collapsible top-left Marco TV header menu state machine checks
         HomeHeaderMenu menu = new HomeHeaderMenu();
         check("header_menu_starts_collapsed_with_exact_labels",
                 !menu.isExpanded()
                 && menu.selected() == HomeHeaderMenu.SLOT_BRAND
-                && "MarcoTV".equals(HomeHeaderMenu.BRAND_LABEL)
+                && "Marco TV".equals(HomeHeaderMenu.BRAND_LABEL)
                 && java.util.Arrays.equals(HomeHeaderMenu.EXPANDED_LABELS,
-                        new String[]{"桌面设置", "Marco互联", "MagicDesktop", "应用管理"}));
+                        new String[]{"桌面设置", "Marco 互联", "Magic Desktop", "应用管理"}));
         check("header_menu_collapsed_right_jumps_to_wifi_and_left_returns",
                 menu.onRight() && menu.selected() == HomeHeaderMenu.SLOT_WIFI && !menu.isExpanded()
                 && menu.onLeft() && menu.selected() == HomeHeaderMenu.SLOT_BRAND);

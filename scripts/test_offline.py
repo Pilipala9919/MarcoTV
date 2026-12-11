@@ -16,6 +16,7 @@ SUITES = [
     'test_motion.py',
     'test_motion_lifecycle.py',
     'test_core_consistency.py',
+    'test_design_tokens.py',
     'test_ambient_weather.py',
     'test_release_tools.py',
     'test_settings.py',

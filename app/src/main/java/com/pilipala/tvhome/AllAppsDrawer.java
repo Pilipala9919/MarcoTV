@@ -99,17 +99,17 @@ final class AllAppsDrawer {
             item.setTag(e.id);
             item.setText(e.label);
             item.setGravity(Gravity.CENTER);
-            item.setTextColor(0xFFE5EDF4);
+            item.setTextColor(DesignTokens.TEXT_PRIMARY_DRAWER);
             item.setTextSize(13);
             item.setIncludeFontPadding(false);
             item.setLineSpacing(dp(1),1f);
             item.setMaxLines(2);
             item.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            item.setPadding(dp(6),dp(8),dp(6),dp(6));
+            item.setPadding(dp(6),dp(DesignTokens.SPACE_1),dp(6),dp(6));
             item.setFocusable(true);
             item.setClickable(true);
             item.setContentDescription(e.label+"，确定打开，长按管理或卸载");
-            GradientDrawable bg=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xFF304657,0xFF202D3C});
+            GradientDrawable bg=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{DesignTokens.DRAWER_TILE_TOP,DesignTokens.DRAWER_TILE_BOTTOM});
             bg.setCornerRadius(dp(14));
             item.setBackground(bg);
             if(e.icon!=null){
@@ -130,7 +130,7 @@ final class AllAppsDrawer {
             if(i>=5)item.setNextFocusUpId(ids[i-5]);
             if(i+5<ids.length)item.setNextFocusDownId(ids[i+5]);
             item.setOnFocusChangeListener((v,focus)->{
-                bg.setStroke(dp(2),focus?0xFFC4E9F0:Color.TRANSPARENT);
+                bg.setStroke(dp(2),focus?DesignTokens.DRAWER_TILE_FOCUS_STROKE:Color.TRANSPARENT);
                 v.animate().scaleX(focus?1.04f:1).scaleY(focus?1.04f:1).setDuration(140).start();
                 if(focus)v.requestRectangleOnScreen(new Rect(0,0,v.getWidth(),v.getHeight()));
             });

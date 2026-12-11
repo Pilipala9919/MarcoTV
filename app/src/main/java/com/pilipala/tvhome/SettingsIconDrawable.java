@@ -24,18 +24,18 @@ final class SettingsIconDrawable extends Drawable {
 
     private static int topColor(int kind) {
         switch (kind) {
-            case GENERAL: return 0xFF2894FF;
+            case GENERAL: return DesignTokens.ACCENT_ICON_TOP;
             case APPS: return 0xFF8B6BF5;
             case HOME: return 0xFF39BCD6;
-            case NETWORK: return 0xFF34C759;
+            case NETWORK: return DesignTokens.SUCCESS;
             case SYSTEM: return 0xFF8892A2;
-            default: return 0xFFE5D2FF;
+            default: return DesignTokens.ACCENT_LILAC;
         }
     }
 
     private static int bottomColor(int kind) {
         switch (kind) {
-            case GENERAL: return 0xFF0A66DB;
+            case GENERAL: return DesignTokens.ACCENT_ICON_BOTTOM;
             case APPS: return 0xFF6042C8;
             case HOME: return 0xFF1D8EAA;
             case NETWORK: return 0xFF219E43;

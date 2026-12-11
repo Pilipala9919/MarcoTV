@@ -97,3 +97,5 @@ CLAUDE.md
 !scripts/package_wallpapers.py
 !scripts/WallpaperCatalogChecks.java
 !scripts/test_wallpapers.py
+!scripts/DesignTokensChecks.java
+!scripts/test_design_tokens.py

@@ -120,13 +120,13 @@ final class HomeView extends View {
     private final Matrix surfaceMatrix=new Matrix();
     private final RectF surfaceBounds=new RectF();
     private final LinearGradient surfaceGradient=new LinearGradient(0,0,0,1,
-            new int[]{0x22FFFFFF,0x0CFFFFFF,0x00000000,0x00000000,0x28040A14},new float[]{0,.14f,.28f,.62f,1},Shader.TileMode.CLAMP);
+            DesignTokens.TILE_SURFACE_GRADIENT,new float[]{0,.14f,.28f,.62f,1},Shader.TileMode.CLAMP);
     private final LinearGradient sheenGradient=new LinearGradient(0,0,.78f,.56f,
-            new int[]{0x24FFFFFF,0x0AFFFFFF,0x00000000},new float[]{0,.34f,1},Shader.TileMode.CLAMP);
+            DesignTokens.TILE_SHEEN_GRADIENT,new float[]{0,.34f,1},Shader.TileMode.CLAMP);
     private final LinearGradient rimGradient=new LinearGradient(0,0,0,1,
-            new int[]{0xF4FFFFFF,0x76FFFFFF,0x34FFFFFF},new float[]{0,.45f,1},Shader.TileMode.CLAMP);
+            DesignTokens.TILE_RIM_GRADIENT,new float[]{0,.45f,1},Shader.TileMode.CLAMP);
     private final LinearGradient depthSlabGradient=new LinearGradient(0,0,1,0,
-            new int[]{0x38FFFFFF,0x0CFFFFFF,0x22FFFFFF,0x08FFFFFF,0x34FFFFFF},new float[]{0f,.18f,.50f,.82f,1f},Shader.TileMode.CLAMP);
+            DesignTokens.TILE_DEPTH_GRADIENT,new float[]{0f,.18f,.50f,.82f,1f},Shader.TileMode.CLAMP);
     private final MotionSpring entrance=new MotionSpring(1,15,.001f);
     private final MotionSpring edge=new MotionSpring(0,20,.001f);
     private final MotionSpring headerMenuExpand=new MotionSpring(0,22,.001f);
@@ -189,18 +189,18 @@ final class HomeView extends View {
         headerIconX[0]=Math.round(headerContentLeft[0]+17f);
         headerTextX[0]=Math.round(headerIconX[0]+17f+HEADER_ICON_GAP);
         paint.setTypeface(bold);
-        paint.setTextSize(23);
+        paint.setTextSize(DesignTokens.TEXT_CAPTION);
         float brandWidth=paint.measureText(HomeHeaderMenu.BRAND_LABEL);
         headerChevronX=Math.round(headerTextX[0]+brandWidth+15f);
         headerContentRight[0]=Math.round(headerChevronX+8f);
         headerCollapsedRight=headerContentRight[0]+HEADER_PILL_PAD_X;
         headerDividerX=Math.round(headerCollapsedRight+14f);
 
-        // Slots 1..4: 桌面设置, Marco互联, MagicDesktop, 应用管理
+        // Slots 1..4: 桌面设置, Marco 互联, Magic Desktop, 应用管理
         float[] iconHalf={15f,20f,18f,14f};
         float cursor=headerDividerX+28f;
         paint.setTypeface(normal);
-        paint.setTextSize(23);
+        paint.setTextSize(DesignTokens.TEXT_CAPTION);
         for(int i=1;i<HomeHeaderMenu.LEFT_SLOT_COUNT;i++){
             headerContentLeft[i]=Math.round(cursor);
             headerIconX[i]=Math.round(headerContentLeft[i]+iconHalf[i-1]);
@@ -357,7 +357,7 @@ final class HomeView extends View {
     }
 
     void refreshAppearance() {
-        radius = host.appearance().getInt("card_radius", 32);
+        radius = host.appearance().getInt("card_radius", DesignTokens.RADIUS_L);
         focusScale = host.appearance().getInt("focus_scale", 16) / 100f;
         labelOpacity = host.appearance().getInt("label_opacity", host.preferences.getInt("label_mode", 0) == 1 ? 55 : 0) / 100f;
         surfaceStrength=Math.max(0,Math.min(100,host.appearance().getInt("card_surface",55)))/100f;
@@ -595,7 +595,7 @@ final class HomeView extends View {
         contentAlpha *= desktopVis;
         if (contentAlpha > 0.005f) {
             float wifiX = clockScene.left(appearance) - 70;
-            int muted = alphaColor(brightTopRight ? 0xC8141A24 : 0xC0FFFFFF, contentAlpha);
+            int muted = alphaColor(brightTopRight ? DesignTokens.HOME_HEADER_MUTED_DARK : DesignTokens.HOME_HEADER_MUTED_LIGHT, contentAlpha);
             float expand = clamp01(headerMenuExpand.value);
             float fit = headerFit();
             float barRight = headerCollapsedRight + (headerTotalRight - headerCollapsedRight) * expand;
@@ -606,11 +606,11 @@ final class HomeView extends View {
                 rect.set(HEADER_ANCHOR_X, 72, barRight, 154);
                 paint.setShader(null);
                 paint.setStyle(Paint.Style.FILL);
-                paint.setColor(alphaColor(0xCC141D29, contentAlpha * expand));
+                paint.setColor(alphaColor(DesignTokens.GLASS_FILL, contentAlpha * expand));
                 canvas.drawRoundRect(rect, 26, 26, paint);
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeWidth(1.5f);
-                paint.setColor(alphaColor(0x36FFFFFF, contentAlpha * expand));
+                paint.setColor(alphaColor(DesignTokens.GLASS_STROKE, contentAlpha * expand));
                 canvas.drawRoundRect(rect, 26, 26, paint);
                 paint.setStyle(Paint.Style.FILL);
                 canvas.restoreToCount(bgSave);
@@ -620,17 +620,18 @@ final class HomeView extends View {
                 boolean brightFocusedSlot = !inExpandedBar
                         && ((headerMenu.selected() < HomeHeaderMenu.SLOT_WIFI && brightHeader)
                         || (headerMenu.selected() == HomeHeaderMenu.SLOT_WIFI && brightTopRight));
-                int pillColor = inExpandedBar ? 0x36FFFFFF : (brightFocusedSlot ? 0x22141A24 : 0x28FFFFFF);
+                int pillColor = inExpandedBar ? DesignTokens.GLASS_PILL_EXPANDED
+                        : (brightFocusedSlot ? DesignTokens.GLASS_PILL_DARK : DesignTokens.GLASS_PILL_LIGHT);
                 paint.setShader(null);
                 paint.setStyle(Paint.Style.FILL);
                 paint.setColor(alphaColor(pillColor, contentAlpha * headerAlpha.value));
                 rect.set(headerLeft.value, 76, headerRight.value, 150);
-                canvas.drawRoundRect(rect, 22, 22, paint);
+                canvas.drawRoundRect(rect, DesignTokens.RADIUS_M, DesignTokens.RADIUS_M, paint);
                 if (inExpandedBar) {
                     paint.setStyle(Paint.Style.STROKE);
                     paint.setStrokeWidth(1.2f);
-                    paint.setColor(alphaColor(0x4CFFFFFF, contentAlpha * headerAlpha.value * expand));
-                    canvas.drawRoundRect(rect, 22, 22, paint);
+                    paint.setColor(alphaColor(DesignTokens.GLASS_PILL_EXPANDED_STROKE, contentAlpha * headerAlpha.value * expand));
+                    canvas.drawRoundRect(rect, DesignTokens.RADIUS_M, DesignTokens.RADIUS_M, paint);
                     paint.setStyle(Paint.Style.FILL);
                 }
             }
@@ -638,18 +639,18 @@ final class HomeView extends View {
             canvas.translate(HEADER_ANCHOR_X * (1 - fit), 0);
             canvas.scale(fit, 1);
             paint.setTypeface(normal);
-            paint.setTextSize(23);
+            paint.setTextSize(DesignTokens.TEXT_CAPTION);
             float labelBaseline = 113f - (paint.ascent() + paint.descent()) / 2f;
             float darkBrandWeight = brightHeader ? (1f - expand) : 0f;
-            int brandRgb = blendColor(0xFFFFFFFF, DesktopContrast.INK_COLOR, darkBrandWeight) & 0x00FFFFFF;
+            int brandRgb = blendColor(DesignTokens.TEXT_WHITE, DesktopContrast.INK_COLOR, darkBrandWeight) & DesignTokens.RGB_MASK;
             float brandFocus = clamp01(headerFocus[0].value);
             int brandColor = alphaColor((Math.round(218 + 37 * brandFocus) << 24) | brandRgb, contentAlpha);
             brandIcon(canvas, headerIconX[0], 113, brandColor, brandFocus);
-            text(canvas, HomeHeaderMenu.BRAND_LABEL, headerTextX[0], labelBaseline, 23, bold, brandColor, Paint.Align.LEFT);
+            text(canvas, HomeHeaderMenu.BRAND_LABEL, headerTextX[0], labelBaseline, DesignTokens.TEXT_CAPTION, bold, brandColor, Paint.Align.LEFT);
             int chevronColor = alphaColor((Math.round(145 + 95 * Math.max(brandFocus, expand)) << 24) | brandRgb, contentAlpha);
             chevronIcon(canvas, headerChevronX, 113, chevronColor, expand);
             if (host.phone != null && host.phone.active() && expand < 0.4f) {
-                paint.setColor(alphaColor(0xFF9FE0C4, contentAlpha * (1f - expand / 0.4f)));
+                paint.setColor(alphaColor(DesignTokens.ONLINE_DOT, contentAlpha * (1f - expand / 0.4f)));
                 canvas.drawCircle(headerIconX[0] + 16f, 95f, 4.2f, paint);
             }
             if (expand > .01f) {
@@ -663,12 +664,12 @@ final class HomeView extends View {
                 paint.setShader(null);
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeWidth(1.5f);
-                paint.setColor(alphaColor(0x2EFFFFFF, itemAlpha));
+                paint.setColor(alphaColor(DesignTokens.GLASS_DIVIDER_STRONG, itemAlpha));
                 canvas.drawLine(headerDividerX, 95, headerDividerX, 131, paint);
                 paint.setStyle(Paint.Style.FILL);
                 for (int i = 1; i < HomeHeaderMenu.LEFT_SLOT_COUNT; i++) {
                     float focus = clamp01(headerFocus[i].value);
-                    int color = alphaColor((Math.round(206 + 49 * focus) << 24) | 0xFFFFFF, itemAlpha);
+                    int color = alphaColor((Math.round(206 + 49 * focus) << 24) | DesignTokens.RGB_MASK, itemAlpha);
                     float ix = headerIconX[i], tx = headerTextX[i];
                     if (i == HomeHeaderMenu.SLOT_SETTINGS) {
                         gearIcon(canvas, ix, 113, color, focus);
@@ -679,11 +680,11 @@ final class HomeView extends View {
                     } else {
                         allAppsIcon(canvas, ix, 113, color, focus);
                     }
-                    text(canvas, HomeHeaderMenu.EXPANDED_LABELS[i - 1], tx, labelBaseline, 23, normal, color, Paint.Align.LEFT);
+                    text(canvas, HomeHeaderMenu.EXPANDED_LABELS[i - 1], tx, labelBaseline, DesignTokens.TEXT_CAPTION, normal, color, Paint.Align.LEFT);
                 }
                 if (host.phone != null && host.phone.active()) {
                     float connectFocus = clamp01(headerFocus[HomeHeaderMenu.SLOT_CONNECT].value);
-                    paint.setColor(alphaColor(0xFF9FE0C4, itemAlpha));
+                    paint.setColor(alphaColor(DesignTokens.ONLINE_DOT, itemAlpha));
                     canvas.drawCircle(headerIconX[HomeHeaderMenu.SLOT_CONNECT] + 20 + 1.8f * connectFocus, 95 + 1.0f * connectFocus, 4.5f, paint);
                 }
                 canvas.restoreToCount(clipSave);
@@ -693,7 +694,7 @@ final class HomeView extends View {
             wifiIcon(canvas, Math.round(wifiX), 113, row == -1 && headerMenu.selected() == HomeHeaderMenu.SLOT_WIFI ? topRightActive : muted);
             if (mover.active()) shadowText(canvas, "左右移动  ·  确定放下  ·  返回取消", 960, 960, 26, bold, desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE, Paint.Align.CENTER, 1f);
             if(host.playback!=null&&host.playback.item!=null)drawPlayback(canvas,contentAlpha);
-            if (rows.isEmpty()) shadowText(canvas, host.allTiles.isEmpty() ? "正在读取应用…" : "没有可见卡片，按菜单键恢复", 112, 480, 34, normal, alphaColor(desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE,
+            if (rows.isEmpty()) shadowText(canvas, host.allTiles.isEmpty() ? "正在读取应用…" : "没有可见卡片，按菜单键恢复", 112, 480, DesignTokens.TEXT_HEADLINE, normal, alphaColor(desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE,
                     contentAlpha), Paint.Align.LEFT, contentAlpha);
             else {
                 // Keep the moving shelves inside the content area, clear of the fixed clock.
@@ -721,7 +722,7 @@ final class HomeView extends View {
                     Row r = rows.get(next);
                     float nextAlpha = contentAlpha * .34f * nextHintFade;
                     drawShelfIcon(canvas, r.orderKey, 130, 1000, nextAlpha);
-                    shadowText(canvas, r.title, 166, 1011, 34, bold, alphaColor(desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE, nextAlpha), Paint.Align.LEFT, nextAlpha);
+                    shadowText(canvas, r.title, 166, 1011, DesignTokens.TEXT_HEADLINE, bold, alphaColor(desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE, nextAlpha), Paint.Align.LEFT, nextAlpha);
                 }
             }
             if(edge.value>.002f&&previewKey==null)drawEdge(canvas,contentAlpha);
@@ -737,7 +738,7 @@ final class HomeView extends View {
     }
 
     private int alphaColor(int color, float a) {
-        return (color & 0x00FFFFFF) | (Math.round(Color.alpha(color) * clamp01(a)) << 24);
+        return (color & DesignTokens.RGB_MASK) | (Math.round(Color.alpha(color) * clamp01(a)) << 24);
     }
 
     private static int blendColor(int from, int to, float t) {
@@ -752,9 +753,9 @@ final class HomeView extends View {
     private void drawPlayback(Canvas canvas,float opacity) {
         NowPlaying.Item item=host.playback.item;
         rect.set(112,192,742,310);
-        paint.setColor(alphaColor(row==-2?0xF2DCE8EF:0xDD182430,opacity));
+        paint.setColor(alphaColor(row==-2?DesignTokens.PLAYBACK_BG_FOCUS:DesignTokens.PLAYBACK_BG_REST,opacity));
         canvas.drawRoundRect(rect,24,24,paint);
-        int foreground=alphaColor(row==-2?0xFF17232D:0xFFF1F5F8,opacity);
+        int foreground=alphaColor(row==-2?DesignTokens.PLAYBACK_FG_FOCUS:DesignTokens.PLAYBACK_FG_REST,opacity);
         if(item.artwork!=null && !item.artwork.isRecycled()) {
             int save=canvas.save();
             playbackClip.reset();
@@ -775,27 +776,27 @@ final class HomeView extends View {
         }
         text(canvas,item.playing?"正在播放":"已暂停",238,225,18,bold,foreground,Paint.Align.LEFT);
         text(canvas,clippedPlaybackTitle,238,258,26,bold,foreground,Paint.Align.LEFT);
-        text(canvas,clippedPlaybackSource,238,287,18,normal,alphaColor(row==-2?0xB017232D:0xB0F1F5F8,opacity),Paint.Align.LEFT);
+        text(canvas,clippedPlaybackSource,238,287,18,normal,alphaColor(row==-2?DesignTokens.PLAYBACK_SUB_FOCUS:DesignTokens.PLAYBACK_SUB_REST,opacity),Paint.Align.LEFT);
     }
 
     private void drawEdge(Canvas canvas,float opacity){
         float a=Math.max(0,Math.min(1,edge.value))*opacity;
         canvas.save();
         canvas.translate(-80*(1-edge.value),0);
-        paint.setColor(alphaColor(0xEE17222E,a));
+        paint.setColor(alphaColor(DesignTokens.EDGE_PANEL_BG,a));
         rect.set(70,390,438,953);
         canvas.drawRoundRect(rect,28,28,paint);
-        text(canvas,rows.get(Math.max(0,row)).title,100,438,25,bold,alphaColor(0xFFDCE8EE,a),Paint.Align.LEFT);
+        text(canvas,rows.get(Math.max(0,row)).title,100,438,25,bold,alphaColor(DesignTokens.EDGE_TITLE,a),Paint.Align.LEFT);
         for(int i=0;i<edgeItems.length;i++){
             float y=465+i*78;
             if(i==edgeSelected){
-                paint.setColor(alphaColor(0xFFE4F0F5,a));
+                paint.setColor(alphaColor(DesignTokens.EDGE_FOCUS_BG,a));
                 rect.set(88,y,420,y+65);
                 canvas.drawRoundRect(rect,16,16,paint);
             }
-            text(canvas,edgeItems[i],110,y+42,25,normal,alphaColor(i==edgeSelected?0xFF152331:0xFFCDD7E0,a),Paint.Align.LEFT);
+            text(canvas,edgeItems[i],110,y+42,25,normal,alphaColor(i==edgeSelected?DesignTokens.EDGE_FOCUS_TEXT:DesignTokens.EDGE_REST_TEXT,a),Paint.Align.LEFT);
         }
-        text(canvas,"右键返回卡片",100,916,19,normal,alphaColor(0xFFA1B3C3,a),Paint.Align.LEFT);
+        text(canvas,"右键返回卡片",100,916,19,normal,alphaColor(DesignTokens.EDGE_HINT,a),Paint.Align.LEFT);
         canvas.restore();
     }
 
@@ -809,7 +810,7 @@ final class HomeView extends View {
 
     private void shadowText(Canvas canvas, String text, float x, float y, float size, Typeface font, int color, Paint.Align align, float shadowOpacity) {
         if (shadowOpacity > 0.01f) {
-            int shadow = DesktopContrast.isDarkInk(color) ? alphaColor(0xB8FFFFFF, shadowOpacity) : alphaColor(0x88000000, shadowOpacity);
+            int shadow = DesktopContrast.isDarkInk(color) ? alphaColor(DesignTokens.HOME_TEXT_SHADOW_LIGHT_BG, shadowOpacity) : alphaColor(DesignTokens.HOME_TEXT_SHADOW_DARK_BG, shadowOpacity);
             text(canvas, text, x, y + (DesktopContrast.isDarkInk(color) ? 1.5f : 2f), size, font, shadow, align);
         }
         text(canvas, text, x, y, size, font, color, align);
@@ -827,34 +828,34 @@ final class HomeView extends View {
         paint.setShader(null);
         paint.setStrokeCap(Paint.Cap.ROUND);
         paint.setStrokeJoin(Paint.Join.ROUND);
-        // Official MarcoTV 3-layer Purple Stacked Cards brand mark
+        // Official Marco TV 3-layer Purple Stacked Cards brand mark
         // Rear card
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(alphaColor(blendColor(0xAA9E7DF3,0xFF9E7DF3,f),alpha));
+        paint.setColor(alphaColor(blendColor(DesignTokens.ACCENT_REAR_REST,DesignTokens.ACCENT,f),alpha));
         rect.set(-6.5f+spread*0.8f,3.6f+spread,14.8f+spread*0.8f,13.0f+spread);
         canvas.drawRoundRect(rect,3.6f,3.6f,paint);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(1.2f);
-        paint.setColor(alphaColor(0x99E5D2FF,alpha));
+        paint.setColor(alphaColor(DesignTokens.ACCENT_LILAC_STROKE,alpha));
         canvas.drawRoundRect(rect,3.6f,3.6f,paint);
         // Middle translucent lilac card
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(alphaColor(blendColor(0xC8C7A9FF,0xE8D4BAFF,f),alpha));
+        paint.setColor(alphaColor(blendColor(DesignTokens.ACCENT_MID_REST,DesignTokens.ACCENT_MID_FOCUS,f),alpha));
         rect.set(-11.4f+spread*0.25f,-2.4f+spread*0.3f,13.6f+spread*0.25f,7.8f+spread*0.3f);
         canvas.drawRoundRect(rect,4.0f,4.0f,paint);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(1.3f);
-        paint.setColor(alphaColor(0xCCFFF8FF,alpha));
+        paint.setColor(alphaColor(DesignTokens.ACCENT_IVORY_STROKE,alpha));
         canvas.drawRoundRect(rect,4.0f,4.0f,paint);
         // Front ivory card
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(alphaColor(blendColor(0xF0FCF7FE,0xFFFFFFFF,f),alpha));
+        paint.setColor(alphaColor(blendColor(DesignTokens.ACCENT_IVORY_REST,DesignTokens.TEXT_WHITE,f),alpha));
         rect.set(-16.2f-spread*0.6f,-12.0f-spread*0.85f,11.4f-spread*0.6f,1.2f-spread*0.85f);
         canvas.drawRoundRect(rect,4.6f,4.6f,paint);
         if(DesktopContrast.isDarkInk(color)){
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(1.2f);
-            paint.setColor(alphaColor(0x44141A24,alpha));
+            paint.setColor(alphaColor(DesignTokens.GLASS_BRAND_DARK_STROKE,alpha));
             canvas.drawRoundRect(rect,4.6f,4.6f,paint);
         }
         canvas.restore();
@@ -889,7 +890,7 @@ final class HomeView extends View {
         // Subtle inner glow when focused
         if(f>0.01f){
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(alphaColor(0x30C4A8FF,alpha*f));
+            paint.setColor(alphaColor(DesignTokens.ACCENT_GLOW_SOFT,alpha*f));
             canvas.drawCircle(0,0,10.5f,paint);
         }
         // 8 crisp radial teeth
@@ -905,7 +906,7 @@ final class HomeView extends View {
         paint.setStrokeWidth(2.6f);
         canvas.drawCircle(0,0,8.2f,paint);
         paint.setStrokeWidth(2.2f);
-        paint.setColor(blendColor(color,alphaColor(0xFFC4A8FF,alpha),f*0.65f));
+        paint.setColor(blendColor(color,alphaColor(DesignTokens.ACCENT_GLOW,alpha),f*0.65f));
         canvas.drawCircle(0,0,3.4f,paint);
         paint.setStyle(Paint.Style.FILL);
         canvas.restore();
@@ -922,7 +923,7 @@ final class HomeView extends View {
         // Back card (clean open stroke so it never muddies behind the front card)
         magicPaint.setStyle(Paint.Style.STROKE);
         magicPaint.setStrokeWidth(2.6f);
-        magicPaint.setColor(alphaColor(DesktopContrast.isDarkInk(color)?0x9C141A24:0xBBFFFFFF,alpha));
+        magicPaint.setColor(alphaColor(DesktopContrast.isDarkInk(color)?DesignTokens.HOME_ICON_BACK_DARK:DesignTokens.HOME_ICON_BACK_LIGHT,alpha));
         float bx1=-18-spread,by1=-13-spread,bx2=10-spread,by2=7-spread;
         iconPath.reset();
         iconPath.moveTo(-10+spread,by2);
@@ -937,7 +938,7 @@ final class HomeView extends View {
         // Front glass card with crisp stroke and sharp 4-point sparkle
         rect.set(-9+spread,-6+spread,18+spread,14+spread);
         magicPaint.setStyle(Paint.Style.FILL);
-        magicPaint.setColor(alphaColor(0xFFC4A8FF,alpha*(0.18f+0.18f*f)));
+        magicPaint.setColor(alphaColor(DesignTokens.ACCENT_GLOW,alpha*(0.18f+0.18f*f)));
         canvas.drawRoundRect(rect,4.5f,4.5f,magicPaint);
         magicPaint.setStyle(Paint.Style.STROKE);
         magicPaint.setStrokeWidth(2.6f);
@@ -980,7 +981,7 @@ final class HomeView extends View {
         // Open-path TV display leaving clean space for the overlapping phone (no blurry clipRect)
         canvas.save();
         canvas.translate(tvX,tvY);
-        paint.setColor(blendColor(color,alphaColor(darkHeader?0xDD141A24:0xDDFFFFFF,alpha),f*0.5f));
+        paint.setColor(blendColor(color,alphaColor(darkHeader?DesignTokens.HOME_ICON_TV_DARK:DesignTokens.HOME_ICON_TV_LIGHT,alpha),f*0.5f));
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(2.6f);
         iconPath.reset();
@@ -1004,13 +1005,13 @@ final class HomeView extends View {
             float cx=2.5f,cy=0.5f;
             if(w1>0.01f){
                 float r1=3.2f+2.4f*w1;
-                paint.setColor(alphaColor(darkHeader?0xFF6B46C1:0xFFD2BCFF,alpha*w1*0.92f));
+                paint.setColor(alphaColor(darkHeader?DesignTokens.ACCENT_DARK_INK:DesignTokens.ACCENT_WAVE,alpha*w1*0.92f));
                 rect.set(cx-r1,cy-r1,cx+r1,cy+r1);
                 canvas.drawArc(rect,195,60,false,paint);
             }
             if(w2>0.01f){
                 float r2=6.8f+3.4f*w2;
-                paint.setColor(alphaColor(darkHeader?0xFF6B46C1:0xFFD2BCFF,alpha*w2*0.78f));
+                paint.setColor(alphaColor(darkHeader?DesignTokens.ACCENT_DARK_INK:DesignTokens.ACCENT_WAVE,alpha*w2*0.78f));
                 rect.set(cx-r2,cy-r2,cx+r2,cy+r2);
                 canvas.drawArc(rect,195,60,false,paint);
             }
@@ -1020,7 +1021,7 @@ final class HomeView extends View {
         canvas.translate(phoneX,phoneY);
         if(f>0.01f){
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(alphaColor(0x38B694F6,alpha*f));
+            paint.setColor(alphaColor(DesignTokens.ACCENT_LIGHT_GLOW,alpha*f));
             rect.set(5,-6,20,15);
             canvas.drawRoundRect(rect,3.8f,3.8f,paint);
         }
@@ -1041,7 +1042,7 @@ final class HomeView extends View {
         float f=clamp01(focus);
         float alpha=Color.alpha(color)/255f;
         float spacing=10f+1.8f*f;
-        int accent=blendColor(color,alphaColor(DesktopContrast.isDarkInk(color)?0xFF6B46C1:0xFFC4A8FF,alpha),f);
+        int accent=blendColor(color,alphaColor(DesktopContrast.isDarkInk(color)?DesignTokens.ACCENT_DARK_INK:DesignTokens.ACCENT_GLOW,alpha),f);
         canvas.save();
         canvas.translate(Math.round(x),Math.round(y));
         paint.setShader(null);
@@ -1084,11 +1085,11 @@ final class HomeView extends View {
         // Sleek frosted glass squircle badge aligned flush at x=112
         rect.set(-18,-18,18,18);
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(alphaColor(desktopBrightShelf?0x22141A24:0x28FFFFFF,opacity));
+        paint.setColor(alphaColor(desktopBrightShelf?DesignTokens.GLASS_PILL_DARK:DesignTokens.GLASS_PILL_LIGHT,opacity));
         canvas.drawRoundRect(rect,10,10,paint);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(1.5f);
-        paint.setColor(alphaColor(desktopBrightShelf?0x42141A24:0x4EFFFFFF,opacity));
+        paint.setColor(alphaColor(desktopBrightShelf?DesignTokens.GLASS_SHELF_STROKE_DARK:DesignTokens.GLASS_SHELF_STROKE_LIGHT,opacity));
         rect.inset(.75f,.75f);
         canvas.drawRoundRect(rect,9.5f,9.5f,paint);
         paint.setStyle(Paint.Style.FILL);
@@ -1096,7 +1097,7 @@ final class HomeView extends View {
         if("order_tv".equals(orderKey)){
             // Modern 2x2 rounded app deck: 3 crisp ink/white tiles + 1 bright accent tile
             int white=alphaColor(glyphInk,opacity);
-            int accent=alphaColor(desktopBrightShelf?0xFF1688D8:0xFF7AD8FF,opacity);
+            int accent=alphaColor(desktopBrightShelf?DesignTokens.HOME_SHELF_APPS_ACCENT_DARK:DesignTokens.HOME_SHELF_APPS_ACCENT_LIGHT,opacity);
             paint.setColor(white);
             rect.set(-9,-9,-1.5f,-1.5f);
             canvas.drawRoundRect(rect,2.4f,2.4f,paint);
@@ -1109,7 +1110,7 @@ final class HomeView extends View {
             canvas.drawRoundRect(rect,2.4f,2.4f,paint);
         }else if("order_favorites".equals(orderKey)){
             // Crisp 5-point star
-            paint.setColor(alphaColor(desktopBrightShelf?0xFFD98800:0xFFFFE082,opacity));
+            paint.setColor(alphaColor(desktopBrightShelf?DesignTokens.HOME_SHELF_STAR_DARK:DesignTokens.HOME_SHELF_STAR_LIGHT,opacity));
             iconPath.reset();
             for(int i=0;i<10;i++){
                 double ang=-Math.PI/2+i*Math.PI/5.0;
@@ -1260,8 +1261,8 @@ final class HomeView extends View {
         float rowMaxH=rowMaxHeight(r);
         drawShelfIcon(canvas, r.orderKey, 130, y - rowMaxH/2-86, opacity);
         int shelfInk = desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE;
-        shadowText(canvas, r.title, 166, y - rowMaxH/2-75, 34, bold, alphaColor(shelfInk, opacity), Paint.Align.LEFT, opacity);
-        if(r.tiles.isEmpty())shadowText(canvas,"暂无应用，按左键展开菜单添加",112,y,28,normal,alphaColor(desktopBrightShelf?0xCC141A24:0xD6FFFFFF,opacity),Paint.Align.LEFT,opacity);
+        shadowText(canvas, r.title, 166, y - rowMaxH/2-75, DesignTokens.TEXT_HEADLINE, bold, alphaColor(shelfInk, opacity), Paint.Align.LEFT, opacity);
+        if(r.tiles.isEmpty())shadowText(canvas,"暂无应用，按左键展开菜单添加",112,y,DesignTokens.TEXT_BODY,normal,alphaColor(desktopBrightShelf?DesignTokens.HOME_EMPTY_DARK:DesignTokens.HOME_EMPTY_LIGHT,opacity),Paint.Align.LEFT,opacity);
         int raised = -1;
         for (int i = 0; i < r.tiles.size(); i++) if (raised < 0 || r.tiles.get(i).emphasis.value > r.tiles.get(raised).emphasis.value) raised = i;
         float cursor = SHELF_START_X;
@@ -1306,7 +1307,7 @@ final class HomeView extends View {
         }
         if (thickness > 0.5f) {
             surfaceBounds.set(rect.left, rect.top + thickness, rect.right, rect.bottom + thickness);
-            int baseEdge = tile.tint != 0 ? blendColor(tile.tint, 0xFF060B12, 0.55f) : 0xFF0D1521;
+            int baseEdge = tile.tint != 0 ? blendColor(tile.tint, DesignTokens.TILE_EDGE_DARK_MIX, 0.55f) : DesignTokens.TILE_EDGE_DEFAULT;
             paint.setColor(alphaColor(baseEdge, opacity * 0.96f));
             canvas.drawRoundRect(surfaceBounds, cardRadius, cardRadius, paint);
             surfaceMatrix.setScale(surfaceBounds.width(), surfaceBounds.height());
@@ -1319,11 +1320,11 @@ final class HomeView extends View {
             surfaceBounds.inset(0.8f * zoom, 0.8f * zoom);
             surfacePaint.setStyle(Paint.Style.STROKE);
             surfacePaint.setStrokeWidth(1.2f * zoom);
-            surfacePaint.setColor(alphaColor(0x46FFFFFF, opacity * (0.4f + 0.6f * emphasis)));
+            surfacePaint.setColor(alphaColor(DesignTokens.TILE_EDGE_STROKE, opacity * (0.4f + 0.6f * emphasis)));
             canvas.drawRoundRect(surfaceBounds, Math.max(0, cardRadius - 0.8f * zoom), Math.max(0, cardRadius - 0.8f * zoom), surfacePaint);
             surfacePaint.setStyle(Paint.Style.FILL);
         }
-        paint.setColor(alphaColor(tile.tint != 0 ? tile.tint : tile.banner ? Color.BLACK : 0xFF243541, opacity));
+        paint.setColor(alphaColor(tile.tint != 0 ? tile.tint : tile.banner ? Color.BLACK : DesignTokens.TILE_FALLBACK_BG, opacity));
         canvas.drawRoundRect(rect, cardRadius, cardRadius, paint);
         if (tile.artwork != null) {
             if (tile.banner) {
@@ -1343,13 +1344,13 @@ final class HomeView extends View {
                 canvas.drawBitmap(tile.artwork, null, iconBounds, artworkPaint);
             }
         } else if (tile.tint != 0) {
-            icon(canvas, tile.glyph, rect.centerX(), rect.centerY() - 20 * contentZoom, 60 * contentZoom, alphaColor(0xB8FFFFFF, opacity));
+            icon(canvas, tile.glyph, rect.centerX(), rect.centerY() - 20 * contentZoom, 60 * contentZoom, alphaColor(DesignTokens.TILE_COVER_GLYPH, opacity));
             float coverMax = Math.max(100f, baseWidth - 85f);
             if (tile.coverLabel == null || Math.abs(tile.coverLabelWidth - coverMax) > 1f) {
                 tile.coverLabelWidth = coverMax;
-                tile.coverLabel = clippedLabel(tile.label, coverMax, 28);
+                tile.coverLabel = clippedLabel(tile.label, coverMax, DesignTokens.TEXT_BODY);
             }
-            text(canvas, tile.coverLabel, rect.centerX(), rect.centerY() + 48 * contentZoom, 28 * contentZoom, bold, alphaColor(Color.WHITE, opacity), Paint.Align.CENTER);
+            text(canvas, tile.coverLabel, rect.centerX(), rect.centerY() + 48 * contentZoom, DesignTokens.TEXT_BODY * contentZoom, bold, alphaColor(Color.WHITE, opacity), Paint.Align.CENTER);
         } else icon(canvas, tile.kind == 1 ? "\ue333" : "\ue859", rect.centerX(), rect.centerY(), 112 * contentZoom, alphaColor(Color.WHITE, opacity));
         if (surfaceStrength > 0) {
             surfaceMatrix.setScale(rect.width(), rect.height());
@@ -1402,8 +1403,8 @@ final class HomeView extends View {
             return cached;
         }
         Bitmap[] pair = new Bitmap[]{
-                renderShadowBitmap(bw, bh, br, 30f, 8f, 6f, 0x9A030712),
-                renderShadowBitmap(bw, bh, br, 11f, 2f, 2f, 0x78030712)
+                renderShadowBitmap(bw, bh, br, 30f, 8f, 6f, DesignTokens.TILE_SHADOW_AMBIENT),
+                renderShadowBitmap(bw, bh, br, 11f, 2f, 2f, DesignTokens.TILE_SHADOW_CONTACT)
         };
         shadowCache.put(key, pair);
         return pair;

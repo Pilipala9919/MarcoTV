@@ -3,10 +3,10 @@
 package com.pilipala.tvhome;
 
 /**
- * Pure D-pad / touch state machine for the collapsible top-left MarcoTV header bar.
+ * Pure D-pad / touch state machine for the collapsible top-left Marco TV header bar.
  *
- * <p>Collapsed by default so only the MarcoTV brand pill and top-right Wi-Fi icon remain visible.
- * Activating MarcoTV expands four quick entries in order: 桌面设置, Marco互联, MagicDesktop, 应用管理.
+ * <p>Collapsed by default so only the Marco TV brand pill and top-right Wi-Fi icon remain visible.
+ * Activating Marco TV expands four quick entries in order: 桌面设置, Marco 互联, Magic Desktop, 应用管理.
  */
 final class HomeHeaderMenu {
     static final int SLOT_BRAND = 0;
@@ -17,8 +17,8 @@ final class HomeHeaderMenu {
     static final int SLOT_WIFI = 5;
     static final int LEFT_SLOT_COUNT = 5;
 
-    static final String BRAND_LABEL = "MarcoTV";
-    static final String[] EXPANDED_LABELS = {"桌面设置", "Marco互联", "MagicDesktop", "应用管理"};
+    static final String BRAND_LABEL = "Marco TV";
+    static final String[] EXPANDED_LABELS = {"桌面设置", "Marco 互联", "Magic Desktop", "应用管理"};
 
     enum Action {
         NONE,
@@ -143,10 +143,10 @@ final class HomeHeaderMenu {
 
     String describeSelected() {
         if (selected == SLOT_WIFI) return "网络与 Wi-Fi";
-        if (selected == SLOT_BRAND) return expanded ? "MarcoTV，按确定收起菜单" : "MarcoTV，按确定展开菜单";
+        if (selected == SLOT_BRAND) return expanded ? "Marco TV，按确定收起菜单" : "Marco TV，按确定展开菜单";
         if (selected == SLOT_SETTINGS) return "桌面设置";
-        if (selected == SLOT_CONNECT) return "Marco互联，用手机整理电视";
-        if (selected == SLOT_MAGIC) return "MagicDesktop，预览并调整桌面";
+        if (selected == SLOT_CONNECT) return "Marco 互联，用手机整理电视";
+        if (selected == SLOT_MAGIC) return "Magic Desktop，预览并调整桌面";
         if (selected == SLOT_APP_MANAGER) return "应用管理";
         return BRAND_LABEL;
     }

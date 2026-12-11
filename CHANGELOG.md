@@ -1,5 +1,12 @@
 # 更新记录
 
+## Unreleased
+
+- **设计令牌与品牌写法统一（A1）**：
+  - 新增 `DesignTokens`，集中管理背景层 0–3、文字层级、品牌紫强调色、焦点白、语义状态色、玻璃填充/描边、字号阶梯（96/40/34/28/23）、圆角（12/22/32）与 8pt 间距网格，并完成 `HomeView`、`SettingsScreen`、`TvDialog`、`PanelWindow`、`AllAppsDrawer` 首轮硬编码替换（8 位十六进制字面量行数 114 → 0）。
+  - 将设置页左侧选中条、「通用与桌面」图标底色与「屏保已开启」状态徽章统一为品牌紫，保持开关绿色。
+  - 统一 `HomeHeaderMenu` 与界面品牌文案为 `Marco TV`、`Magic Desktop`、`Marco 互联`，并补充离线校验（`test_design_tokens.py`）。
+
 ## 0.22.1 · 2026-11-28
 
 - **首页左上角顶栏默认收起与亮壁纸自适应联动**：
