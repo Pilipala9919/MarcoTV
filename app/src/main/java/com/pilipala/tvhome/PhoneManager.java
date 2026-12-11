@@ -24,7 +24,7 @@ final class PhoneManager implements PhoneHttp.Handler {
     static final String[] KEYS={"card_row_position","card_width","card_height","card_depth","card_radius","focus_scale","card_surface","label_opacity","clock_size","clock_color_mode","clock_hue","clock_lightness","clock_shadow","weather_size","ambient_clock_size","ambient_clock_brightness",
             "ambient_dim","wallpaper_dim","motion_duration"};
     static final String[] LABELS={"卡片行上下位置","卡片宽度","卡片高度","卡片厚度","卡片圆角","选中放大幅度","卡片高光","名称显示强度","桌面时间大小","时间颜色模式","时间自定义色相","时间自定义明度","时间对比阴影","天气模块大小","屏保时间大小","屏保时间亮度","屏保背景压暗","壁纸压暗","动效时长"};
-    static final int[] DEFAULTS={75,100,100,0,32,16,55,0,96,0,210,82,35,100,176,100,72,10,260};
+    static final int[] DEFAULTS={75,100,100,0,32,16,55,0,HomeHierarchyPolicy.DEFAULT_CLOCK_SIZE,0,210,82,35,100,176,100,72,10,260};
     private final MainActivity host;
     private PhoneHttp server;
     private volatile String authority="",pairCode="",nonce="",clientAddress="",cookie="",csrf="",initialTab="desktop",initialCardId="",initialCardLabel="";

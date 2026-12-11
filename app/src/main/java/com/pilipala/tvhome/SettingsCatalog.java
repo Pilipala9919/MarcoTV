@@ -33,7 +33,7 @@ final class SettingsCatalog {
         specs.put("weather_precip_mode",new int[]{0,2,1});
         specs.put("weather_size",new int[]{75,135,100});
         specs.put("clock_tilt",new int[]{0,14,10});
-        specs.put("clock_size",new int[]{36,160,96});
+        specs.put("clock_size",new int[]{36,160,68});
         specs.put("idle_seconds",new int[]{0,600,30});
         specs.put("ambient_clock_size",new int[]{100,280,176});
         specs.put("ambient_clock_brightness",new int[]{40,100,100});

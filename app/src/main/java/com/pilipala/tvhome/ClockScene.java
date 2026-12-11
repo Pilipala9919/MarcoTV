@@ -14,6 +14,7 @@ final class ClockScene {
     private static final float[] TILT_FACTORS={-.85f,.65f,-.55f,1f};
     private static Typeface[] sharedFaces;
     private final Typeface[] faces;
+    private final int defaultClockSize;
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.SUBPIXEL_TEXT_FLAG|Paint.LINEAR_TEXT_FLAG);
     private final Paint imagePaint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private final RectF clockRect=new RectF();
@@ -41,6 +42,10 @@ final class ClockScene {
     };
 
     ClockScene(Context context){
+        this(context,96);
+    }
+    ClockScene(Context context,int defaultClockSize){
+        this.defaultClockSize=defaultClockSize;
         synchronized(ClockScene.class){
             if(sharedFaces==null){
                 sharedFaces=new Typeface[STYLES.length];
@@ -57,7 +62,7 @@ final class ClockScene {
         }
     }
     float size(SharedPreferences prefs,float ambient){
-        float small=prefs.getInt("clock_size",96),large=prefs.getInt("ambient_clock_size",176);
+        float small=prefs.getInt("clock_size",defaultClockSize),large=prefs.getInt("ambient_clock_size",176);
         return small+(Math.max(small,large)-small)*ambient;
     }
     private static int style(SharedPreferences prefs){

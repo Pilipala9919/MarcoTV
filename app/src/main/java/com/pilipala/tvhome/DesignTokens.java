@@ -17,7 +17,9 @@ final class DesignTokens {
     // Typography scale (1920x1080 design px)
     static final float TEXT_DISPLAY = 96f;
     static final float TEXT_TITLE = 40f;
+    static final float TEXT_TILE_LABEL = 36f;
     static final float TEXT_HEADLINE = 34f;
+    static final float TEXT_ROW_TITLE = 30f;
     static final float TEXT_BODY = 28f;
     static final float TEXT_CAPTION = 23f;
 
@@ -144,6 +146,9 @@ final class DesignTokens {
     static final int GLASS_PILL_EXPANDED = 0x36FFFFFF;
     static final int GLASS_PILL_EXPANDED_STROKE = 0x4CFFFFFF;
     static final int GLASS_PILL_DARK = 0x22141A24;
+    static final int GLASS_BRAND_PILL_FILL = 0xAD141D29;
+    static final int GLASS_BRAND_PILL_FILL_BRIGHT = 0xC4141D29;
+    static final int GLASS_BRAND_PILL_STROKE_BRIGHT = 0x38141A24;
     static final int GLASS_SHELF_STROKE_LIGHT = 0x4EFFFFFF;
     static final int GLASS_SHELF_STROKE_DARK = 0x42141A24;
     static final int GLASS_BRAND_DARK_STROKE = 0x44141A24;

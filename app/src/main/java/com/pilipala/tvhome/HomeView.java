@@ -48,6 +48,7 @@ final class HomeView extends View {
     private final MainActivity host;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Typeface normal = Typeface.create("sans-serif", Typeface.NORMAL);
+    private final Typeface medium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     private final Typeface bold = Typeface.create("sans-serif", Typeface.BOLD);
     private final SimpleDateFormat time = new SimpleDateFormat("HH:mm", Locale.getDefault());
     ArrayList<Row> rows = new ArrayList<>();
@@ -205,6 +206,7 @@ final class HomeView extends View {
     private float headerCollapsedRight=304f;
     private float headerDividerX=318f;
     private float headerTotalRight=1160f;
+    private float brandPillLeft=100f,brandPillTop=91f,brandPillRight=284f,brandPillBottom=135f,brandPillRadius=22f;
     private void measureHeader(){
         // Slot 0: Collapsible MarcoTV brand trigger
         headerContentLeft[0]=Math.round(HEADER_START_X);
@@ -216,6 +218,12 @@ final class HomeView extends View {
         headerChevronX=Math.round(headerTextX[0]+brandWidth+15f);
         headerContentRight[0]=Math.round(headerChevronX+8f);
         headerCollapsedRight=headerContentRight[0]+HEADER_PILL_PAD_X;
+        float[] collapsedPill=HomeHierarchyPolicy.collapsedBrandPill(headerContentLeft[0],headerContentRight[0]);
+        brandPillLeft=collapsedPill[0];
+        brandPillTop=collapsedPill[1];
+        brandPillRight=collapsedPill[2];
+        brandPillBottom=collapsedPill[3];
+        brandPillRadius=collapsedPill[4];
         headerDividerX=Math.round(headerCollapsedRight+14f);
 
         // Slots 1..4: 桌面设置, Marco 互联, Magic Desktop, 应用管理
@@ -372,7 +380,7 @@ final class HomeView extends View {
         super(host);
         this.host = host;
         mover=new CardMover(host,this);
-        clockScene=new ClockScene(host);
+        clockScene=new ClockScene(host,HomeHierarchyPolicy.DEFAULT_CLOCK_SIZE);
         setFocusable(true);
         setFocusableInTouchMode(true);
         setBackgroundColor(Color.TRANSPARENT);
@@ -616,41 +624,54 @@ final class HomeView extends View {
             int muted = alphaColor(brightTopRight ? DesignTokens.HOME_HEADER_MUTED_DARK : DesignTokens.HOME_HEADER_MUTED_LIGHT, contentAlpha);
             float expand = clamp01(headerMenuExpand.value);
             float fit = headerFit();
-            float barRight = headerCollapsedRight + (headerTotalRight - headerCollapsedRight) * expand;
-            if (expand > .005f) {
-                int bgSave = canvas.save();
-                canvas.translate(HEADER_ANCHOR_X * (1 - fit), 0);
-                canvas.scale(fit, 1);
-                rect.set(HEADER_ANCHOR_X, 72, barRight, 154);
-                paint.setShader(null);
-                paint.setStyle(Paint.Style.FILL);
-                paint.setColor(alphaColor(DesignTokens.GLASS_FILL, contentAlpha * expand));
-                canvas.drawRoundRect(rect, 26, 26, paint);
-                paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(1.5f);
-                paint.setColor(alphaColor(DesignTokens.GLASS_STROKE, contentAlpha * expand));
-                canvas.drawRoundRect(rect, 26, 26, paint);
-                paint.setStyle(Paint.Style.FILL);
-                canvas.restoreToCount(bgSave);
-            }
+            float bgLeft = brandPillLeft + (HEADER_ANCHOR_X - brandPillLeft) * expand;
+            float bgTop = brandPillTop + (72f - brandPillTop) * expand;
+            float bgRight = brandPillRight + (headerTotalRight - brandPillRight) * expand;
+            float bgBottom = brandPillBottom + (154f - brandPillBottom) * expand;
+            float bgRadius = brandPillRadius + (26f - brandPillRadius) * expand;
+            int collapsedFill = brightHeader ? DesignTokens.GLASS_BRAND_PILL_FILL_BRIGHT : DesignTokens.GLASS_BRAND_PILL_FILL;
+            int collapsedStroke = brightHeader ? DesignTokens.GLASS_BRAND_PILL_STROKE_BRIGHT : DesignTokens.GLASS_STROKE;
+            int bgFill = blendColor(collapsedFill, DesignTokens.GLASS_FILL, expand);
+            int bgStroke = blendColor(collapsedStroke, DesignTokens.GLASS_STROKE, expand);
+            int bgSave = canvas.save();
+            canvas.translate(HEADER_ANCHOR_X * (1 - fit), 0);
+            canvas.scale(fit, 1);
+            rect.set(bgLeft, bgTop, bgRight, bgBottom);
+            paint.setShader(null);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(alphaColor(bgFill, contentAlpha));
+            canvas.drawRoundRect(rect, bgRadius, bgRadius, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(1.5f);
+            paint.setColor(alphaColor(bgStroke, contentAlpha));
+            canvas.drawRoundRect(rect, bgRadius, bgRadius, paint);
+            paint.setStyle(Paint.Style.FILL);
+            canvas.restoreToCount(bgSave);
             if (headerAlpha.value > .001f) {
-                boolean inExpandedBar = expand > .2f && headerMenu.selected() < HomeHeaderMenu.SLOT_WIFI;
-                boolean brightFocusedSlot = !inExpandedBar
-                        && ((headerMenu.selected() < HomeHeaderMenu.SLOT_WIFI && brightHeader)
-                        || (headerMenu.selected() == HomeHeaderMenu.SLOT_WIFI && brightTopRight));
-                int pillColor = inExpandedBar ? DesignTokens.GLASS_PILL_EXPANDED
-                        : (brightFocusedSlot ? DesignTokens.GLASS_PILL_DARK : DesignTokens.GLASS_PILL_LIGHT);
+                boolean insideBrandCapsule = headerMenu.selected() < HomeHeaderMenu.SLOT_WIFI;
+                int pillColor = insideBrandCapsule ? DesignTokens.GLASS_PILL_EXPANDED
+                        : (brightTopRight ? DesignTokens.GLASS_PILL_DARK : DesignTokens.GLASS_PILL_LIGHT);
                 paint.setShader(null);
                 paint.setStyle(Paint.Style.FILL);
                 paint.setColor(alphaColor(pillColor, contentAlpha * headerAlpha.value));
-                rect.set(headerLeft.value, 76, headerRight.value, 150);
-                canvas.drawRoundRect(rect, DesignTokens.RADIUS_M, DesignTokens.RADIUS_M, paint);
-                if (inExpandedBar) {
+                if (insideBrandCapsule) {
+                    float cLeft = headerPosition(brandPillLeft);
+                    float cRight = headerPosition(brandPillRight);
+                    float fLeft = cLeft + (headerLeft.value - cLeft) * expand;
+                    float fTop = brandPillTop + (76f - brandPillTop) * expand;
+                    float fRight = cRight + (headerRight.value - cRight) * expand;
+                    float fBottom = brandPillBottom + (150f - brandPillBottom) * expand;
+                    float fRadius = brandPillRadius + (DesignTokens.RADIUS_M - brandPillRadius) * expand;
+                    rect.set(fLeft, fTop, fRight, fBottom);
+                    canvas.drawRoundRect(rect, fRadius, fRadius, paint);
                     paint.setStyle(Paint.Style.STROKE);
                     paint.setStrokeWidth(1.2f);
-                    paint.setColor(alphaColor(DesignTokens.GLASS_PILL_EXPANDED_STROKE, contentAlpha * headerAlpha.value * expand));
-                    canvas.drawRoundRect(rect, DesignTokens.RADIUS_M, DesignTokens.RADIUS_M, paint);
+                    paint.setColor(alphaColor(DesignTokens.GLASS_PILL_EXPANDED_STROKE, contentAlpha * headerAlpha.value));
+                    canvas.drawRoundRect(rect, fRadius, fRadius, paint);
                     paint.setStyle(Paint.Style.FILL);
+                } else {
+                    rect.set(headerLeft.value, 76, headerRight.value, 150);
+                    canvas.drawRoundRect(rect, DesignTokens.RADIUS_M, DesignTokens.RADIUS_M, paint);
                 }
             }
             int headerSave = canvas.save();
@@ -659,8 +680,7 @@ final class HomeView extends View {
             paint.setTypeface(normal);
             paint.setTextSize(DesignTokens.TEXT_CAPTION);
             float labelBaseline = 113f - (paint.ascent() + paint.descent()) / 2f;
-            float darkBrandWeight = brightHeader ? (1f - expand) : 0f;
-            int brandRgb = blendColor(DesignTokens.TEXT_WHITE, DesktopContrast.INK_COLOR, darkBrandWeight) & DesignTokens.RGB_MASK;
+            int brandRgb = DesignTokens.TEXT_WHITE & DesignTokens.RGB_MASK;
             float brandFocus = clamp01(headerFocus[0].value);
             int brandColor = alphaColor((Math.round(218 + 37 * brandFocus) << 24) | brandRgb, contentAlpha);
             brandIcon(canvas, headerIconX[0], 113, brandColor, brandFocus);
@@ -675,8 +695,8 @@ final class HomeView extends View {
                 float itemAlpha = contentAlpha * clamp01((expand - 0.10f) / 0.90f);
                 int clipSave = canvas.save();
                 headerClipPath.reset();
-                rect.set(HEADER_ANCHOR_X, 72, barRight, 154);
-                headerClipPath.addRoundRect(rect, 26, 26, Path.Direction.CW);
+                rect.set(bgLeft, bgTop, bgRight, bgBottom);
+                headerClipPath.addRoundRect(rect, bgRadius, bgRadius, Path.Direction.CW);
                 canvas.clipPath(headerClipPath);
                 canvas.translate(-22f * (1f - expand), 0);
                 paint.setShader(null);
@@ -740,7 +760,7 @@ final class HomeView extends View {
                     Row r = rows.get(next);
                     float nextAlpha = contentAlpha * .34f * nextHintFade;
                     drawShelfIcon(canvas, r.orderKey, 130, 1000, nextAlpha);
-                    shadowText(canvas, r.title, 166, 1011, DesignTokens.TEXT_HEADLINE, bold, alphaColor(desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE, nextAlpha), Paint.Align.LEFT, nextAlpha);
+                    shadowText(canvas, r.title, 166, 1011, HomeHierarchyPolicy.ROW_TITLE_SIZE, medium, alphaColor(desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE, nextAlpha), Paint.Align.LEFT, nextAlpha);
                 }
             }
             if(edge.value>.002f&&previewKey==null)drawEdge(canvas,contentAlpha);
@@ -1275,9 +1295,10 @@ final class HomeView extends View {
         y+=30*(1-arrival);
         opacity*=.65f+.35f*arrival;
         float rowMaxH=rowMaxHeight(r);
-        drawShelfIcon(canvas, r.orderKey, 130, y - rowMaxH/2-86, opacity);
+        float rowTitleOpacity = opacity * HomeHierarchyPolicy.ROW_TITLE_OPACITY;
+        drawShelfIcon(canvas, r.orderKey, 130, y - rowMaxH/2-86, rowTitleOpacity);
         int shelfInk = desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE;
-        shadowText(canvas, r.title, 166, y - rowMaxH/2-75, DesignTokens.TEXT_HEADLINE, bold, alphaColor(shelfInk, opacity), Paint.Align.LEFT, opacity);
+        shadowText(canvas, r.title, 166, y - rowMaxH/2-75, HomeHierarchyPolicy.ROW_TITLE_SIZE, medium, alphaColor(shelfInk, rowTitleOpacity), Paint.Align.LEFT, rowTitleOpacity);
         if(r.tiles.isEmpty())shadowText(canvas,"暂无应用，按左键展开菜单添加",112,y,DesignTokens.TEXT_BODY,normal,alphaColor(desktopBrightShelf?DesignTokens.HOME_EMPTY_DARK:DesignTokens.HOME_EMPTY_LIGHT,opacity),Paint.Align.LEFT,opacity);
         int raised = -1;
         for (int i = 0; i < r.tiles.size(); i++) if (raised < 0 || r.tiles.get(i).emphasis.value > r.tiles.get(raised).emphasis.value) raised = i;
@@ -1400,10 +1421,10 @@ final class HomeView extends View {
             float labelMax = Math.max(120f, baseWidth - 20f);
             if (tile.displayLabel == null || Math.abs(tile.displayLabelWidth - labelMax) > 1f) {
                 tile.displayLabelWidth = labelMax;
-                tile.displayLabel = clippedLabel(tile.label, labelMax, 36);
+                tile.displayLabel = clippedLabel(tile.label, labelMax, HomeHierarchyPolicy.FOCUS_TILE_LABEL_SIZE);
             }
             float textAlpha = opacity * (labelOpacity + (1 - labelOpacity) * emphasis);
-            shadowText(canvas, tile.displayLabel, Math.max(112, x - baseWidth / 2f), shelfY + baseHeight / 2 + thickness * 0.85f + 68 - 4 * emphasis, 36, bold,
+            shadowText(canvas, tile.displayLabel, Math.max(112, x - baseWidth / 2f), shelfY + baseHeight / 2 + thickness * 0.85f + 68 - 4 * emphasis, HomeHierarchyPolicy.FOCUS_TILE_LABEL_SIZE, bold,
                     alphaColor(desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE, textAlpha), Paint.Align.LEFT, textAlpha);
         }
     }

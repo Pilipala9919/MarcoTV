@@ -169,7 +169,17 @@ public final class MainActivity extends Activity {
         }
         ambientRequested = getIntent().getBooleanExtra("ambient", false);
         if (!preferences.getBoolean("clock_style_v06", false)) preferences.edit().putBoolean("clock_style_v06",true)
-                .putInt("clock_size",96).putInt("ambient_transition",3).apply();
+                .putInt("clock_size",HomeHierarchyPolicy.DEFAULT_CLOCK_SIZE).putInt("ambient_transition",3).apply();
+        if (!preferences.getBoolean(HomeHierarchyPolicy.CLOCK_SIZE_MIGRATION_KEY, false)) {
+            boolean hasClockSize = preferences.contains("clock_size");
+            int currentClockSize = preferences.getInt("clock_size", HomeHierarchyPolicy.LEGACY_CLOCK_SIZE);
+            SharedPreferences.Editor clockMigration = preferences.edit()
+                    .putBoolean(HomeHierarchyPolicy.CLOCK_SIZE_MIGRATION_KEY, true);
+            if (HomeHierarchyPolicy.shouldMigrateClockSize(false, hasClockSize, currentClockSize)) {
+                clockMigration.putInt("clock_size", HomeHierarchyPolicy.DEFAULT_CLOCK_SIZE);
+            }
+            clockMigration.apply();
+        }
         AmbientIntegration.configure(this);
         cards = new CardStore(this);
         ArtworkCache.configure(this);

@@ -72,7 +72,7 @@ public final class MarcoDreamService extends DreamService {
     private final class AmbientView extends View {
         Bitmap wallpaper;
         float ambient;
-        final ClockScene clock=new ClockScene(MarcoDreamService.this);
+        final ClockScene clock=new ClockScene(MarcoDreamService.this,HomeHierarchyPolicy.DEFAULT_CLOCK_SIZE);
         final Paint paint=new Paint(3);
         final RectF rect=new RectF();
         final SharedPreferences prefs=getSharedPreferences("home",0);

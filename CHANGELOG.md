@@ -18,6 +18,10 @@
   - 支持顶栏按上、Wi-Fi 图标按上/确定及长按菜单键呼出（保留单击菜单键打开设置），返回或最左按左键恢复原焦点，Home 键立即关闭。
   - 集成时间/网络信号/实时 `TrafficStats` 网速（关闭即停）/可用内存、复用 `VolumeRepeatEngine` 且带系统回读校验的媒体音量滑块、按写入能力显隐的亮度滑块、5 枚圆形快捷键（信号源/无线投屏/Marco 互联/最近任务/屏保）、3 枚横排卡片（Wi-Fi 与网络/Magic Desktop/全部设置）及新版本更新胶囊。
   - 同步接入 `SettingsTaxonomy` 开关与说明、`BackupStore` 白名单（`control_center_enabled`）、`docs/使用说明.md` 与 `test_control_center.py` 离线校验。
+- **首页层级重配（V1）**：
+  - 新增 `HomeHierarchyPolicy`，桌面时钟 `clock_size` 默认值从 `96` 降至 `68`（约 70%，保留 `36–160` 自定义上限，屏保 `ambient_clock_size` 保持 `176` 与 Lite 默认 `96` 不变），并对旧版默认 `96` 执行一次 `clock_size_v023` 迁移（已自定义的非 `96` 尺寸完全保留）。
+  - 行标题由 `34px Bold` 调整为 `30px Medium`（透明度 `85%`），焦点磁贴名称维持 `36px Bold`、未选中名称默认隐藏，并在 Magic Desktop 中新增与 `label_opacity` 联动的「始终显示名称（55%）」快捷预设。
+  - 首页左上角收起态品牌徽标新增带 4px 内边距的深色毛玻璃胶囊底，亮壁纸下保持清晰对比度，并可平滑过渡至展开菜单栏；新增离线测试 `test_home_hierarchy.py`。
 
 ## 0.22.1 · 2026-11-28
 

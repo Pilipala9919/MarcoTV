@@ -106,3 +106,5 @@ CLAUDE.md
 !scripts/test_aot_compiler.py
 !scripts/ControlCenterChecks.java
 !scripts/test_control_center.py
+!scripts/HomeHierarchyChecks.java
+!scripts/test_home_hierarchy.py

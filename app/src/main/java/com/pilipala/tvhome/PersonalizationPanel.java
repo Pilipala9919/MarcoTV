@@ -37,6 +37,8 @@ final class PersonalizationPanel extends LinearLayout {
     private ChoiceMenu weatherPrecipMode;
     private ImageView pureToggleIcon;
     private TextView pureToggleValue;
+    private ImageView labelPresetIcon;
+    private TextView labelPresetValue;
     private String scene = "personalization";
     private boolean recentPreviewLoaded;
 
@@ -54,6 +56,7 @@ final class PersonalizationPanel extends LinearLayout {
         slider("卡片圆角", "card_radius", 0, 90, 32, "", null);
         slider("选中放大", "focus_scale", 0, 30, 16, "%", null);
         slider("未选中名称亮度", "label_opacity", 0, 100, 0, "%", null);
+        labelAlwaysShowPreset();
         slider("卡片质感", "card_surface", 0, 100, 55, "%", null);
         slider("界面动效时长", "motion_duration", 120, 500, 260, " ms", null);
 
@@ -70,7 +73,7 @@ final class PersonalizationPanel extends LinearLayout {
         addView(clockStyle, fontParams);
 
         slider("圆体倾斜幅度", "clock_tilt", 0, 14, 10, "°", "倾斜幅度仅用于「柔圆错倾」字体");
-        slider("桌面时间大小", "clock_size", 36, 160, 96, "", null);
+        slider("桌面时间大小", "clock_size", HomeHierarchyPolicy.CLOCK_SIZE_MIN, HomeHierarchyPolicy.CLOCK_SIZE_MAX, HomeHierarchyPolicy.DEFAULT_CLOCK_SIZE, "", null);
         clockColorMode = new ChoiceMenu(host, "时间字体颜色", DesktopContrast.COLOR_MODE_NAMES,
                 DesktopContrast.clampMode(host.preferences.getInt("clock_color_mode", 0)), value -> {
             host.preferences.edit().putInt("clock_color_mode", value).apply();
@@ -224,6 +227,7 @@ final class PersonalizationPanel extends LinearLayout {
                 value -> {
                     host.preferences.edit().putInt(key, value).apply();
                     if (key.equals("clock_style")) updateClockControls();
+                    if (key.equals("label_opacity")) refreshLabelPreset();
                     host.home.refreshAppearance();
                     if (key.equals("card_width")) {
                         host.home.ensureVisible();
@@ -242,6 +246,88 @@ final class PersonalizationPanel extends LinearLayout {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         params.bottomMargin = dp(6);
         addView(card, params);
+    }
+
+    private void labelAlwaysShowPreset() {
+        LinearLayout row = new LinearLayout(host);
+        row.setOrientation(HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(46));
+        row.setPadding(dp(12), dp(8), dp(12), dp(8));
+        row.setFocusable(true);
+        row.setFocusableInTouchMode(true);
+        row.setClickable(true);
+        GradientDrawable bg = TvDialog.background(0xFF232C37, dp(12));
+        bg.setStroke(dp(1), 0x14FFFFFF);
+        row.setBackground(bg);
+
+        LinearLayout texts = new LinearLayout(host);
+        texts.setOrientation(VERTICAL);
+        TextView title = new TextView(host);
+        title.setText("始终显示名称（55%）");
+        title.setTextColor(0xFFF0F4F8);
+        title.setTextSize(13.5f);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        title.setIncludeFontPadding(false);
+        texts.addView(title);
+
+        labelPresetValue = new TextView(host);
+        labelPresetValue.setTextSize(10.5f);
+        labelPresetValue.setTextColor(0xFF9AB2C0);
+        labelPresetValue.setIncludeFontPadding(false);
+        labelPresetValue.setPadding(0, dp(3), 0, 0);
+        texts.addView(labelPresetValue);
+        row.addView(texts, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+
+        labelPresetIcon = new ImageView(host);
+        labelPresetIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        LayoutParams tLp = new LayoutParams(dp(40), dp(24));
+        tLp.leftMargin = dp(8);
+        row.addView(labelPresetIcon, tLp);
+
+        UiMotion focus = new UiMotion(row, 0, 30, value -> {
+            bg.setColor((Integer) COLORS.evaluate(value, 0xFF232C37, 0xFF334A5E));
+            bg.setStroke(dp(1), (Integer) COLORS.evaluate(value, 0x14FFFFFF, 0x55FFFFFF));
+        });
+        row.setOnFocusChangeListener((v, focused) -> {
+            focus.to(focused ? 1 : 0);
+            if (focused) selectScene("label_opacity");
+        });
+        row.setOnClickListener(v -> {
+            collapseAllExcept(null);
+            int current = host.preferences.getInt("label_opacity", HomeHierarchyPolicy.LABEL_DEFAULT_OPACITY);
+            int next = HomeHierarchyPolicy.toggleAlwaysShowLabelPreset(current);
+            host.preferences.edit().putInt("label_opacity", next).apply();
+            ParameterCard card = controls.get("label_opacity");
+            if (card != null) card.setValue(next, false);
+            refreshLabelPreset();
+            host.home.refreshAppearance();
+            host.home.invalidate();
+        });
+        row.setOnTouchListener((v, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) { v.requestFocus(); return true; }
+            if (event.getActionMasked() == MotionEvent.ACTION_UP) { v.performClick(); return true; }
+            return true;
+        });
+        refreshLabelPreset();
+        LayoutParams lp = new LayoutParams(-1, -2);
+        lp.bottomMargin = dp(6);
+        addView(row, lp);
+    }
+
+    private void refreshLabelPreset() {
+        int current = host.preferences.getInt("label_opacity", HomeHierarchyPolicy.LABEL_DEFAULT_OPACITY);
+        boolean active = HomeHierarchyPolicy.isAlwaysShowLabelPresetActive(current);
+        if (labelPresetValue != null) {
+            labelPresetValue.setText(active
+                    ? "已套用 55% · 点击恢复默认隐藏（0%）"
+                    : (current > 0 ? "当前 " + current + "% · 点击一键设为 55%" : "快捷预设 · 点击将未选中名称亮度设为 55%"));
+        }
+        if (labelPresetIcon != null) {
+            ToggleDrawable td = new ToggleDrawable(active);
+            td.setBounds(0, 0, dp(40), dp(24));
+            labelPresetIcon.setImageDrawable(td);
+        }
     }
 
     private void pureWallpaperToggle() {
@@ -466,6 +552,7 @@ final class PersonalizationPanel extends LinearLayout {
         weatherPrecipMode.setValue(1);
         weatherPrecipMode.closeMenu(false);
         refreshPureToggle();
+        refreshLabelPreset();
         for (Runnable r : toggleRefreshes) r.run();
         for (Map.Entry<String, ParameterCard> entry : controls.entrySet()) {
             int def = "recent_duration".equals(entry.getKey()) ? 260 : defaults.get(entry.getKey());
@@ -495,6 +582,7 @@ final class PersonalizationPanel extends LinearLayout {
                 .create();
         page.onReturn(() -> {
             refreshPureToggle();
+            refreshLabelPreset();
             for (Runnable r : toggleRefreshes) r.run();
             updateClockControls();
         });
