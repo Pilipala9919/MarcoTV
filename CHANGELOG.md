@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **竞品已知坑预防性检查（C2）**：
+  - 新增 `StabilityGuards` 冷启动首帧 5 秒看门狗：`MainActivity` 在首帧未于 5 秒内绘制完成时写入诊断事件 `COLD_START_FIRST_FRAME_TIMEOUT`，并在每轮开机内最多自动 `recreate()` 一次（按启动轮次记录于本机 `stability_guards`，不纳入跨机备份）。
+  - 加固视频壁纸进出 App 过渡与绿条防护：切出应用前及返回未就绪时由 `HomeView.coverWithPosterImmediately()` 即刻覆盖静态海报（`posterOverlayAlpha = 1f`），确认解码器首帧后再淡出；`LiveWallpaperPolicy.evenAlignedSurfaceSize` 与 `LiveWallpaperView` 对 `SurfaceView` 按视频宽高比执行偶数尺寸对齐。
+  - 打通 `WallpaperLoader` → `MainActivity` → `ControlCenter` / `AllAppsDrawer` / `OverviewRenderer` / `PreviewBackdrop` 的 `wallpaperGeneration` 监听链路，壁纸版本变化时自动失效并重建毛玻璃模糊背景；新增离线测试 `test_stability_guards.py`。
 - **兼容性公开矩阵与脱敏矩阵行生成（C1）**：
   - 新建 `docs/兼容性矩阵.md`，按「品牌/型号/系统/固件 × 安装/默认桌面/Home 守护/开机/唤醒/动态壁纸/最近任务/投屏/控制中心音量/亮度」建立公开实测矩阵（仅填入小米 `MiTV-ASTP0` 已有实测记录，其余一律标记「— 未测」）。
   - 新增 `CompatibilityMatrixFormatter` 并在 `HealthPanel` 本地诊断与诊断导出页增加「生成矩阵行」按钮，支持生成不含序列号/IP/SSID 的脱敏 Markdown 表格行并一键复制或导出，方便贴入 GitHub Issue；新增离线测试 `test_compat_matrix.py`。

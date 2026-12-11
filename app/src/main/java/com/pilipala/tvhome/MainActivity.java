@@ -79,6 +79,8 @@ public final class MainActivity extends Activity {
     private boolean liveWallpaperLoggedOnce;
     private AutoLaunchPolicy.Trigger pendingAutoLaunchTrigger = AutoLaunchPolicy.Trigger.NONE;
     private Runnable pendingAutoLaunchTask;
+    private final StabilityGuards.FirstFrameGuard firstFrameGuard = new StabilityGuards.FirstFrameGuard();
+    private Runnable firstFrameWatchdog;
     final Handler handler = new Handler(Looper.getMainLooper());
     final ExecutorService loader = Executors.newSingleThreadExecutor();
     final LatestTaskQueue appReads=new LatestTaskQueue("Marco-apps");
@@ -216,6 +218,7 @@ public final class MainActivity extends Activity {
         fullscreen();
         wallpaperLibrary = new WallpaperLibrary(this);
         home = new HomeView(this);
+        home.setFirstFrameListener(this::onHomeFirstFrameDrawn);
         stage = new DesktopStage(this, home);
         controlCenter = stage.controlCenter;
         setContentView(stage);
@@ -328,7 +331,12 @@ public final class MainActivity extends Activity {
             home.setIdle(true);
         }
         dialogs.resume();
+        if (stage != null && home != null && StabilityGuards.shouldCoverWithPosterOnTransition(
+                stage.liveWallpaper.hasVideo(), false, stage.liveWallpaper.isVideoReady())) {
+            home.coverWithPosterImmediately();
+        }
         syncLiveWallpaper();
+        armFirstFrameWatchdog();
         if(network!=null)network.resume();
         if(cast!=null)cast.resume();
         if(playback!=null)playback.refresh();
@@ -397,8 +405,13 @@ public final class MainActivity extends Activity {
         if(updates!=null)updates.pause();
         if(network!=null)network.pause();
         foreground = false;
+        cancelFirstFrameWatchdog();
         cancelPendingAutoLaunch();
         arrivalGate.onPause();
+        if (stage != null && home != null && StabilityGuards.shouldCoverWithPosterOnTransition(
+                stage.liveWallpaper.hasVideo(), true, stage.liveWallpaper.isVideoReady())) {
+            home.coverWithPosterImmediately();
+        }
         syncLiveWallpaper();
         if(cast!=null)cast.pause();
         Diagnostics.foreground(false);
@@ -428,6 +441,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        cancelFirstFrameWatchdog();
         arrivalGate.onDestroy();
         if(defaultHome!=null)defaultHome.destroy();
         if(cast!=null)cast.destroy();
@@ -492,6 +506,49 @@ public final class MainActivity extends Activity {
 
     void loadWallpaper() {
         wallpapers.load();
+    }
+
+    int wallpaperGeneration() {
+        return wallpapers.currentGeneration();
+    }
+
+    void onWallpaperGenerationChanged(int generation) {
+        if (controlCenter != null) controlCenter.onWallpaperGenerationChanged(generation);
+        if (drawer != null) drawer.notifyWallpaperChanged(generation);
+    }
+
+    private void onHomeFirstFrameDrawn() {
+        firstFrameGuard.markFirstFrameDrawn();
+        cancelFirstFrameWatchdog();
+    }
+
+    private void cancelFirstFrameWatchdog() {
+        if (firstFrameWatchdog != null) {
+            handler.removeCallbacks(firstFrameWatchdog);
+            firstFrameWatchdog = null;
+        }
+    }
+
+    private void armFirstFrameWatchdog() {
+        cancelFirstFrameWatchdog();
+        if (firstFrameGuard.isFirstFrameDrawn()) return;
+        firstFrameWatchdog = () -> {
+            firstFrameWatchdog = null;
+            SharedPreferences guardPrefs = getSharedPreferences(StabilityGuards.PREFS_NAME, MODE_PRIVATE);
+            String bootKey = HomeSetup.currentBootRoundKey(this);
+            String lastBoot = guardPrefs.getString(StabilityGuards.KEY_LAST_RECREATE_BOOT, "");
+            StabilityGuards.TimeoutAction action = firstFrameGuard.evaluateTimeout(
+                    foreground, isFinishing(), isDestroyed(), bootKey, lastBoot);
+            if (action == StabilityGuards.TimeoutAction.NONE) return;
+            Diagnostics.event(StabilityGuards.DIAG_COLD_START_FIRST_FRAME_TIMEOUT);
+            if (action == StabilityGuards.TimeoutAction.LOG_AND_RECREATE) {
+                guardPrefs.edit().putString(StabilityGuards.KEY_LAST_RECREATE_BOOT,
+                        StabilityGuards.normalizeBootKey(bootKey)).apply();
+                Diagnostics.event(StabilityGuards.DIAG_COLD_START_RECREATE);
+                recreate();
+            }
+        };
+        handler.postDelayed(firstFrameWatchdog, StabilityGuards.FIRST_FRAME_TIMEOUT_MS);
     }
 
     void syncLiveWallpaper() {
@@ -664,6 +721,10 @@ public final class MainActivity extends Activity {
 
     private void startTileActivity(Tile tile, boolean fromLaunchTransition) {
         try {
+            if (stage != null && home != null && StabilityGuards.shouldCoverWithPosterOnTransition(
+                    stage.liveWallpaper.hasVideo(), true, stage.liveWallpaper.isVideoReady())) {
+                home.coverWithPosterImmediately();
+            }
             startActivity(tile.intent);
             if (fromLaunchTransition) overridePendingTransition(0, 0);
             if(tile.kind==0)AppOrder.opened(preferences,tile.id);

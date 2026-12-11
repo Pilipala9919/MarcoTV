@@ -198,6 +198,8 @@ final class HomeView extends View {
     private UiMotion previewAmbientMotion, previewRecentMotion, posterRevealMotion;
     private boolean liveVideoReady;
     private float posterOverlayAlpha = 1f;
+    private Runnable firstFrameListener;
+    private boolean firstFrameNotified;
     boolean previewDirty=true;
     private final MotionSpring headerLeft=new MotionSpring(88,26,.05f),headerRight=new MotionSpring(302,26,.05f),headerAlpha=new MotionSpring(0,
             26,.001f);
@@ -266,8 +268,23 @@ final class HomeView extends View {
             super.invalidate();
         }
     }
+    void setFirstFrameListener(Runnable listener) {
+        firstFrameListener = listener;
+        if (firstFrameNotified && listener != null) {
+            listener.run();
+        }
+    }
+    void coverWithPosterImmediately() {
+        liveVideoReady = false;
+        if (posterRevealMotion != null) {
+            posterRevealMotion.snap(1f);
+        } else {
+            posterOverlayAlpha = 1f;
+        }
+        syncWallpaperLayer();
+    }
     void setLiveVideoReady(boolean ready){
-        if(liveVideoReady==ready)return;
+        if(liveVideoReady==ready && (ready || posterOverlayAlpha >= 0.999f))return;
         liveVideoReady=ready;
         android.util.Log.i("MarcoTV", "HomeView poster overlay ready=" + ready + " posterAlpha=" + posterOverlayAlpha);
         if(posterRevealMotion==null){
@@ -652,6 +669,11 @@ final class HomeView extends View {
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         overviewRenderer.draw(canvas,overview);
+        if (!firstFrameNotified && getWidth() > 0 && getHeight() > 0) {
+            firstFrameNotified = true;
+            Runnable listener = firstFrameListener;
+            if (listener != null) listener.run();
+        }
     }
     void drawScene(Canvas canvas){
         float ambient=previewKey==null?ambientProgress:previewAmbient;

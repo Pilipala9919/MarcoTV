@@ -29,6 +29,7 @@ SUITES = [
     'test_auto_launch.py',
     'test_input_source.py',
     'test_compat_matrix.py',
+    'test_stability_guards.py',
     'test_ambient_weather.py',
     'test_release_tools.py',
     'test_settings.py',

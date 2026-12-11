@@ -216,4 +216,26 @@ final class LiveWallpaperPolicy {
         int scaledH = Math.max(viewH, Math.round(viewW / videoAspect));
         return new int[]{viewW, scaledH};
     }
+
+    /** Rounds positive pixel dimensions up to an even number to avoid YUV 4:2:0 odd-stride green bars. */
+    static int alignEven(int size) {
+        if (size <= 0) return 0;
+        return (size + 1) & ~1;
+    }
+
+    /**
+     * Computes even-aligned center-crop Surface dimensions matching the video aspect ratio while
+     * covering the entire viewport without odd-pixel chroma stride artifacts.
+     */
+    static int[] evenAlignedSurfaceSize(int viewW, int viewH, int videoW, int videoH) {
+        int[] raw = centerCropSize(viewW, viewH, videoW, videoH);
+        int evenW = alignEven(raw[0]);
+        int evenH = alignEven(raw[1]);
+        if (evenW <= 0 || evenH <= 0) {
+            return new int[]{evenW, evenH};
+        }
+        if (viewW > 0 && evenW < viewW) evenW = alignEven(viewW);
+        if (viewH > 0 && evenH < viewH) evenH = alignEven(viewH);
+        return new int[]{evenW, evenH};
+    }
 }

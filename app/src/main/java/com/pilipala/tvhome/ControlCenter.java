@@ -85,6 +85,7 @@ final class ControlCenter extends View {
 
     private VolumeRepeatEngine volumeRepeat;
     private int heldVolumeKey;
+    private final StabilityGuards.BackdropVersionTracker backdropTracker = new StabilityGuards.BackdropVersionTracker();
 
     private final Runnable statusPoller = new Runnable() {
         @Override public void run() {
@@ -210,10 +211,20 @@ final class ControlCenter extends View {
         return "";
     }
 
+    void onWallpaperGenerationChanged(int wallpaperGeneration) {
+        if (backdropTracker.onGenerationChanged(wallpaperGeneration)
+                && (showing || closing || getVisibility() == VISIBLE)) {
+            invalidate();
+        }
+    }
+
     void open(ControlCenterModel.FocusSnapshot snapshot) {
         if (host.isDestroyed() || host.isFinishing()) return;
         if (host.recents != null && host.recents.visible) host.recents.close();
-        if (host.home != null) host.home.setIdle(false);
+        if (host.home != null) {
+            host.home.setIdle(false);
+            host.home.overviewRenderer.syncWallpaperGeneration(host.wallpaperGeneration());
+        }
         stopVolumeHold();
 
         boolean reversing = closing && getVisibility() == VISIBLE;
@@ -605,6 +616,11 @@ final class ControlCenter extends View {
         if (p > 0.02f) {
             int layer = canvas.saveLayerAlpha(sxLeft, syTop, sxRight, syBottom, Math.round(255f * p));
             if (host.home != null) {
+                int gen = host.wallpaperGeneration();
+                if (backdropTracker.needsRegeneration(gen, vw, vh)) {
+                    host.home.overviewRenderer.syncWallpaperGeneration(gen);
+                    backdropTracker.markGenerated(gen, vw, vh);
+                }
                 host.home.overviewRenderer.drawBackdrop(canvas);
             } else {
                 canvas.drawColor(DesignTokens.BG_LAYER_1);

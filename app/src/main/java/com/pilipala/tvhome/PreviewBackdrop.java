@@ -10,20 +10,28 @@ final class PreviewBackdrop {
     private BitmapShader shader;
     private final Matrix shaderMatrix=new Matrix();
     private int generation,width,height;
+    private final StabilityGuards.BackdropVersionTracker versionTracker=new StabilityGuards.BackdropVersionTracker();
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private final RectF bounds=new RectF();
     /** Can be prepared on the wallpaper worker before publication to the UI. */
     void prepare(Bitmap wallpaper,int viewWidth,int viewHeight){
+        prepare(wallpaper,viewWidth,viewHeight,wallpaper==null?-1:wallpaper.getGenerationId());
+    }
+    /** Can be prepared on the wallpaper worker with an explicit wallpaperGeneration tag. */
+    void prepare(Bitmap wallpaper,int viewWidth,int viewHeight,int wallpaperGeneration){
         if(wallpaper==null||wallpaper.isRecycled()||viewWidth<=0||viewHeight<=0){
             clear();
             return;
         }
-        if(blurred==null||source!=wallpaper||generation!=wallpaper.getGenerationId()||width!=viewWidth||height!=viewHeight){
+        if(blurred==null||source!=wallpaper||generation!=wallpaper.getGenerationId()
+                ||width!=viewWidth||height!=viewHeight
+                ||versionTracker.needsRegeneration(wallpaperGeneration,viewWidth,viewHeight)){
             clear();
             source=wallpaper;
             generation=wallpaper.getGenerationId();
             width=viewWidth;
             height=viewHeight;
+            versionTracker.markGenerated(wallpaperGeneration,viewWidth,viewHeight);
             float ratio=Math.min(1,160f/Math.max(viewWidth,viewHeight));
             int w=Math.max(1,Math.round(viewWidth*ratio)),h=Math.max(1,Math.round(viewHeight*ratio));
             blurred=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
@@ -45,11 +53,26 @@ final class PreviewBackdrop {
             shader=new BitmapShader(blurred,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
         }
     }
+    void syncWallpaperGeneration(int wallpaperGeneration){
+        if(blurred!=null&&versionTracker.lastGeneration()!=wallpaperGeneration){
+            clear();
+        }
+    }
+    int wallpaperGeneration(){
+        return versionTracker.lastGeneration();
+    }
     void draw(Canvas canvas,Bitmap wallpaper,int viewWidth,int viewHeight){
         drawWithScrim(canvas,wallpaper,viewWidth,viewHeight,0x980B121C);
     }
+    void draw(Canvas canvas,Bitmap wallpaper,int viewWidth,int viewHeight,int wallpaperGeneration){
+        drawWithScrim(canvas,wallpaper,viewWidth,viewHeight,0x980B121C,wallpaperGeneration);
+    }
     void drawWithScrim(Canvas canvas,Bitmap wallpaper,int viewWidth,int viewHeight,int scrimColor){
-        prepare(wallpaper,viewWidth,viewHeight);
+        drawWithScrim(canvas,wallpaper,viewWidth,viewHeight,scrimColor,
+                wallpaper==null?-1:wallpaper.getGenerationId());
+    }
+    void drawWithScrim(Canvas canvas,Bitmap wallpaper,int viewWidth,int viewHeight,int scrimColor,int wallpaperGeneration){
+        prepare(wallpaper,viewWidth,viewHeight,wallpaperGeneration);
         if(blurred==null){
             canvas.drawColor(0xFF0B121C);
             return;
@@ -107,5 +130,6 @@ final class PreviewBackdrop {
         blurred=null;
         shader=null;
         source=null;
+        versionTracker.reset();
     }
 }

@@ -291,7 +291,14 @@ final class LiveWallpaperView extends FrameLayout {
         surfaceChild = sv;
         textureChild = null;
         activeChild = sv;
-        addView(sv, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, Gravity.CENTER));
+        int initW = getWidth() > 0 ? LiveWallpaperPolicy.alignEven(getWidth()) : LayoutParams.MATCH_PARENT;
+        int initH = getHeight() > 0 ? LiveWallpaperPolicy.alignEven(getHeight()) : LayoutParams.MATCH_PARENT;
+        if (getWidth() > 0 && getHeight() > 0 && videoWidth > 0 && videoHeight > 0) {
+            int[] crop = LiveWallpaperPolicy.evenAlignedSurfaceSize(getWidth(), getHeight(), videoWidth, videoHeight);
+            initW = crop[0];
+            initH = crop[1];
+        }
+        addView(sv, new LayoutParams(initW, initH, Gravity.CENTER));
     }
 
     private void startMountedChild() {
@@ -818,7 +825,7 @@ final class LiveWallpaperView extends FrameLayout {
             return;
         }
         if (activeBackend == LiveWallpaperPolicy.Backend.SURFACE && surfaceChild != null) {
-            int[] crop = LiveWallpaperPolicy.centerCropSize(vw, vh, videoWidth, videoHeight);
+            int[] crop = LiveWallpaperPolicy.evenAlignedSurfaceSize(vw, vh, videoWidth, videoHeight);
             LayoutParams lp = (LayoutParams) surfaceChild.getLayoutParams();
             if (lp == null || lp.width != crop[0] || lp.height != crop[1] || lp.gravity != Gravity.CENTER) {
                 surfaceChild.setLayoutParams(new LayoutParams(crop[0], crop[1], Gravity.CENTER));

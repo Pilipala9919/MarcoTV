@@ -124,3 +124,5 @@ CLAUDE.md
 !scripts/test_input_source.py
 !scripts/CompatibilityMatrixChecks.java
 !scripts/test_compat_matrix.py
+!scripts/StabilityGuardsChecks.java
+!scripts/test_stability_guards.py

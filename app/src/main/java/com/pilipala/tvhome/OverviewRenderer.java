@@ -15,6 +15,7 @@ final class OverviewRenderer {
     private final Camera overviewCamera=new Camera();
     private final Matrix overviewMatrix=new Matrix();
     private PreviewBackdrop overviewBackdrop=new PreviewBackdrop();
+    private int wallpaperGeneration = -1;
     private final RectF bounds=new RectF();
 
     OverviewRenderer(HomeView view) {
@@ -34,17 +35,32 @@ final class OverviewRenderer {
     }
 
     void backdrop(PreviewBackdrop prepared){
+        backdrop(prepared, wallpaperGeneration + 1);
+    }
+
+    void backdrop(PreviewBackdrop prepared, int generation){
+        wallpaperGeneration = generation;
         overviewBackdrop.clear();
         overviewBackdrop=prepared;
         if(stage!=null)stage.invalidateBackdrop();
     }
 
+    void syncWallpaperGeneration(int generation){
+        wallpaperGeneration = generation;
+        overviewBackdrop.syncWallpaperGeneration(generation);
+        if(stage!=null)stage.invalidateBackdrop();
+    }
+
+    int wallpaperGeneration(){
+        return wallpaperGeneration;
+    }
+
     void drawBackdrop(Canvas canvas){
-        overviewBackdrop.draw(canvas,view.wallpaper,view.getWidth(),view.getHeight());
+        overviewBackdrop.draw(canvas,view.wallpaper,view.getWidth(),view.getHeight(),wallpaperGeneration);
     }
 
     void drawBackdrop(Canvas canvas, int scrimColor){
-        overviewBackdrop.drawWithScrim(canvas,view.wallpaper,view.getWidth(),view.getHeight(),scrimColor);
+        overviewBackdrop.drawWithScrim(canvas,view.wallpaper,view.getWidth(),view.getHeight(),scrimColor,wallpaperGeneration);
     }
 
     /** Updates overviewMatrix and applies GPU-native 3D transform to DesktopStage without forcing HomeView redraws. */

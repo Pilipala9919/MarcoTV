@@ -8,9 +8,14 @@ import android.graphics.Bitmap;
 final class WallpaperLoader {
     private final MainActivity host;
     private volatile int wallpaperGeneration;
+    private volatile int publishedGeneration;
 
     WallpaperLoader(MainActivity host) {
         this.host = host;
+    }
+
+    int currentGeneration() {
+        return publishedGeneration;
     }
 
     void load() {
@@ -24,16 +29,18 @@ final class WallpaperLoader {
             if(generation!=wallpaperGeneration||Thread.currentThread().isInterrupted())return;
             Bitmap ready = WallpaperSource.load(host,uri,builtin);
             PreviewBackdrop backdrop=new PreviewBackdrop();
-            backdrop.prepare(ready,width,height);
+            backdrop.prepare(ready,width,height,generation);
             final float topLeftLum = DesktopContrast.sampleTopLeftLuminance(ready);
             final float topRightLum = DesktopContrast.sampleTopRightLuminance(ready);
             final float shelfLum = DesktopContrast.sampleShelfLuminance(ready);
             host.handler.post(() -> {
                 if (!host.isDestroyed() && generation == wallpaperGeneration) {
+                    publishedGeneration = generation;
                     Bitmap previous = host.home.wallpaper;
                     host.home.setWallpaper(ready);
                     host.home.setWallpaperLuminance(topLeftLum, topRightLum, shelfLum);
-                    host.home.overviewRenderer.backdrop(backdrop);
+                    host.home.overviewRenderer.backdrop(backdrop, generation);
+                    host.onWallpaperGenerationChanged(generation);
                     if (previous != null && previous != ready && previous != host.home.wallpaper) previous.recycle();
                     if (host.stage != null) {
                         host.stage.liveWallpaper.setVideoPath(videoPath);

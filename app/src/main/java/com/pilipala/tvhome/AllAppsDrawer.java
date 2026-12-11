@@ -22,7 +22,8 @@ final class AllAppsDrawer {
     int generation;
     private int activeFilter = AllAppsDrawerModel.FILTER_ALL;
     private DrawerRootView activeRoot;
-    private int lastBackdropGeneration = -1;
+    private View activeLoadingView;
+    private final StabilityGuards.BackdropVersionTracker backdropTracker = new StabilityGuards.BackdropVersionTracker();
 
     AllAppsDrawer(MainActivity h) {
         host = h;
@@ -47,9 +48,13 @@ final class AllAppsDrawer {
     }
 
     void notifyWallpaperChanged(int wallpaperGeneration) {
-        lastBackdropGeneration = wallpaperGeneration;
-        if (activeRoot != null && activeRoot.isAttachedToWindow()) {
-            activeRoot.invalidate();
+        if (backdropTracker.onGenerationChanged(wallpaperGeneration)) {
+            if (activeRoot != null && activeRoot.isAttachedToWindow()) {
+                activeRoot.invalidate();
+            }
+            if (activeLoadingView != null && activeLoadingView.isAttachedToWindow()) {
+                activeLoadingView.invalidate();
+            }
         }
     }
 
@@ -63,6 +68,7 @@ final class AllAppsDrawer {
                 drawBlurredBackdrop(canvas);
             }
         };
+        activeLoadingView = loadingView;
         loadingView.setWillNotDraw(false);
         TextView loadingText = new TextView(host);
         loadingText.setText("全部应用 · 正在读取…");
@@ -72,12 +78,16 @@ final class AllAppsDrawer {
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
         loadingView.addView(loadingText, lp);
-        host.showDialog(new TvDialog.Builder(host)
+        TvDialog loadingDialog = new TvDialog.Builder(host)
                 .setPageId("all_apps")
                 .fullscreen()
                 .setTitle("全部应用")
                 .setView(loadingView)
-                .create());
+                .create();
+        loadingDialog.onLeave(() -> {
+            if (activeLoadingView == loadingView) activeLoadingView = null;
+        });
+        host.showDialog(loadingDialog);
 
         final boolean autoCompose = host.appearance().getBoolean("auto_compose_tiles", true);
         final boolean lean = ArtworkCache.lean(host);
@@ -267,6 +277,13 @@ final class AllAppsDrawer {
 
     private void drawBlurredBackdrop(Canvas canvas) {
         if (host.home != null) {
+            int gen = host.wallpaperGeneration();
+            int w = canvas.getWidth();
+            int h = canvas.getHeight();
+            if (backdropTracker.needsRegeneration(gen, w, h)) {
+                host.home.overviewRenderer.syncWallpaperGeneration(gen);
+                backdropTracker.markGenerated(gen, w, h);
+            }
             host.home.overviewRenderer.drawBackdrop(canvas, DesignTokens.DRAWER_BACKDROP_DIM);
         } else {
             canvas.drawColor(DesignTokens.BG_LAYER_0);
@@ -276,6 +293,7 @@ final class AllAppsDrawer {
     void present(ArrayList<Entry> entries, final int request, final int epoch, final boolean autoCompose) {
         final DrawerRootView root = new DrawerRootView(entries);
         activeRoot = root;
+        activeLoadingView = null;
 
         TvDialog dialog = new TvDialog.Builder(host)
                 .setPageId("all_apps")
