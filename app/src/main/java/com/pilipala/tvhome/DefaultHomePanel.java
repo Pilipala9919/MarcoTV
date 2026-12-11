@@ -532,6 +532,7 @@ final class DefaultHomePanel {
                     restoreIncomplete?HomeDeviceGuide.Issue.SYSTEM:
                     !restore&&route!=HomeSetupPolicy.Route.NATIVE_READY&&route!=HomeSetupPolicy.Route.COMPAT_READY
                             ?HomeDeviceGuide.Issue.SYSTEM:HomeDeviceGuide.Issue.NONE;
+            if(!restore&&active.issue()==HomeDeviceGuide.Issue.NONE)AotCompiler.triggerAsync(host);
             host.dialogs.replace(progress,new TvDialog.Builder(host).setPageId("home_local_result").setTitle(restore?"恢复结果":"自动设置结果")
                     .setMessage(restore?result:issue==HomeDeviceGuide.Issue.NONE?HomeSetup.summary(host):HomeDeviceGuide.explanation(issue))
                     .setItems(new String[]{issue==HomeDeviceGuide.Issue.NONE?"检查使用效果":restore?"重试恢复":"按本机指引继续设置","其他设置方式","恢复设置前的桌面","查看执行详情"},(d,w)->{

@@ -65,6 +65,7 @@ final class UpdateManager {
             prefs.edit().putString("result","已升级至 "+ProjectInfo.VERSION+"。"+bridgeNote()).remove("download_sha")
                     .remove("pending_code").apply();
             apk().delete();
+            AotCompiler.triggerAsync(c);
         }
         else if(prefs.contains("pending_code"))prefs.edit().putString("result","上次安装未完成，当前版本仍可使用。可重新选择安装。")
                 .remove("pending_code").apply();

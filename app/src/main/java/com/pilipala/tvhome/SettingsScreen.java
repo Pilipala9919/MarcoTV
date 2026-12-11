@@ -802,6 +802,8 @@ final class SettingsScreen extends LinearLayout {
                 return host.updates.updates.available != null ? "新版 " + host.updates.updates.available.version : "v" + ProjectInfo.VERSION;
             case "health_status":
                 return SystemIntegration.authorized(host) ? "已授权 · 只读检查" : "只读检查";
+            case "aot_status":
+                return AotCompiler.statusLabel(host);
             case "backup":
                 return "本地快照与导出";
             case "diagnostics":
@@ -964,6 +966,10 @@ final class SettingsScreen extends LinearLayout {
                 break;
             case "health_status":
                 host.health.status();
+                break;
+            case "aot_status":
+                host.toast("编译优化：" + AotCompiler.statusLabel(host) + "（本项只读，每版本自动执行一次）");
+                refreshCategory(SettingsTaxonomy.SYSTEM);
                 break;
             case "backup":
                 host.backups.show();

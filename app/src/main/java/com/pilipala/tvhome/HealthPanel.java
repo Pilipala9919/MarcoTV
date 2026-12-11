@@ -33,7 +33,8 @@ final class HealthPanel {
         final String serviceLabel=HomeKeyService.connected?"已连接（已绑定）":HomeSetup.serviceEnabled(host)?"已允许未连接":"未连接";
         final String overview="默认桌面："+(BuildEdition.RESTRICTED?"受限版（无 HOME）":SystemIntegration.homeIsOurs(host)?"Marco TV":"其他桌面")
                 +" · Home 服务"+serviceLabel
-                +"\n系统设置授权："+(SystemIntegration.authorized(host)?"已授权":"未授权")+" · 本页仅查询";
+                +"\n系统设置授权："+(SystemIntegration.authorized(host)?"已授权":"未授权")+" · 本页仅查询"
+                +"\n编译优化："+AotCompiler.statusLabel(host);
         statusDetail=local+"\n\n正在读取端口与任务服务状态…";
         showStatus(overview+"\n任务服务：读取中…");
         host.loader.execute(()->{

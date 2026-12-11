@@ -564,6 +564,7 @@ final class RecentApps {
             }finally{
                 activeWire[0]=null;
             }
+            if(failure==null&&!cancelled[0])AotCompiler.triggerAsync(host);
             final String err=failure,okToast=successToast;
             host.handler.post(()->{
                 if(cancelled[0]||host.isDestroyed()||!host.isPage("task_bridge_reconnect"))return;

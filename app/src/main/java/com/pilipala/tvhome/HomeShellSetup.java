@@ -255,6 +255,45 @@ final class HomeShellSetup {
         return probe.status;
     }
 
+    static final String AOT_COMPILE_COMMAND = "cmd package compile -m speed -f com.pilipala.tvhome";
+
+    enum CompileOutcome { COMPLETED, UNSUPPORTED, FAILED }
+
+    CompileOutcome compileSpeed(int sdkInt) {
+        if (sdkInt > 0 && sdkInt < 24) return CompileOutcome.UNSUPPORTED;
+        if (!authenticated) return CompileOutcome.FAILED;
+        try {
+            return classifyCompileOutput(sdkInt, shell.run(AOT_COMPILE_COMMAND));
+        } catch (Exception e) {
+            return CompileOutcome.FAILED;
+        }
+    }
+
+    static CompileOutcome classifyCompileOutput(int sdkInt, String output) {
+        if (sdkInt > 0 && sdkInt < 24) return CompileOutcome.UNSUPPORTED;
+        String text = output == null ? "" : output.trim().toLowerCase(Locale.ROOT);
+        if (text.contains("cmd: not found")
+                || text.contains("cmd: inaccessible")
+                || text.contains("inaccessible or not found")
+                || text.contains("unknown command")
+                || text.contains("can't find service")
+                || text.contains("no service")
+                || text.contains("not supported")) {
+            return CompileOutcome.UNSUPPORTED;
+        }
+        if (text.contains("success")) return CompileOutcome.COMPLETED;
+        if (text.contains("failure")
+                || text.contains("error")
+                || text.contains("exception")
+                || text.contains("permission")
+                || text.contains("denied")
+                || text.contains("failed")
+                || text.contains("usage:")) {
+            return CompileOutcome.FAILED;
+        }
+        return text.isEmpty() ? CompileOutcome.COMPLETED : CompileOutcome.FAILED;
+    }
+
     static String brand(String manufacturer, String brand) {
         String m = manufacturer == null ? "" : manufacturer.trim().toLowerCase(Locale.ROOT);
         String b = brand == null ? "" : brand.trim().toLowerCase(Locale.ROOT);

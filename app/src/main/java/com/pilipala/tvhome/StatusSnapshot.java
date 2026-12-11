@@ -62,7 +62,8 @@ final class StatusSnapshot {
                 +"\n最近开机记录："+HealthPanel.date(p.getLong("last_boot_time",0))
                 +"\n恢复结果："+(p.contains("last_error")?"需要处理，请查看系统与启动":"未记录错误")
                 +(p.contains("last_notice")?"\n提示："+p.getString("last_notice",""):"")
-                +"\n唤醒恢复偏好："+(c.getSharedPreferences("home",0).getBoolean("recent_wake",true)?"已开启（还需 Home 兼容与任务服务）":"未开启");
+                +"\n唤醒恢复偏好："+(c.getSharedPreferences("home",0).getBoolean("recent_wake",true)?"已开启（还需 Home 兼容与任务服务）":"未开启")
+                +"\n编译优化："+AotCompiler.statusLabel(c);
     }
     static String extended(){
         boolean reachable=false;

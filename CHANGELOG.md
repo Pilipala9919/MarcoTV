@@ -10,6 +10,9 @@
   - 新增 `HomeAppearanceCache`，在 `HomeView.loadAppearance()` 一次性缓存 `wallpaper_dim`、卡片宽高/厚度/圆角/位置及无锁时钟快照，彻底移除 `HomeView.drawScene()` 中的每帧 `SharedPreferences` 读取，并在偏好变更时通过监听器和预览刷新自动失效重载。
   - 将静态壁纸与压暗层拆至 `HomeView` 下方的独立 `WallpaperLayerView`（仅在壁纸、压暗或屏保过渡变化时重绘），`HomeView` 改为透明背景，保持 `LiveWallpaperView` 动态壁纸层级不变。
   - 新增 `scripts/perf_sample.py`（固定三场景 ADB 帧耗时与 PSS 采样脚本，待实机执行）及 `test_render_cache.py` 离线校验。
+- **AOT 后台预编译与状态展示（A3）**：
+  - 新增 `AotCompiler` 与 `HomeShellSetup.compileSpeed()`，在本机 ADB 授权完成、任务桥启动完成及在线更新后首次启动时，按 `versionCode` 后台最多执行一次 `cmd package compile -m speed -f com.pilipala.tvhome`（不阻塞 UI，失败静默仅记诊断，无重试风暴）。
+  - 在「设置 → 系统与关于」与「状态中心 / 详细状态」新增只读项「编译优化：已完成 / 未执行 / 不支持」，并新增离线测试 `test_aot_compiler.py`。
 
 ## 0.22.1 · 2026-11-28
 
