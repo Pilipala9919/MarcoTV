@@ -6,6 +6,10 @@
   - 新增 `DesignTokens`，集中管理背景层 0–3、文字层级、品牌紫强调色、焦点白、语义状态色、玻璃填充/描边、字号阶梯（96/40/34/28/23）、圆角（12/22/32）与 8pt 间距网格，并完成 `HomeView`、`SettingsScreen`、`TvDialog`、`PanelWindow`、`AllAppsDrawer` 首轮硬编码替换（8 位十六进制字面量行数 114 → 0）。
   - 将设置页左侧选中条、「通用与桌面」图标底色与「屏保已开启」状态徽章统一为品牌紫，保持开关绿色。
   - 统一 `HomeHeaderMenu` 与界面品牌文案为 `Marco TV`、`Magic Desktop`、`Marco 互联`，并补充离线校验（`test_design_tokens.py`）。
+- **渲染开销基线与低成本修正（A2）**：
+  - 新增 `HomeAppearanceCache`，在 `HomeView.loadAppearance()` 一次性缓存 `wallpaper_dim`、卡片宽高/厚度/圆角/位置及无锁时钟快照，彻底移除 `HomeView.drawScene()` 中的每帧 `SharedPreferences` 读取，并在偏好变更时通过监听器和预览刷新自动失效重载。
+  - 将静态壁纸与压暗层拆至 `HomeView` 下方的独立 `WallpaperLayerView`（仅在壁纸、压暗或屏保过渡变化时重绘），`HomeView` 改为透明背景，保持 `LiveWallpaperView` 动态壁纸层级不变。
+  - 新增 `scripts/perf_sample.py`（固定三场景 ADB 帧耗时与 PSS 采样脚本，待实机执行）及 `test_render_cache.py` 离线校验。
 
 ## 0.22.1 · 2026-11-28
 

@@ -31,7 +31,7 @@ final class WallpaperLoader {
             host.handler.post(() -> {
                 if (!host.isDestroyed() && generation == wallpaperGeneration) {
                     Bitmap previous = host.home.wallpaper;
-                    host.home.wallpaper = ready;
+                    host.home.setWallpaper(ready);
                     host.home.setWallpaperLuminance(topLeftLum, topRightLum, shelfLum);
                     host.home.overviewRenderer.backdrop(backdrop);
                     if (previous != null && previous != ready && previous != host.home.wallpaper) previous.recycle();

@@ -99,3 +99,6 @@ CLAUDE.md
 !scripts/test_wallpapers.py
 !scripts/DesignTokensChecks.java
 !scripts/test_design_tokens.py
+!scripts/perf_sample.py
+!scripts/RenderCacheChecks.java
+!scripts/test_render_cache.py

@@ -87,6 +87,7 @@ final class RecentApps {
         }
         closing=false;
         visible=true;
+        host.home.syncWallpaperLayer();
         host.home.setIdle(false);
         entrancePending=entries.isEmpty();
         backdropAnimation.to(1);
@@ -116,6 +117,7 @@ final class RecentApps {
         cancelLoads();
         switching=false;
         stop();
+        host.home.syncWallpaperLayer();
         host.home.describeFocus();
         host.home.invalidate();
         host.armIdle();
@@ -128,7 +130,7 @@ final class RecentApps {
         loading=false;
     }
     void stop(){
-        if(closing){visible=false;closing=false;cancelLoads();}
+        if(closing){visible=false;closing=false;cancelLoads();if(host.home!=null)host.home.syncWallpaperLayer();}
         if(animation!=null)animation.snap(selected);
         if(removalAnimation!=null)removalAnimation.cancel();
         if(entranceAnimation!=null)entranceAnimation.snap(1);

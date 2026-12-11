@@ -76,6 +76,12 @@ public final class MainActivity extends Activity {
     SharedPreferences preferences;
     DesktopStage stage;
     HomeView home;
+    private final SharedPreferences.OnSharedPreferenceChangeListener appearanceListener =
+            (prefs, key) -> {
+                if (this.home != null && !isDestroyed()) {
+                    this.home.onPreferencesChanged();
+                }
+            };
     WallpaperLibrary wallpaperLibrary;
     boolean foreground;
     final HomeSetup.ArrivalGate arrivalGate = new HomeSetup.ArrivalGate();
@@ -147,6 +153,7 @@ public final class MainActivity extends Activity {
         SystemIntegration.refreshHomeService(this);
         SystemIntegration.startRecovery(this);
         preferences = getSharedPreferences("home", MODE_PRIVATE);
+        preferences.registerOnSharedPreferenceChangeListener(appearanceListener);
         previewPreferences = new PreviewPreferences(preferences);
         if (!preferences.getBoolean("identity_v06", false)) {
             preferences.edit().putBoolean("identity_v06", true).putInt("card_radius", 32).putInt("focus_scale", 16)
@@ -404,6 +411,7 @@ public final class MainActivity extends Activity {
             unregisterReceiver(packageChanges);
             unregisterReceiver(timeChanges);
         }
+        if (preferences != null) preferences.unregisterOnSharedPreferenceChangeListener(appearanceListener);
         if(weather!=null)weather.destroy();
         super.onDestroy();
     }

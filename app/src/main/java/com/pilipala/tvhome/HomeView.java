@@ -98,6 +98,28 @@ final class HomeView extends View {
     private float labelOpacity;
     private float surfaceStrength;
     private float motionSpeed=1;
+    final HomeAppearanceCache appearanceCache = new HomeAppearanceCache();
+    private WallpaperLayerView wallpaperLayer;
+    void attachWallpaperLayer(WallpaperLayerView layer) {
+        wallpaperLayer = layer;
+        syncWallpaperLayer();
+    }
+    void setWallpaper(Bitmap next) {
+        wallpaper = next;
+        syncWallpaperLayer();
+    }
+    void syncWallpaperLayer() {
+        if (wallpaperLayer == null) return;
+        float ambient = previewKey == null ? ambientProgress : previewAmbient;
+        if (previewKey == null && host.phone != null && host.phone.ambientPreview()) {
+            ambient = 1f;
+        }
+        boolean recentsActive = (host.recents != null && host.recents.visible)
+                || (previewKey != null && previewRecent >= 0.995f);
+        float desktopVis = previewKey != null ? (1f - previewRecent) : 1f;
+        int dimAlpha = recentsActive ? 0 : Math.round(appearanceCache.dimAlpha(ambient) * desktopVis);
+        wallpaperLayer.update(wallpaper, liveVideoReady, posterOverlayAlpha, dimAlpha);
+    }
     private final Paint surfacePaint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.DITHER_FLAG);
     private final Paint shadowPaint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG|Paint.DITHER_FLAG);
     private static final float SHADOW_PAD = 80f;
@@ -212,7 +234,7 @@ final class HomeView extends View {
         headerTotalRight=headerContentRight[HomeHeaderMenu.LEFT_SLOT_COUNT-1]+HEADER_PILL_PAD_X;
     }
     private float headerFit(){
-        float available=clockScene.left(host.appearance())-132f-HEADER_ANCHOR_X;
+        float available=clockScene.left(appearanceCache.snapshot())-132f-HEADER_ANCHOR_X;
         float needed=Math.max(1f,headerTotalRight-HEADER_ANCHOR_X);
         return Math.min(1f,Math.max(.72f,available/needed));
     }
@@ -234,14 +256,14 @@ final class HomeView extends View {
         if(posterRevealMotion==null){
             posterRevealMotion=new UiMotion(this,posterOverlayAlpha,18,v->{
                 posterOverlayAlpha=Math.max(0f,Math.min(1f,v));
-                super.invalidate();
+                syncWallpaperLayer();
             });
         }
         if(ready){
             posterRevealMotion.to(0f);
         }else{
             posterRevealMotion.snap(1f);
-            super.invalidate();
+            syncWallpaperLayer();
         }
     }
     @Override public void invalidate(){
@@ -250,7 +272,7 @@ final class HomeView extends View {
     }
     final OverviewRenderer overviewRenderer=new OverviewRenderer(this);
     float wifiAnchorX(){
-        return (getWidth()-1920*Math.min(getWidth()/1920f,getHeight()/1080f))/2+(clockScene.left(host.appearance())-70)*Math.min(getWidth()/1920f,
+        return (getWidth()-1920*Math.min(getWidth()/1920f,getHeight()/1080f))/2+(clockScene.left(appearanceCache.snapshot())-70)*Math.min(getWidth()/1920f,
                 getHeight()/1080f);
     }
     float wifiAnchorY(){
@@ -303,12 +325,14 @@ final class HomeView extends View {
         if(previewAmbientMotion==null){
             previewAmbientMotion=new UiMotion(this,previewAmbient,20,v->{
                 previewAmbient=Math.max(0f,Math.min(1f,v));
+                syncWallpaperLayer();
                 super.invalidate();
             });
         }
         if(previewRecentMotion==null){
             previewRecentMotion=new UiMotion(this,previewRecent,22,v->{
                 previewRecent=Math.max(0f,Math.min(1f,v));
+                syncWallpaperLayer();
                 super.invalidate();
             });
         }
@@ -325,17 +349,20 @@ final class HomeView extends View {
             previewAmbientMotion.to(wantAmbient?1f:0f);
             previewRecentMotion.to(wantRecent?1f:0f);
         }
+        syncWallpaperLayer();
         if(changedScene)invalidate();
     }
     void replayPreview(){
         if(!"ambient_transition".equals(previewKey))return;
         if(previewFade!=null)previewFade.cancel();
         previewAmbient=0;
+        syncWallpaperLayer();
         previewFade=ValueAnimator.ofFloat(0,1);
-        previewFade.setDuration(host.appearance().getInt("ambient_transition",3)*1000L);
+        previewFade.setDuration(appearanceCache.ambientTransitionSeconds*1000L);
         previewFade.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
         previewFade.addUpdateListener(a->{
             previewAmbient=(float)a.getAnimatedValue();
+            syncWallpaperLayer();
             invalidate();
         });
         previewFade.start();
@@ -348,20 +375,33 @@ final class HomeView extends View {
         clockScene=new ClockScene(host);
         setFocusable(true);
         setFocusableInTouchMode(true);
+        setBackgroundColor(Color.TRANSPARENT);
         setContentDescription("Marco TV。方向键选择应用，确定键打开，菜单键设置。");
         // Keep the window GPU renderer, without caching the entire animated screen
         // in an extra hardware layer on memory-constrained television GPUs.
         setLayerType(View.LAYER_TYPE_NONE, null);
         measureHeader();
-        refreshAppearance();
+        loadAppearance();
     }
 
     void refreshAppearance() {
-        radius = host.appearance().getInt("card_radius", DesignTokens.RADIUS_L);
-        focusScale = host.appearance().getInt("focus_scale", 16) / 100f;
-        labelOpacity = host.appearance().getInt("label_opacity", host.preferences.getInt("label_mode", 0) == 1 ? 55 : 0) / 100f;
-        surfaceStrength=Math.max(0,Math.min(100,host.appearance().getInt("card_surface",55)))/100f;
-        motionSpeed=260f/Math.max(120,Math.min(500,host.appearance().getInt("motion_duration",260)));
+        loadAppearance();
+    }
+
+    void loadAppearance() {
+        appearanceCache.reload(host.appearance(), host.preferences);
+        radius = appearanceCache.cardRadius;
+        focusScale = appearanceCache.focusScale;
+        labelOpacity = appearanceCache.labelOpacity;
+        surfaceStrength = appearanceCache.surfaceStrength;
+        motionSpeed = appearanceCache.motionSpeed;
+        syncWallpaperLayer();
+    }
+
+    void onPreferencesChanged() {
+        appearanceCache.invalidate();
+        loadAppearance();
+        invalidate();
     }
     void describeFocus() {
         if(host.recents!=null&&host.recents.visible){
@@ -411,11 +451,12 @@ final class HomeView extends View {
         host.idleChanged(value);
         if (fade != null) fade.cancel();
         fade = ValueAnimator.ofFloat(ambientProgress, value ? 1 : 0);
-        fade.setDuration(value ? host.appearance().getInt("ambient_transition",3) * 1000L : 400);
+        fade.setDuration(value ? appearanceCache.ambientTransitionSeconds * 1000L : 400);
         fade.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
         fade.addUpdateListener(a -> {
             ambientProgress = (float) a.getAnimatedValue();
             uiAlpha = 1 - Math.min(1, ambientProgress * 4);
+            syncWallpaperLayer();
             invalidate();
         });
         fade.start();
@@ -424,8 +465,8 @@ final class HomeView extends View {
 
     void animateFocus() {
         int sel=headerMenu.selected();
-        float left=sel<HomeHeaderMenu.SLOT_WIFI?headerPosition(headerContentLeft[sel]-HEADER_PILL_PAD_X):clockScene.left(host.appearance())-102;
-        float right=sel<HomeHeaderMenu.SLOT_WIFI?headerPosition(headerContentRight[sel]+HEADER_PILL_PAD_X):clockScene.left(host.appearance())-38;
+        float left=sel<HomeHeaderMenu.SLOT_WIFI?headerPosition(headerContentLeft[sel]-HEADER_PILL_PAD_X):clockScene.left(appearanceCache.snapshot())-102;
+        float right=sel<HomeHeaderMenu.SLOT_WIFI?headerPosition(headerContentRight[sel]+HEADER_PILL_PAD_X):clockScene.left(appearanceCache.snapshot())-38;
         if(headerAlpha.value==0){
             headerLeft.snap(left);
             headerRight.snap(right);
@@ -543,24 +584,6 @@ final class HomeView extends View {
         }
         scale = Math.min(getWidth() / 1920f, getHeight() / 1080f);
         offsetY = (getHeight() - 1080 * scale) / 2;
-        if (!liveVideoReady || posterOverlayAlpha > 0.005f) {
-            int posterAlpha = liveVideoReady ? Math.round(255 * posterOverlayAlpha) : 255;
-            if (wallpaper != null) {
-                float factor = Math.max(getWidth() / (float) wallpaper.getWidth(), getHeight() / (float) wallpaper.getHeight());
-                float w = wallpaper.getWidth() * factor, h = wallpaper.getHeight() * factor;
-                rect.set((getWidth() - w) / 2, (getHeight() - h) / 2, (getWidth() + w) / 2, (getHeight() + h) / 2);
-                paint.setAlpha(posterAlpha);
-                canvas.drawBitmap(wallpaper, null, rect, paint);
-                paint.setAlpha(255);
-            } else if (posterAlpha >= 254) {
-                canvas.drawColor(Color.BLACK);
-            } else {
-                paint.setShader(null);
-                paint.setStyle(Paint.Style.FILL);
-                paint.setColor(Color.argb(posterAlpha, 0, 0, 0));
-                canvas.drawRect(0, 0, getWidth(), getHeight(), paint);
-            }
-        }
         canvas.save();
         canvas.translate((getWidth() - 1920 * scale) / 2, offsetY);
         canvas.scale(scale, scale);
@@ -575,13 +598,8 @@ final class HomeView extends View {
             return;
         }
         float desktopVis = previewKey!=null ? (1f - previewRecent) : 1f;
-        int dimAlpha = Math.round(ClockScene.dim(host.appearance(), ambient) * desktopVis);
-        if (dimAlpha > 0) {
-            paint.setColor(Color.argb(dimAlpha, 0, 0, 0));
-            canvas.drawRect(0, 0, 1920, 1080, paint);
-        }
-        android.content.SharedPreferences appearance = host.appearance();
-        int dimPct = appearance.getInt("wallpaper_dim", 10);
+        android.content.SharedPreferences appearance = appearanceCache.snapshot();
+        int dimPct = appearanceCache.wallpaperDim;
         boolean brightHeader = DesktopContrast.isBright(DesktopContrast.effectiveLuminance(wallTopLeftLum, dimPct));
         boolean brightTopRight = DesktopContrast.isBright(DesktopContrast.effectiveLuminance(wallTopRightLum, dimPct));
         desktopBrightShelf = DesktopContrast.isBright(DesktopContrast.effectiveLuminance(wallShelfLum, dimPct));
@@ -1195,13 +1213,13 @@ final class HomeView extends View {
     }
 
     float cardWidth(){
-        return 3.2f*Math.max(60,Math.min(160,host.appearance().getInt("card_width",100)));
+        return appearanceCache.cardWidthPx;
     }
     float cardHeight(){
-        return 1.8f*Math.max(70,Math.min(130,host.appearance().getInt("card_height",100)));
+        return appearanceCache.cardHeightPx;
     }
     int cardDepth(){
-        return Math.max(0,Math.min(100,host.appearance().getInt("card_depth",0)));
+        return appearanceCache.cardDepth;
     }
     float tileWidth(Tile t){
         if(t!=null&&t.customWidth>0){
@@ -1246,9 +1264,7 @@ final class HomeView extends View {
         return maxH;
     }
     float shelfCenterY(){
-        float half=cardHeight()/2f,position=Math.max(0,Math.min(100,host.appearance().getInt("card_row_position",75)))/100f;
-        float topY=395f+half,bottomY=960f-half;
-        return topY+(bottomY-topY)*position;
+        return appearanceCache.shelfCenterY();
     }
     boolean inShelfTouchBand(float y){
         return y>shelfCenterY()-cardHeight()/2-50&&y<shelfCenterY()+cardHeight()/2+60;
@@ -1665,12 +1681,12 @@ final class HomeView extends View {
             else edge(false);
             return true;
         }
-        if (y < 205 && Math.abs(x-(clockScene.left(host.appearance())-70)) < 65) {
+        if (y < 205 && Math.abs(x-(clockScene.left(appearanceCache.snapshot())-70)) < 65) {
             row=-1;
             executeHeaderAction(headerMenu.activateSlot(HomeHeaderMenu.SLOT_WIFI));
             return true;
         }
-        if(y<175&&x<clockScene.left(host.appearance())-112){
+        if(y<175&&x<clockScene.left(appearanceCache.snapshot())-112){
             float local=HEADER_ANCHOR_X+(x-HEADER_ANCHOR_X)/headerFit();
             if(!headerMenu.isExpanded()){
                 if(local>=HEADER_ANCHOR_X-16f&&local<=headerCollapsedRight+18f){

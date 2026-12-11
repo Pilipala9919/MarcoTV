@@ -20,6 +20,7 @@ final class DesktopStage extends FrameLayout {
     final View backdropView;
     final FrameLayout sceneContainer;
     final LiveWallpaperView liveWallpaper;
+    final WallpaperLayerView wallpaperLayer;
     final HomeView home;
 
     private final GradientDrawable borderDrawable = new GradientDrawable();
@@ -61,10 +62,13 @@ final class DesktopStage extends FrameLayout {
         sceneContainer.setClipToOutline(false);
 
         liveWallpaper = new LiveWallpaperView(host);
+        wallpaperLayer = new WallpaperLayerView(host);
         sceneContainer.addView(liveWallpaper, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        sceneContainer.addView(wallpaperLayer, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         sceneContainer.addView(home, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         addView(sceneContainer, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
+        home.attachWallpaperLayer(wallpaperLayer);
         home.overviewRenderer.attachStage(this);
         liveWallpaper.setListeners(
                 ready -> home.setLiveVideoReady(ready),
