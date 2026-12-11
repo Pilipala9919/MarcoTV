@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **信号源增强（F3）**：
+  - 新增 `InputSourcePolicy` 与纯 Canvas 矢量绘制的 `InputIconDrawable`（风格与 `SettingsIconDrawable` 一致），输入源卡片支持改名与 6 款设备图标选择（游戏机 / Apple TV / 电脑 / 机顶盒 / 摄像机 / 通用 HDMI），图标（`icon:<id>`）与名称（`name:<id>`）同步纳入 `SettingsCatalog` 与 `BackupStore` 白名单，手动添加的 `包名/组件名` 卡片不受影响。
+  - `AppCatalog` 在 `TvInputManager` 列表为空时按品牌（小米 / 海信 VIDAA / 海思 TPV）使用显式 `ComponentName` Intent 探测厂商兜底信号源（探测失败不显示），并将全部 10 条显式 Intent 逐条写入代码注释与 `docs/使用说明.md`（均标注「待实测」）；新增离线测试 `test_input_source.py`。
 - **开机/唤醒直达（F2）**：
   - 新增 `AutoLaunchPolicy`，在首页单卡长按菜单增加「设为开机打开 / 取消开机打开」（适用于应用与信号源，全局唯一），并在「设置 → 遥控器与多任务 → 开机/唤醒直达」支持随时查看、切换或取消；同步纳入 `SettingsCatalog` / `BackupStore` 白名单与 `SettingsTaxonomy`。
   - `BootReceiver` 与唤醒恢复流程在回到 Marco TV 首帧绘制后延迟 1.5 秒拉起目标（期间任意遥控按键即取消以优先响应用户操作），遵循「唤醒后恢复桌面」开关组合逻辑，并在目标应用卸载或缺失时自动清除；新增离线测试 `test_auto_launch.py`。

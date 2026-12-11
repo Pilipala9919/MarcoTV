@@ -27,6 +27,7 @@ SUITES = [
     'test_focus_parallax.py',
     'test_launch_transition.py',
     'test_auto_launch.py',
+    'test_input_source.py',
     'test_ambient_weather.py',
     'test_release_tools.py',
     'test_settings.py',

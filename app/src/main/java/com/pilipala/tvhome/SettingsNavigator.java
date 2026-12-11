@@ -261,11 +261,18 @@ final class SettingsNavigator {
         String pinLabel = pinned && atFirst ? "取消置顶" : "置顶到首位";
         String autoLaunchLabel = AutoLaunchPolicy.menuLabel(isAutoLaunch);
         String[] options = tile.kind == 1
-                ? new String[]{pinLabel,"移动卡片","重命名","自定义长宽高","更换封面",favorite?"取消收藏":"加入收藏",autoLaunchLabel,"单独卡片设置","恢复默认外观","打开输入源"}
+                ? new String[]{pinLabel,"移动卡片","重命名","设备图标","自定义长宽高","更换封面",favorite?"取消收藏":"加入收藏",autoLaunchLabel,"单独卡片设置","恢复默认外观","打开输入源"}
                 : new String[]{pinLabel,"移动卡片","重命名","自定义长宽高","更换封面",favorite?"取消收藏":"加入收藏",autoLaunchLabel,"单独卡片设置","卸载应用","恢复默认外观","应用信息"};
         host.showDialog(new TvDialog.Builder(host).setPageId(SettingsCatalog.scope("tile",tile.id)).setTitle(tile.label)
                 .setItems(options,(d,w)->{
-            if(tile.kind==1&&w>=8)w++;
+            if (tile.kind == 1) {
+                if (w == 3) {
+                    inputIconOptions(tile);
+                    return;
+                }
+                if (w > 3) w--;
+                if (w >= 8) w++;
+            }
             switch(w){
                 case 0:
                     host.exitMenus();
@@ -467,6 +474,7 @@ final class SettingsNavigator {
         options.add(favorite?"取消收藏":"加入收藏");
         options.add("自定义长宽高");
         options.add("更换封面");
+        if (tile.kind == 1) options.add("设备图标");
         options.add("隐藏卡片");
         if(tile.kind==0)options.add("卸载应用");
         host.showDialog(new TvDialog.Builder(host).setPageId(SettingsCatalog.scope("card",tile.id)).setTitle("单独卡片设置 · "+tile.label)
@@ -485,8 +493,10 @@ final class SettingsNavigator {
                 cardCustomize(tile);
             }else if(w==3){
                 coverOptions(tile);
+            }else if(tile.kind==1&&w==4){
+                inputIconOptions(tile);
             }
-            else if(w==4)host.showDialog(new TvDialog.Builder(host).setPageId("hide_confirm").setTitle("隐藏「"+tile.label+"」？")
+            else if((tile.kind==0&&w==4)||(tile.kind==1&&w==5))host.showDialog(new TvDialog.Builder(host).setPageId("hide_confirm").setTitle("隐藏「"+tile.label+"」？")
                     .setMessage("从桌面与收藏中隐藏，不卸载。可在应用与媒体设置中恢复。")
                     .setPositiveButton("隐藏",(x,y)->{
                 host.cards.toggle("hidden",tile.id,true);
@@ -742,6 +752,29 @@ final class SettingsNavigator {
             host.loadApplications();
         })
                 .setNegativeButton("返回", null).create());
+    }
+
+    void inputIconOptions(Tile tile) {
+        String current = host.cards.inputIcon(tile.id);
+        int selected = InputSourcePolicy.indexOfIcon(current);
+        android.graphics.drawable.Drawable[] icons = new android.graphics.drawable.Drawable[InputSourcePolicy.ICON_KEYS.length];
+        for (int i = 0; i < InputSourcePolicy.ICON_KEYS.length; i++) {
+            icons[i] = new InputIconDrawable(InputSourcePolicy.ICON_KEYS[i]);
+        }
+        host.showDialog(new TvDialog.Builder(host)
+                .setPageId(SettingsCatalog.scope("input_icon", tile.id))
+                .setTitle("设备图标 · " + tile.label)
+                .setMessage("选择信号源卡片的矢量设备图标；支持与自定义名称一并纳入本地备份。")
+                .setSingleChoiceItems(InputSourcePolicy.ICON_LABELS, selected, (d, which) -> {
+                    if (which >= 0 && which < InputSourcePolicy.ICON_KEYS.length) {
+                        host.cards.setInputIcon(tile.id, InputSourcePolicy.ICON_KEYS[which]);
+                        host.loadApplications();
+                        host.toast("已更换图标：" + InputSourcePolicy.ICON_LABELS[which]);
+                    }
+                })
+                .setIcons(icons)
+                .setNegativeButton("返回", null)
+                .create());
     }
 
     void coverOptions(Tile tile) {

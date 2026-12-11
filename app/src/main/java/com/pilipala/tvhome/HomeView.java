@@ -17,6 +17,7 @@ final class Tile {
     boolean banner, pinned;
     int tint;
     String glyph;
+    String inputIcon = InputSourcePolicy.ICON_HDMI;
     final MotionSpring emphasis = new MotionSpring(0, 22, 0.001f);
     final MotionSpring press = new MotionSpring(0, 32, 0.001f);
     String displayLabel, coverLabel;
@@ -1507,14 +1508,20 @@ final class HomeView extends View {
                 canvas.drawBitmap(tile.artwork, null, iconBounds, artworkPaint);
             }
         } else if (tile.tint != 0) {
-            icon(canvas, tile.glyph, rect.centerX() + relContentPx, rect.centerY() - 20 * contentZoom + relContentPy, 60 * contentZoom, alphaColor(DesignTokens.TILE_COVER_GLYPH, opacity));
+            if (tile.kind == 1) {
+                InputIconDrawable.drawGlyph(canvas, tile.inputIcon, rect.centerX() + relContentPx, rect.centerY() - 20 * contentZoom + relContentPy, 68 * contentZoom, alphaColor(DesignTokens.TILE_COVER_GLYPH, opacity), paint, iconBounds, iconPath);
+            } else {
+                icon(canvas, tile.glyph, rect.centerX() + relContentPx, rect.centerY() - 20 * contentZoom + relContentPy, 60 * contentZoom, alphaColor(DesignTokens.TILE_COVER_GLYPH, opacity));
+            }
             float coverMax = Math.max(100f, baseWidth - 85f);
             if (tile.coverLabel == null || Math.abs(tile.coverLabelWidth - coverMax) > 1f) {
                 tile.coverLabelWidth = coverMax;
                 tile.coverLabel = clippedLabel(tile.label, coverMax, DesignTokens.TEXT_BODY);
             }
             text(canvas, tile.coverLabel, rect.centerX() + relContentPx, rect.centerY() + 48 * contentZoom + relContentPy, DesignTokens.TEXT_BODY * contentZoom, bold, alphaColor(Color.WHITE, opacity), Paint.Align.CENTER);
-        } else icon(canvas, tile.kind == 1 ? "\ue333" : "\ue859", rect.centerX() + relContentPx, rect.centerY() + relContentPy, 112 * contentZoom, alphaColor(Color.WHITE, opacity));
+        } else if (tile.kind == 1) {
+            InputIconDrawable.drawInputTile(canvas, rect, cardRadius, contentZoom, tile.inputIcon, tile.label, opacity, relContentPx, relContentPy, paint, iconBounds, iconPath, bold);
+        } else icon(canvas, "\ue859", rect.centerX() + relContentPx, rect.centerY() + relContentPy, 112 * contentZoom, alphaColor(Color.WHITE, opacity));
         if (surfaceStrength > 0) {
             surfaceMatrix.setScale(rect.width(), rect.height());
             surfaceMatrix.postTranslate(rect.left, rect.top);

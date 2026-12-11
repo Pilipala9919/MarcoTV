@@ -70,7 +70,7 @@ final class SettingsCatalog {
     static boolean allowed(String group,String key){
         if(group==null||key==null)return false;
         if(group.equals("home"))return HOME_KEYS.contains(key)||(key.startsWith("opened:")&&key.length()>7&&key.length()<=507);
-        if(group.equals("cards"))return Arrays.asList("favorites","hidden","pinned","manual_apps","pin_order").contains(key)||key.matches("(name|cover|manual|size):.{1,500}");
+        if(group.equals("cards"))return Arrays.asList("favorites","hidden","pinned","manual_apps","pin_order").contains(key)||key.matches("(name|cover|manual|size|icon):.{1,500}");
         if(group.equals("cast"))return key.equals("cast_mode")||key.equals("cast_confirm");
         return group.equals("menu_order")&&ORDER_KEYS.contains(key);
     }

@@ -243,6 +243,23 @@ final class AppCatalog {
             } catch (Exception ex) {
                 android.util.Log.i("TVHome", "Inputs not exposed by this device", ex);
             }
+            if (inputs.tiles.isEmpty()) {
+                // F3 厂商信号源显式 Intent 兜底探测（仅在 TvInputManager 返回空列表时触发；探测失败则不显示）：
+                // - 小米 / Redmi（待实测）：
+                //     com.xiaomi.mitv.tvplayer/com.xiaomi.mitv.tvplayer.MainActivity（待实测）
+                //     com.xiaomi.mitv.tvplayer/com.xiaomi.mitv.tvplayer.AtvActivity（待实测）
+                //     com.mitv.tvplayer/com.mitv.tvplayer.MainActivity（待实测）
+                // - 海信 / VIDAA（待实测）：
+                //     com.jamdeo.tv.livetv/com.jamdeo.tv.livetv.LiveTvActivity（待实测）
+                //     com.hisense.tv.source/com.hisense.tv.source.SourceActivity（待实测）
+                //     com.hisense.tv.livetv/com.hisense.tv.livetv.LiveTvActivity（待实测）
+                // - 海思 / TPV（待实测）：
+                //     com.hisilicon.tvui/com.hisilicon.tvui.MainActivity（待实测）
+                //     com.hisilicon.android.tv/com.hisilicon.android.tv.MainActivity（待实测）
+                //     org.droidtv.playtv/org.droidtv.playtv.PlayTvActivity（待实测）
+                //     com.tpv.source/com.tpv.source.SourceActivity（待实测）
+                probeOemInputFallbacks(pm, inputs);
+            }
             ArrayList<Tile> catalog = new ArrayList<>();
             catalog.addAll(apps.tiles);
             catalog.addAll(inputs.tiles);
@@ -261,6 +278,7 @@ final class AppCatalog {
             for (Tile tile : catalog) {
                 tile.label = host.cards.name(tile.id, tile.label);
                 tile.pinned=host.cards.contains("pinned",tile.id);
+                if (tile.kind == 1) tile.inputIcon = host.cards.inputIcon(tile.id);
                 CardStore.Dimensions dim = host.cards.dimensions(tile.id);
                 tile.customWidth = dim.width;
                 tile.customHeight = dim.height;
@@ -342,6 +360,32 @@ final class AppCatalog {
         });
     }
 
+    private void probeOemInputFallbacks(PackageManager pm, Row inputs) {
+        List<InputSourcePolicy.FallbackCandidate> candidates = InputSourcePolicy.candidatesForDevice(
+                android.os.Build.MANUFACTURER, android.os.Build.BRAND,
+                android.os.Build.HARDWARE, android.os.Build.BOARD);
+        for (InputSourcePolicy.FallbackCandidate c : candidates) {
+            try {
+                Intent intent = new Intent(Intent.ACTION_MAIN)
+                        .setComponent(new ComponentName(c.packageName, c.className))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ResolveInfo resolved = pm.resolveActivity(intent, 0);
+                if (resolved == null || resolved.activityInfo == null) continue;
+                ActivityInfo ai = resolved.activityInfo;
+                if (!ai.exported || !ai.enabled) continue;
+                if (ai.applicationInfo != null && !ai.applicationInfo.enabled) continue;
+                Tile t = new Tile();
+                t.kind = 1;
+                t.id = c.cardId();
+                CharSequence resolvedLabel = resolved.loadLabel(pm);
+                t.label = (resolvedLabel != null && resolvedLabel.length() > 0)
+                        ? resolvedLabel.toString() : c.defaultLabel;
+                t.intent = intent;
+                inputs.tiles.add(t);
+            } catch (Exception ignored) { }
+        }
+    }
+
     private Tile copyTile(Tile source) {
         Tile t = new Tile();
         t.id = source.id;
@@ -353,6 +397,7 @@ final class AppCatalog {
         t.kind = source.kind;
         t.tint = source.tint;
         t.glyph = source.glyph;
+        t.inputIcon = source.inputIcon;
         t.customWidth = source.customWidth;
         t.customHeight = source.customHeight;
         t.customDepth = source.customDepth;

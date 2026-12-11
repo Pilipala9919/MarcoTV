@@ -625,8 +625,15 @@ public final class MainActivity extends Activity {
                 matched.id = target.id;
                 matched.label = target.displayLabel();
                 matched.kind = AutoLaunchPolicy.KIND_INPUT;
-                matched.intent = new Intent(Intent.ACTION_VIEW, TvContract.buildChannelUriForPassthroughInput(target.id))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                String[] fallbackComp = InputSourcePolicy.parseFallbackComponent(target.id);
+                if (fallbackComp != null) {
+                    matched.intent = new Intent(Intent.ACTION_MAIN)
+                            .setComponent(new ComponentName(fallbackComp[0], fallbackComp[1]))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                } else {
+                    matched.intent = new Intent(Intent.ACTION_VIEW, TvContract.buildChannelUriForPassthroughInput(target.id))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                }
             }
         }
         Diagnostics.event("AUTO_LAUNCH_TRIGGERED");

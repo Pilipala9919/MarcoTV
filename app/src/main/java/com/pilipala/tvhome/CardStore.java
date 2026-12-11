@@ -30,6 +30,12 @@ final class CardStore {
     String cover(String id) {
         return prefs.getString("cover:" + id, "original");
     }
+    String inputIcon(String id) {
+        return InputSourcePolicy.normalizeIconKey(prefs.getString("icon:" + id, InputSourcePolicy.ICON_HDMI));
+    }
+    void setInputIcon(String id, String iconKey) {
+        prefs.edit().putString("icon:" + id, InputSourcePolicy.normalizeIconKey(iconKey)).apply();
+    }
     String manual(String id) {
         return prefs.getString("manual:"+id, "");
     }
@@ -169,7 +175,7 @@ final class CardStore {
     }
 
     void reset(String id) {
-        prefs.edit().remove("name:" + id).remove("cover:" + id).remove("size:" + id).apply();
+        prefs.edit().remove("name:" + id).remove("cover:" + id).remove("size:" + id).remove("icon:" + id).apply();
         ArtworkCache.remove("cover:" + id);
         new AtomicFile(imageFile(id)).delete();
     }
