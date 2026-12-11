@@ -47,6 +47,9 @@ public final class MainActivity extends Activity {
     boolean controlCenterEnabled(){
         return preferences!=null&&preferences.getBoolean("control_center_enabled",true);
     }
+    boolean launchTransitionEnabled(){
+        return preferences!=null&&preferences.getBoolean(LaunchTransitionModel.PREF_KEY,true);
+    }
     void openControlCenter(){
         if(!controlCenterEnabled()||controlCenter==null||home==null||dialogs.open())return;
         controlCenter.open(home.captureFocusSnapshot());
@@ -299,6 +302,7 @@ public final class MainActivity extends Activity {
             home.requestFocus();
         }
         if (home != null) {
+            home.cancelLaunchTransition();
             if(dialogs.active()==null&&!ambientRequested)home.enter();
             else home.animateFocus();
             home.invalidate();
@@ -389,6 +393,7 @@ public final class MainActivity extends Activity {
         if(recents!=null)recents.stop();
         if(controlCenter!=null)controlCenter.closeImmediate();
         if (home != null) {
+            home.cancelLaunchTransition();
             home.stopMotion();
             if (home.fade != null) home.fade.cancel();
             if(home.previewFade!=null)home.previewFade.cancel();
@@ -505,11 +510,28 @@ public final class MainActivity extends Activity {
     }
 
     void launch(Tile tile) {
+        if (tile == null || tile.intent == null) return;
+        boolean animateFromHome = launchTransitionEnabled()
+                && home != null
+                && foreground
+                && !dialogs.open()
+                && (recents == null || !recents.visible)
+                && (controlCenter == null || !controlCenter.isOpen())
+                && home.containsTile(tile.id);
+        if (animateFromHome && home.beginLaunchTransition(tile, () -> startTileActivity(tile, true))) {
+            return;
+        }
+        startTileActivity(tile, false);
+    }
+
+    private void startTileActivity(Tile tile, boolean fromLaunchTransition) {
         try {
             startActivity(tile.intent);
+            if (fromLaunchTransition) overridePendingTransition(0, 0);
             if(tile.kind==0)AppOrder.opened(preferences,tile.id);
         }
         catch (ActivityNotFoundException | SecurityException ex) {
+            if (home != null) home.cancelLaunchTransition();
             Diagnostics.event("APP_OPEN_FAILED");
             toast("暂时无法打开「" + tile.label + "」");
         }

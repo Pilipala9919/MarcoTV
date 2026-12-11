@@ -74,6 +74,9 @@ final class PersonalizationPanel extends LinearLayout {
         LinearLayout.LayoutParams dampingParams = new LinearLayout.LayoutParams(-1, -2);
         dampingParams.bottomMargin = dp(6);
         addView(focusDamping, dampingParams);
+        booleanToggle("应用启动转场", LaunchTransitionModel.PREF_KEY, true,
+                "已开启 · 打开应用时磁贴放大 1.15 倍淡出",
+                "已关闭 · 立即直接启动应用", null);
 
         section("clock", "时间与屏保");
         clockStyle = new ChoiceMenu(host, "时钟字体", ClockScene.STYLES, host.preferences.getInt("clock_style", 0), value -> {

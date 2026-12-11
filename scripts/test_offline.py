@@ -25,6 +25,7 @@ SUITES = [
     'test_shelf_scroll.py',
     'test_all_apps_drawer.py',
     'test_focus_parallax.py',
+    'test_launch_transition.py',
     'test_ambient_weather.py',
     'test_release_tools.py',
     'test_settings.py',

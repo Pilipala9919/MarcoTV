@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **应用启动转场（M2）**：
+  - 新增基于 `MotionSpring` 的 `LaunchTransitionModel`：在首页确认打开应用时，选中磁贴于 180ms 内放大至 1.15 倍并淡出、其余内容同步淡出 30%，随后执行 `startActivity` 并调用 `overridePendingTransition(0, 0)`；返回桌面保持既有 `entrance` 进场动画不变；启动失败时立即恢复原状并保留原有错误提示文案。
+  - 在设置（通用与桌面 → 桌面外观）与 Magic Desktop 新增「应用启动转场」开关（`launch_transition_enabled`，默认开），同步纳入 `SettingsCatalog` / `BackupStore` 白名单、`HomeAppearanceCache` 与 `SettingsTaxonomy`，并新增离线测试 `test_launch_transition.py`。
 - **焦点视差与可选回弹（M1）**：
   - `MotionSpring` 新增阻尼比参数（默认保持 `1.0` 临界阻尼），精确解析支持欠阻尼（如 `0.78`）与过阻尼响应，保留既有快速反向位置/速度连续性；在 Magic Desktop 新增「焦点弹性：稳重 (1.0) / 灵动 (0.78)」选项并同步至 `HomeAppearanceCache`、`SettingsCatalog` / `BackupStore` 白名单与 `SettingsTaxonomy`。
   - 新增独立 `FocusParallax`（独立双轴 `MotionSpring`），焦点磁贴按最近方向键触发 `±6px`、背景层与内容层 `1:1.6` 位移视差并在 `300ms` 内平滑回中；扩展 `test_motion.py` 欠阻尼超调幅度与收敛时间测试（原有 10 项全部通过）并新增 `test_focus_parallax.py`。

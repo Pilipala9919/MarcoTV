@@ -693,6 +693,7 @@ final class SettingsScreen extends LinearLayout {
         SharedPreferences sys = SystemIntegration.prefs(host);
         switch (key) {
             case "control_center_enabled": return host.preferences.getBoolean("control_center_enabled", true);
+            case "launch_transition_enabled": return host.preferences.getBoolean(LaunchTransitionModel.PREF_KEY, true);
             case "ambient_enabled": return host.preferences.getBoolean("ambient_enabled", true);
             case "ambient_pure_wallpaper": return host.preferences.getBoolean("ambient_pure_wallpaper", false);
             case "now_playing": return host.playback.enabled();
@@ -843,6 +844,13 @@ final class SettingsScreen extends LinearLayout {
             case "control_center_enabled": {
                 boolean next = !host.preferences.getBoolean("control_center_enabled", true);
                 host.preferences.edit().putBoolean("control_center_enabled", next).apply();
+                refreshCategory(SettingsTaxonomy.GENERAL);
+                break;
+            }
+            case "launch_transition_enabled": {
+                boolean next = !host.preferences.getBoolean(LaunchTransitionModel.PREF_KEY, true);
+                host.preferences.edit().putBoolean(LaunchTransitionModel.PREF_KEY, next).apply();
+                if (host.home != null) host.home.refreshAppearance();
                 refreshCategory(SettingsTaxonomy.GENERAL);
                 break;
             }

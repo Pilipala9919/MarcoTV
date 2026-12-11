@@ -101,6 +101,8 @@ final class HomeView extends View {
     private float motionSpeed=1;
     private float focusDampingRatio=MotionSpring.DAMPING_STEADY;
     final FocusParallax focusParallax=new FocusParallax();
+    final LaunchTransitionModel launchTransition=new LaunchTransitionModel();
+    private Runnable pendingLaunchAction;
     final HomeAppearanceCache appearanceCache = new HomeAppearanceCache();
     private WallpaperLayerView wallpaperLayer;
     void attachWallpaperLayer(WallpaperLayerView layer) {
@@ -451,6 +453,7 @@ final class HomeView extends View {
         headerMenu.collapseToBrand();
         headerMenuExpand.snap(0);
         focusParallax.reset();
+        cancelLaunchTransition();
         stopMotion();
         row = 0;
         section.snap(0);
@@ -522,9 +525,42 @@ final class HomeView extends View {
     }
 
     void enter(){
+        cancelLaunchTransition();
         entrance.snap(0);
         entrance.target(1);
         animateFocus();
+    }
+
+    boolean containsTile(String tileId) {
+        if (tileId == null || tileId.isEmpty()) return false;
+        for (Row r : rows) {
+            for (Tile t : r.tiles) {
+                if (tileId.equals(t.id)) return true;
+            }
+        }
+        return false;
+    }
+
+    boolean beginLaunchTransition(Tile tile, Runnable onReady) {
+        if (tile == null || tile.id == null || onReady == null) return false;
+        if (!host.foreground || !isAttachedToWindow() || !appearanceCache.launchTransitionEnabled) return false;
+        if (!launchTransition.start(tile.id)) return false;
+        pendingLaunchAction = onReady;
+        if (!motionScheduled) {
+            motionScheduled = true;
+            lastFrameNanos = 0;
+            Choreographer.getInstance().postFrameCallback(motionFrame);
+        }
+        invalidate();
+        return true;
+    }
+
+    void cancelLaunchTransition() {
+        pendingLaunchAction = null;
+        if (launchTransition.isActive()) {
+            launchTransition.cancel();
+            invalidate();
+        }
     }
 
     private void advanceMotion(long frameNanos) {
@@ -532,14 +568,16 @@ final class HomeView extends View {
             motionScheduled = false;
             return;
         }
-        float dt = lastFrameNanos == 0 ? 1f / 60 : Math.min(0.05f, (frameNanos - lastFrameNanos) / 1_000_000_000f);
+        float rawDt = lastFrameNanos == 0 ? 1f / 60 : Math.min(0.05f, (frameNanos - lastFrameNanos) / 1_000_000_000f);
         lastFrameNanos = frameNanos;
-        dt*=motionSpeed;
+        float dt = rawDt * motionSpeed;
         boolean moving = section.step(dt);
         moving|=edge.step(dt);
         moving|=entrance.step(dt);
         moving|=headerMenuExpand.step(dt);
         moving|=focusParallax.step(dt);
+        boolean launchMoving = launchTransition.step(rawDt);
+        moving |= launchMoving;
         for(MotionSpring focus:headerFocus)moving|=focus.step(dt);
         moving|=headerLeft.step(dt);
         moving|=headerRight.step(dt);
@@ -552,6 +590,11 @@ final class HomeView extends View {
             }
         }
         invalidate();
+        if (!launchMoving && launchTransition.consumeReady()) {
+            Runnable action = pendingLaunchAction;
+            pendingLaunchAction = null;
+            if (action != null) action.run();
+        }
         if (moving) Choreographer.getInstance().postFrameCallback(motionFrame);
         else {
             motionScheduled = false;
@@ -561,6 +604,7 @@ final class HomeView extends View {
 
     void stopMotion() {
         focusParallax.reset();
+        cancelLaunchTransition();
         for(Row r:rows)for(Tile t:r.tiles)t.press.snap(0);
         Choreographer.getInstance().removeFrameCallback(motionFrame);
         motionScheduled = false;
@@ -637,16 +681,24 @@ final class HomeView extends View {
         boolean brightTopRight = DesktopContrast.isBright(DesktopContrast.effectiveLuminance(wallTopRightLum, dimPct));
         desktopBrightShelf = DesktopContrast.isBright(DesktopContrast.effectiveLuminance(wallShelfLum, dimPct));
         // Only the real idle screen drifts; previews and phone previews stay put.
+        float launchOtherAlpha = launchTransition.otherContentAlphaMultiplier();
         if (desktopVis > 0.05f) {
             boolean weatherPreview = previewKey != null && (previewKey.startsWith("weather") || "ambient_weather".equals(previewKey));
             clockScene.setTopRightLuminance(wallTopRightLum);
             clockScene.setWeather(currentWeather, weatherPreview);
-            clockScene.draw(canvas, appearance, ambient, previewKey == null && (host.phone == null || !host.phone.ambientPreview()));
+            if (launchTransition.isActive()) {
+                int clockLayer = canvas.saveLayerAlpha(0, 0, 1920, 340, Math.round(255f * launchOtherAlpha));
+                clockScene.draw(canvas, appearance, ambient, previewKey == null && (host.phone == null || !host.phone.ambientPreview()));
+                canvas.restoreToCount(clockLayer);
+            } else {
+                clockScene.draw(canvas, appearance, ambient, previewKey == null && (host.phone == null || !host.phone.ambientPreview()));
+            }
         }
         contentAlpha *= desktopVis;
         if (contentAlpha > 0.005f) {
+            float chromeAlpha = contentAlpha * launchOtherAlpha;
             float wifiX = clockScene.left(appearance) - 70;
-            int muted = alphaColor(brightTopRight ? DesignTokens.HOME_HEADER_MUTED_DARK : DesignTokens.HOME_HEADER_MUTED_LIGHT, contentAlpha);
+            int muted = alphaColor(brightTopRight ? DesignTokens.HOME_HEADER_MUTED_DARK : DesignTokens.HOME_HEADER_MUTED_LIGHT, chromeAlpha);
             float expand = clamp01(headerMenuExpand.value);
             float fit = headerFit();
             float bgLeft = brandPillLeft + (HEADER_ANCHOR_X - brandPillLeft) * expand;
@@ -664,11 +716,11 @@ final class HomeView extends View {
             rect.set(bgLeft, bgTop, bgRight, bgBottom);
             paint.setShader(null);
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(alphaColor(bgFill, contentAlpha));
+            paint.setColor(alphaColor(bgFill, chromeAlpha));
             canvas.drawRoundRect(rect, bgRadius, bgRadius, paint);
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(1.5f);
-            paint.setColor(alphaColor(bgStroke, contentAlpha));
+            paint.setColor(alphaColor(bgStroke, chromeAlpha));
             canvas.drawRoundRect(rect, bgRadius, bgRadius, paint);
             paint.setStyle(Paint.Style.FILL);
             canvas.restoreToCount(bgSave);
@@ -678,7 +730,7 @@ final class HomeView extends View {
                         : (brightTopRight ? DesignTokens.GLASS_PILL_DARK : DesignTokens.GLASS_PILL_LIGHT);
                 paint.setShader(null);
                 paint.setStyle(Paint.Style.FILL);
-                paint.setColor(alphaColor(pillColor, contentAlpha * headerAlpha.value));
+                paint.setColor(alphaColor(pillColor, chromeAlpha * headerAlpha.value));
                 if (insideBrandCapsule) {
                     float cLeft = headerPosition(brandPillLeft);
                     float cRight = headerPosition(brandPillRight);
@@ -691,7 +743,7 @@ final class HomeView extends View {
                     canvas.drawRoundRect(rect, fRadius, fRadius, paint);
                     paint.setStyle(Paint.Style.STROKE);
                     paint.setStrokeWidth(1.2f);
-                    paint.setColor(alphaColor(DesignTokens.GLASS_PILL_EXPANDED_STROKE, contentAlpha * headerAlpha.value));
+                    paint.setColor(alphaColor(DesignTokens.GLASS_PILL_EXPANDED_STROKE, chromeAlpha * headerAlpha.value));
                     canvas.drawRoundRect(rect, fRadius, fRadius, paint);
                     paint.setStyle(Paint.Style.FILL);
                 } else {
@@ -707,17 +759,17 @@ final class HomeView extends View {
             float labelBaseline = 113f - (paint.ascent() + paint.descent()) / 2f;
             int brandRgb = DesignTokens.TEXT_WHITE & DesignTokens.RGB_MASK;
             float brandFocus = clamp01(headerFocus[0].value);
-            int brandColor = alphaColor((Math.round(218 + 37 * brandFocus) << 24) | brandRgb, contentAlpha);
+            int brandColor = alphaColor((Math.round(218 + 37 * brandFocus) << 24) | brandRgb, chromeAlpha);
             brandIcon(canvas, headerIconX[0], 113, brandColor, brandFocus);
             text(canvas, HomeHeaderMenu.BRAND_LABEL, headerTextX[0], labelBaseline, DesignTokens.TEXT_CAPTION, bold, brandColor, Paint.Align.LEFT);
-            int chevronColor = alphaColor((Math.round(145 + 95 * Math.max(brandFocus, expand)) << 24) | brandRgb, contentAlpha);
+            int chevronColor = alphaColor((Math.round(145 + 95 * Math.max(brandFocus, expand)) << 24) | brandRgb, chromeAlpha);
             chevronIcon(canvas, headerChevronX, 113, chevronColor, expand);
             if (host.phone != null && host.phone.active() && expand < 0.4f) {
-                paint.setColor(alphaColor(DesignTokens.ONLINE_DOT, contentAlpha * (1f - expand / 0.4f)));
+                paint.setColor(alphaColor(DesignTokens.ONLINE_DOT, chromeAlpha * (1f - expand / 0.4f)));
                 canvas.drawCircle(headerIconX[0] + 16f, 95f, 4.2f, paint);
             }
             if (expand > .01f) {
-                float itemAlpha = contentAlpha * clamp01((expand - 0.10f) / 0.90f);
+                float itemAlpha = chromeAlpha * clamp01((expand - 0.10f) / 0.90f);
                 int clipSave = canvas.save();
                 headerClipPath.reset();
                 rect.set(bgLeft, bgTop, bgRight, bgBottom);
@@ -753,12 +805,12 @@ final class HomeView extends View {
                 canvas.restoreToCount(clipSave);
             }
             canvas.restoreToCount(headerSave);
-            int topRightActive = alphaColor(brightTopRight ? DesktopContrast.INK_COLOR : Color.WHITE, contentAlpha);
+            int topRightActive = alphaColor(brightTopRight ? DesktopContrast.INK_COLOR : Color.WHITE, chromeAlpha);
             wifiIcon(canvas, Math.round(wifiX), 113, row == -1 && headerMenu.selected() == HomeHeaderMenu.SLOT_WIFI ? topRightActive : muted);
             if (mover.active()) shadowText(canvas, "左右移动  ·  确定放下  ·  返回取消", 960, 960, 26, bold, desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE, Paint.Align.CENTER, 1f);
-            if(host.playback!=null&&host.playback.item!=null)drawPlayback(canvas,contentAlpha);
+            if(host.playback!=null&&host.playback.item!=null)drawPlayback(canvas,chromeAlpha);
             if (rows.isEmpty()) shadowText(canvas, host.allTiles.isEmpty() ? "正在读取应用…" : "没有可见卡片，按菜单键恢复", 112, 480, DesignTokens.TEXT_HEADLINE, normal, alphaColor(desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE,
-                    contentAlpha), Paint.Align.LEFT, contentAlpha);
+                    chromeAlpha), Paint.Align.LEFT, chromeAlpha);
             else {
                 // Keep the moving shelves inside the content area, clear of the fixed clock,
                 // with continuous distance attenuation, 40% next-row tile preview, and a 60px bottom fade mask.
@@ -1343,16 +1395,23 @@ final class HomeView extends View {
         float arrival=Math.max(0,Math.min(1,entrance.value));
         y+=30*(1-arrival);
         opacity*=.65f+.35f*arrival;
+        float launchOther = launchTransition.otherContentAlphaMultiplier();
         float rowMaxH=rowMaxHeight(r);
         float titleLift=HomeShelfScrollPolicy.titleLift(distance);
         float labelScale=HomeShelfScrollPolicy.tileLabelAlphaScale(distance);
-        float rowTitleOpacity = opacity * HomeHierarchyPolicy.ROW_TITLE_OPACITY;
+        float rowTitleOpacity = opacity * launchOther * HomeHierarchyPolicy.ROW_TITLE_OPACITY;
         drawShelfIcon(canvas, r.orderKey, 130, y - rowMaxH/2 - titleLift, rowTitleOpacity);
         int shelfInk = desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE;
         shadowText(canvas, r.title, 166, y - rowMaxH/2 - titleLift + 11f, HomeHierarchyPolicy.ROW_TITLE_SIZE, medium, alphaColor(shelfInk, rowTitleOpacity), Paint.Align.LEFT, rowTitleOpacity);
-        if(r.tiles.isEmpty())shadowText(canvas,"暂无应用，按左键展开菜单添加",112,y,DesignTokens.TEXT_BODY,normal,alphaColor(desktopBrightShelf?DesignTokens.HOME_EMPTY_DARK:DesignTokens.HOME_EMPTY_LIGHT,opacity),Paint.Align.LEFT,opacity);
+        if(r.tiles.isEmpty())shadowText(canvas,"暂无应用，按左键展开菜单添加",112,y,DesignTokens.TEXT_BODY,normal,alphaColor(desktopBrightShelf?DesignTokens.HOME_EMPTY_DARK:DesignTokens.HOME_EMPTY_LIGHT,opacity*launchOther),Paint.Align.LEFT,opacity*launchOther);
         int raised = -1;
-        for (int i = 0; i < r.tiles.size(); i++) if (raised < 0 || r.tiles.get(i).emphasis.value > r.tiles.get(raised).emphasis.value) raised = i;
+        for (int i = 0; i < r.tiles.size(); i++) {
+            if (launchTransition.isTarget(r.tiles.get(i).id)) {
+                raised = i;
+                break;
+            }
+            if (raised < 0 || r.tiles.get(i).emphasis.value > r.tiles.get(raised).emphasis.value) raised = i;
+        }
         float cursor = SHELF_START_X;
         float raisedX = 0f;
         for (int i = 0; i < r.tiles.size(); i++) {
@@ -1367,13 +1426,17 @@ final class HomeView extends View {
     }
 
     private void drawTile(Canvas canvas, Tile tile, float x, float shelfY, float opacity, float labelScale) {
+        boolean isLaunchTarget = launchTransition.isTarget(tile.id);
+        float tileLaunchScale = isLaunchTarget ? launchTransition.selectedScaleMultiplier(tile.id) : 1f;
+        opacity *= isLaunchTarget ? launchTransition.selectedAlphaMultiplier(tile.id) : launchTransition.otherContentAlphaMultiplier();
+        if (opacity <= 0.002f) return;
         float baseWidth = tileWidth(tile);
         float baseHeight = tileHeight(tile);
         if (x + baseWidth * 0.75f < -120 || x - baseWidth * 0.75f > 2040) return;
         float emphasis = clampedEmphasis(tile);
         float rawEmphasis = Math.max(-0.08f, Math.min(1.15f, tile.emphasis.value));
         float press = Math.max(0, Math.min(1, tile.press.value));
-        float zoom = (1 + focusScale * rawEmphasis) * (1 - .035f * press);
+        float zoom = (1 + focusScale * rawEmphasis) * (1 - .035f * press) * tileLaunchScale;
         float bgPx = focusParallax.backgroundOffsetX(emphasis);
         float bgPy = focusParallax.backgroundOffsetY(emphasis);
         float relContentPx = focusParallax.relativeContentOffsetX(emphasis);
@@ -1383,6 +1446,7 @@ final class HomeView extends View {
         float contentZoom = zoom * Math.min(1f, Math.min(baseWidth / 320f, baseHeight / 180f));
         float w = baseWidth * zoom, h = baseHeight * zoom;
         boolean settled = (emphasis < 0.002f || emphasis > 0.998f) && press < 0.002f
+                && !isLaunchTarget
                 && Math.abs(rawEmphasis - emphasis) < 0.001f
                 && Math.abs(bgPx) < 0.05f && Math.abs(bgPy) < 0.05f;
         if (settled) {
@@ -1629,6 +1693,10 @@ final class HomeView extends View {
     }
     @Override public boolean onKeyDown(int code, KeyEvent event) {
         if(host.recents.visible)return host.recents.key(code,event);
+        if (launchTransition.isActive()) {
+            if (code == KeyEvent.KEYCODE_BACK && event.getRepeatCount() == 0) cancelLaunchTransition();
+            return true;
+        }
         boolean navigation = code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT
                 || code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN
                 || isConfirmKey(code)
@@ -1789,6 +1857,7 @@ final class HomeView extends View {
 
     @Override public boolean onKeyUp(int code, KeyEvent event) {
         if(host.recents.visible)return host.recents.key(code,event);
+        if (launchTransition.isActive()) return true;
         if(mover.swallowKeyUp())return true;
         if (wakingKey) {
             wakingKey = false;
