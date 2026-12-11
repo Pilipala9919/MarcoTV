@@ -786,6 +786,10 @@ final class SettingsScreen extends LinearLayout {
             }
             case "restore_home":
                 return "切回原厂";
+            case "auto_launch_target": {
+                AutoLaunchPolicy.Target t = AutoLaunchPolicy.read(host.preferences);
+                return t.isEmpty() ? "未设置" : t.displayLabel();
+            }
             case "recent_open":
                 return TaskBridgeClient.connected() ? "服务已连接" : "未连接 · 点击恢复";
             case "recent_style":
@@ -953,6 +957,9 @@ final class SettingsScreen extends LinearLayout {
                 host.preferences.edit().putBoolean("recent_wake", !host.preferences.getBoolean("recent_wake", true)).apply();
                 TaskBridgeClient.sync(host);
                 refreshCategory(SettingsTaxonomy.HOME);
+                break;
+            case "auto_launch_target":
+                host.navigator.autoLaunchSettings();
                 break;
             case "recent_enabled":
                 host.preferences.edit().putBoolean("recent_enabled", !host.recents.enabled()).apply();

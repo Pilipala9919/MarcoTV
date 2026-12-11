@@ -77,6 +77,8 @@ public final class MainActivity extends Activity {
     private long pendingHomeReturnAt = -1L;
     private boolean lastLiveWallpaperAllowed;
     private boolean liveWallpaperLoggedOnce;
+    private AutoLaunchPolicy.Trigger pendingAutoLaunchTrigger = AutoLaunchPolicy.Trigger.NONE;
+    private Runnable pendingAutoLaunchTask;
     final Handler handler = new Handler(Looper.getMainLooper());
     final ExecutorService loader = Executors.newSingleThreadExecutor();
     final LatestTaskQueue appReads=new LatestTaskQueue("Marco-apps");
@@ -135,7 +137,17 @@ public final class MainActivity extends Activity {
     };
     private final BroadcastReceiver packageChanges = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
-            if (intent.getData() != null) ArtworkCache.invalidatePackage(intent.getData().getSchemeSpecificPart());
+            if (intent.getData() != null) {
+                String pkg = intent.getData().getSchemeSpecificPart();
+                ArtworkCache.invalidatePackage(pkg);
+                if (Intent.ACTION_PACKAGE_REMOVED.equals(intent.getAction())) {
+                    boolean replacing = intent.getBooleanExtra(Intent.EXTRA_REPLACING, false);
+                    if (AutoLaunchPolicy.clearIfPackageUninstalled(preferences, pkg, replacing)) {
+                        cancelPendingAutoLaunch();
+                        Diagnostics.event("AUTO_LAUNCH_CLEARED_UNINSTALL");
+                    }
+                }
+            }
             SystemIntegration.syncTrackedHomeAfterPackageChange(MainActivity.this);
             loadApplications();
         }
@@ -226,6 +238,7 @@ public final class MainActivity extends Activity {
         receiverRegistered = true;
         if(getIntent().hasCategory(Intent.CATEGORY_HOME)&&recents.enabled())homePressTracker.press(SystemClock.elapsedRealtime(),preferences.getInt("recent_double_ms",
                 400));
+        stageAutoLaunchTrigger(getIntent());
         if(getIntent().getBooleanExtra("recent_apps",false))handler.post(recents::show);
         SharedPreferences onboardingPrefs=getSharedPreferences("onboarding",0);
         boolean recentLaunch=getIntent().getBooleanExtra("recent_apps",false);
@@ -327,6 +340,7 @@ public final class MainActivity extends Activity {
         }
         if(defaultHome!=null)defaultHome.resumed();
         FeedbackPanel.maybeOffer(this);
+        schedulePendingAutoLaunch();
         if (pendingHomeReturnAt >= 0L) {
             long now = SystemClock.elapsedRealtime();
             android.util.Log.i("MarcoTVSystem", "HOME_TRACE focus=resumed source=" + pendingHomeReturnSource
@@ -383,6 +397,7 @@ public final class MainActivity extends Activity {
         if(updates!=null)updates.pause();
         if(network!=null)network.pause();
         foreground = false;
+        cancelPendingAutoLaunch();
         arrivalGate.onPause();
         syncLiveWallpaper();
         if(cast!=null)cast.pause();
@@ -450,6 +465,7 @@ public final class MainActivity extends Activity {
         else if(!intent.hasCategory(Intent.CATEGORY_HOME))homePressTracker.reset();
         arrivalGate.onNewIntent(intent, recent);
         captureHomeReturnTrace(intent, "new_intent");
+        stageAutoLaunchTrigger(intent);
         recents.close();
         if(controlCenter!=null)controlCenter.closeImmediate();
         if(cast!=null&&cast.isPlaying())cast.stopPlayback();
@@ -507,6 +523,121 @@ public final class MainActivity extends Activity {
 
     void sortCurrentApps() {
         catalog.sortCurrent();
+    }
+
+    private SharedPreferences autoLaunchStatePrefs() {
+        return getSharedPreferences("auto_launch_state", MODE_PRIVATE);
+    }
+
+    private void stageAutoLaunchTrigger(Intent intent) {
+        if (intent == null) return;
+        if (intent.getBooleanExtra("recent_apps", false) || intent.getBooleanExtra("ambient", false)) {
+            cancelPendingAutoLaunch();
+            return;
+        }
+        if (intent.getBooleanExtra(AutoLaunchPolicy.EXTRA_BOOT_LAUNCH, false)) {
+            intent.removeExtra(AutoLaunchPolicy.EXTRA_BOOT_LAUNCH);
+            AutoLaunchPolicy.markBootConsumed(autoLaunchStatePrefs(), HomeSetup.currentBootRoundKey(this));
+            pendingAutoLaunchTrigger = AutoLaunchPolicy.Trigger.BOOT;
+            return;
+        }
+        if (intent.getBooleanExtra(AutoLaunchPolicy.EXTRA_WAKE_LAUNCH, false)) {
+            pendingAutoLaunchTrigger = AutoLaunchPolicy.Trigger.WAKE;
+            return;
+        }
+        if (Intent.ACTION_MAIN.equals(intent.getAction()) && intent.hasCategory(Intent.CATEGORY_HOME)
+                && AutoLaunchPolicy.consumePendingBoot(autoLaunchStatePrefs(), HomeSetup.currentBootRoundKey(this))) {
+            pendingAutoLaunchTrigger = AutoLaunchPolicy.Trigger.BOOT;
+        }
+    }
+
+    private void cancelPendingAutoLaunch() {
+        pendingAutoLaunchTrigger = AutoLaunchPolicy.Trigger.NONE;
+        if (pendingAutoLaunchTask != null) {
+            handler.removeCallbacks(pendingAutoLaunchTask);
+            pendingAutoLaunchTask = null;
+        }
+    }
+
+    private void schedulePendingAutoLaunch() {
+        final AutoLaunchPolicy.Trigger trigger = pendingAutoLaunchTrigger;
+        if (trigger == AutoLaunchPolicy.Trigger.NONE) return;
+        pendingAutoLaunchTrigger = AutoLaunchPolicy.Trigger.NONE;
+        if (pendingAutoLaunchTask != null) {
+            handler.removeCallbacks(pendingAutoLaunchTask);
+            pendingAutoLaunchTask = null;
+        }
+        final AutoLaunchPolicy.Target target = AutoLaunchPolicy.read(preferences);
+        boolean wakeOn = preferences != null && preferences.getBoolean("recent_wake", true);
+        if (!AutoLaunchPolicy.shouldLaunch(target, trigger, wakeOn, foreground, dialogs.open(),
+                controlCenter != null && controlCenter.isOpen(),
+                recents != null && recents.visible, ambientRequested)) {
+            return;
+        }
+        Runnable fire = () -> {
+            pendingAutoLaunchTask = null;
+            executeAutoLaunch(trigger);
+        };
+        pendingAutoLaunchTask = fire;
+        Runnable armDelay = () -> {
+            if (pendingAutoLaunchTask == fire && foreground && !isDestroyed()) {
+                handler.postDelayed(fire, AutoLaunchPolicy.DELAY_MS);
+            }
+        };
+        if (home != null) home.post(armDelay);
+        else handler.post(armDelay);
+    }
+
+    private void executeAutoLaunch(AutoLaunchPolicy.Trigger trigger) {
+        AutoLaunchPolicy.Target target = AutoLaunchPolicy.read(preferences);
+        boolean wakeOn = preferences != null && preferences.getBoolean("recent_wake", true);
+        if (!AutoLaunchPolicy.shouldLaunch(target, trigger, wakeOn, foreground, dialogs.open(),
+                controlCenter != null && controlCenter.isOpen(),
+                recents != null && recents.visible, ambientRequested)) {
+            return;
+        }
+        Tile matched = null;
+        for (Tile t : allTiles) {
+            if (t != null && target.id.equals(t.id)) {
+                matched = t;
+                break;
+            }
+        }
+        if (matched == null) {
+            if (target.kind == AutoLaunchPolicy.KIND_APP) {
+                String pkg = AutoLaunchPolicy.packageNameOf(target.id);
+                try {
+                    getPackageManager().getApplicationInfo(pkg, 0);
+                } catch (PackageManager.NameNotFoundException missing) {
+                    AutoLaunchPolicy.clear(preferences);
+                    Diagnostics.event("AUTO_LAUNCH_CLEARED_MISSING");
+                    return;
+                } catch (RuntimeException ignored) {}
+                Intent fallback = getPackageManager().getLaunchIntentForPackage(pkg);
+                if (fallback == null) return;
+                matched = new Tile();
+                matched.id = target.id;
+                matched.label = target.displayLabel();
+                matched.kind = AutoLaunchPolicy.KIND_APP;
+                matched.intent = fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+            } else {
+                matched = new Tile();
+                matched.id = target.id;
+                matched.label = target.displayLabel();
+                matched.kind = AutoLaunchPolicy.KIND_INPUT;
+                matched.intent = new Intent(Intent.ACTION_VIEW, TvContract.buildChannelUriForPassthroughInput(target.id))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            }
+        }
+        Diagnostics.event("AUTO_LAUNCH_TRIGGERED");
+        startTileActivity(matched, false);
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (pendingAutoLaunchTask != null && event != null && event.getAction() == KeyEvent.ACTION_DOWN) {
+            cancelPendingAutoLaunch();
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     void launch(Tile tile) {

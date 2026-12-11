@@ -257,13 +257,15 @@ final class SettingsNavigator {
         boolean pinned = host.cards.contains("pinned", tile.id);
         boolean atFirst = row.selected == 0;
         boolean favorite = host.cards.contains("favorites", tile.id);
+        boolean isAutoLaunch = AutoLaunchPolicy.isCurrentTarget(host.preferences, tile.id);
         String pinLabel = pinned && atFirst ? "取消置顶" : "置顶到首位";
+        String autoLaunchLabel = AutoLaunchPolicy.menuLabel(isAutoLaunch);
         String[] options = tile.kind == 1
-                ? new String[]{pinLabel,"移动卡片","重命名","自定义长宽高","更换封面",favorite?"取消收藏":"加入收藏","单独卡片设置","恢复默认外观","打开输入源"}
-                : new String[]{pinLabel,"移动卡片","重命名","自定义长宽高","更换封面",favorite?"取消收藏":"加入收藏","单独卡片设置","卸载应用","恢复默认外观","应用信息"};
+                ? new String[]{pinLabel,"移动卡片","重命名","自定义长宽高","更换封面",favorite?"取消收藏":"加入收藏",autoLaunchLabel,"单独卡片设置","恢复默认外观","打开输入源"}
+                : new String[]{pinLabel,"移动卡片","重命名","自定义长宽高","更换封面",favorite?"取消收藏":"加入收藏",autoLaunchLabel,"单独卡片设置","卸载应用","恢复默认外观","应用信息"};
         host.showDialog(new TvDialog.Builder(host).setPageId(SettingsCatalog.scope("tile",tile.id)).setTitle(tile.label)
                 .setItems(options,(d,w)->{
-            if(tile.kind==1&&w>=7)w++;
+            if(tile.kind==1&&w>=8)w++;
             switch(w){
                 case 0:
                     host.exitMenus();
@@ -297,16 +299,25 @@ final class SettingsNavigator {
                     host.toast(favorite?"已取消收藏":"已加入收藏");
                     break;
                 case 6:
-                    cardSettings(tile);
+                    if (isAutoLaunch) {
+                        AutoLaunchPolicy.clear(host.preferences);
+                        host.toast("已取消开机打开");
+                    } else {
+                        AutoLaunchPolicy.set(host.preferences, tile.id, tile.label, tile.kind);
+                        host.toast("已设为开机打开：" + tile.label);
+                    }
                     break;
                 case 7:
-                    uninstall(tile);
+                    cardSettings(tile);
                     break;
                 case 8:
+                    uninstall(tile);
+                    break;
+                case 9:
                     host.cards.reset(tile.id);
                     host.loadApplications();
                     break;
-                case 9:
+                case 10:
                     if(tile.kind==1)host.launch(tile);
                     else{
                         String pkg=packageNameOf(tile.id);
@@ -779,5 +790,57 @@ final class SettingsNavigator {
         SystemIntegration.show(host,d->{
             if(epoch==host.menuEpoch)host.showDialog(d);
         });
+    }
+
+    void autoLaunchSettings() {
+        AutoLaunchPolicy.Target current = AutoLaunchPolicy.read(host.preferences);
+        boolean wakeEnabled = host.preferences.getBoolean("recent_wake", true);
+        StringBuilder msg = new StringBuilder();
+        if (current.isEmpty()) {
+            msg.append("当前未设置开机/唤醒直达目标。\n\n可在首页任意应用或信号源卡片上长按确认键选择「设为开机打开」，或直接在下方列表选择。");
+        } else {
+            msg.append("当前目标：").append(current.displayLabel())
+                    .append(current.kind == AutoLaunchPolicy.KIND_INPUT ? "（信号源）" : "（应用）")
+                    .append("\n开机或唤醒回到 Marco TV 后延迟 1.5 秒自动打开；目标应用卸载时自动清除。");
+            if (!wakeEnabled) {
+                msg.append("\n\n提示：「唤醒后恢复桌面」当前已关闭，待机唤醒后不会自动直达，仅开机回到桌面时生效。");
+            }
+        }
+        ArrayList<Tile> candidates = new ArrayList<>();
+        HashSet<String> seen = new HashSet<>();
+        for (Tile t : host.allTiles) {
+            if (t != null && t.id != null && seen.add(t.id)) candidates.add(t);
+        }
+        ArrayList<String> labels = new ArrayList<>();
+        if (!current.isEmpty()) labels.add("取消开机打开（当前：" + current.displayLabel() + "）");
+        for (Tile t : candidates) {
+            String suffix = t.kind == AutoLaunchPolicy.KIND_INPUT ? " [信号源]" : "";
+            String mark = t.id.equals(current.id) ? " ✓" : "";
+            labels.add(t.label + suffix + mark);
+        }
+        TvDialog.Builder b = new TvDialog.Builder(host)
+                .setPageId("auto_launch_target")
+                .setTitle("开机/唤醒直达")
+                .setMessage(msg.toString())
+                .setNegativeButton("返回", null);
+        if (!labels.isEmpty()) {
+            final boolean hasCancel = !current.isEmpty();
+            b.setItems(labels.toArray(new String[0]), (d, w) -> {
+                if (hasCancel && w == 0) {
+                    AutoLaunchPolicy.clear(host.preferences);
+                    host.toast("已取消开机打开");
+                    autoLaunchSettings();
+                    return;
+                }
+                int idx = hasCancel ? w - 1 : w;
+                if (idx >= 0 && idx < candidates.size()) {
+                    Tile chosen = candidates.get(idx);
+                    AutoLaunchPolicy.set(host.preferences, chosen.id, chosen.label, chosen.kind);
+                    host.toast("已设为开机打开：" + chosen.label);
+                    autoLaunchSettings();
+                }
+            });
+        }
+        host.showDialog(b.create());
     }
 }

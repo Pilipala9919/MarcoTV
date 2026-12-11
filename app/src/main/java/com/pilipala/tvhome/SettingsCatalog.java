@@ -51,9 +51,10 @@ final class SettingsCatalog {
         specs.put("recent_duration",new int[]{120,700,260});
         specs.put("recent_limit",new int[]{3,20,10});
         specs.put("recent_double_ms",new int[]{200,700,400});
+        specs.put("auto_launch_kind",new int[]{0,1,0});
         INT_SPECS=Collections.unmodifiableMap(specs);
         Set<String> home=new LinkedHashSet<>(specs.keySet());
-        home.addAll(Arrays.asList("auto_compose_tiles","control_center_enabled","launch_transition_enabled","ambient_enabled","ambient_pure_wallpaper","ambient_weather","weather_enabled","weather_show_icon","weather_show_current","weather_show_range","weather_show_city","weather_icon_colorful","now_playing","recent_enabled","recent_wake","tv_sort","wallpaper_label","wallpaper_id","order_tv","order_inputs","order_favorites","order_other"));
+        home.addAll(Arrays.asList("auto_compose_tiles","control_center_enabled","launch_transition_enabled","auto_launch_id","auto_launch_label","ambient_enabled","ambient_pure_wallpaper","ambient_weather","weather_enabled","weather_show_icon","weather_show_current","weather_show_range","weather_show_city","weather_icon_colorful","now_playing","recent_enabled","recent_wake","tv_sort","wallpaper_label","wallpaper_id","order_tv","order_inputs","order_favorites","order_other"));
         HOME_KEYS=Collections.unmodifiableSet(home);
     }
     static int[] range(String key){
@@ -82,7 +83,8 @@ final class SettingsCatalog {
                 ||key.equals("weather_enabled")||key.equals("weather_show_icon")||key.equals("weather_show_current")
                 ||key.equals("weather_show_range")||key.equals("weather_show_city")||key.equals("weather_icon_colorful")
                 ||key.equals("now_playing")||key.equals("recent_enabled")||key.equals("recent_wake"))return "b";
-        if(key.startsWith("order_")||key.equals("tv_sort")||key.equals("wallpaper_label")||key.equals("wallpaper_id"))return "s";
+        if(key.startsWith("order_")||key.equals("tv_sort")||key.equals("wallpaper_label")||key.equals("wallpaper_id")
+                ||key.equals("auto_launch_id")||key.equals("auto_launch_label"))return "s";
         return "i";
     }
     static boolean imageName(String name){

@@ -247,6 +247,16 @@ final class AppCatalog {
             catalog.addAll(apps.tiles);
             catalog.addAll(inputs.tiles);
             catalog.addAll(others.tiles);
+            AutoLaunchPolicy.Target autoTarget = AutoLaunchPolicy.read(host.preferences);
+            if (!autoTarget.isEmpty() && autoTarget.kind == AutoLaunchPolicy.KIND_APP) {
+                String pkg = AutoLaunchPolicy.packageNameOf(autoTarget.id);
+                try {
+                    pm.getApplicationInfo(pkg, 0);
+                } catch (PackageManager.NameNotFoundException missing) {
+                    AutoLaunchPolicy.clear(host.preferences);
+                    Diagnostics.event("AUTO_LAUNCH_CLEARED_MISSING");
+                } catch (RuntimeException ignored) {}
+            }
             Row favorites = new Row("收藏", "\ue838");
             for (Tile tile : catalog) {
                 tile.label = host.cards.name(tile.id, tile.label);

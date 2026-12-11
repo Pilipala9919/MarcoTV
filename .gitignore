@@ -118,3 +118,5 @@ CLAUDE.md
 !scripts/test_focus_parallax.py
 !scripts/LaunchTransitionChecks.java
 !scripts/test_launch_transition.py
+!scripts/AutoLaunchChecks.java
+!scripts/test_auto_launch.py

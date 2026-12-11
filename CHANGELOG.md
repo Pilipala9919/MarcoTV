@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **开机/唤醒直达（F2）**：
+  - 新增 `AutoLaunchPolicy`，在首页单卡长按菜单增加「设为开机打开 / 取消开机打开」（适用于应用与信号源，全局唯一），并在「设置 → 遥控器与多任务 → 开机/唤醒直达」支持随时查看、切换或取消；同步纳入 `SettingsCatalog` / `BackupStore` 白名单与 `SettingsTaxonomy`。
+  - `BootReceiver` 与唤醒恢复流程在回到 Marco TV 首帧绘制后延迟 1.5 秒拉起目标（期间任意遥控按键即取消以优先响应用户操作），遵循「唤醒后恢复桌面」开关组合逻辑，并在目标应用卸载或缺失时自动清除；新增离线测试 `test_auto_launch.py`。
 - **应用启动转场（M2）**：
   - 新增基于 `MotionSpring` 的 `LaunchTransitionModel`：在首页确认打开应用时，选中磁贴于 180ms 内放大至 1.15 倍并淡出、其余内容同步淡出 30%，随后执行 `startActivity` 并调用 `overridePendingTransition(0, 0)`；返回桌面保持既有 `entrance` 进场动画不变；启动失败时立即恢复原状并保留原有错误提示文案。
   - 在设置（通用与桌面 → 桌面外观）与 Magic Desktop 新增「应用启动转场」开关（`launch_transition_enabled`，默认开），同步纳入 `SettingsCatalog` / `BackupStore` 白名单、`HomeAppearanceCache` 与 `SettingsTaxonomy`，并新增离线测试 `test_launch_transition.py`。

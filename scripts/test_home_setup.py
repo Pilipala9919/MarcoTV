@@ -360,7 +360,7 @@ flow_files=[]
 for rel,content in android_stubs.items():
     p=flow/rel;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(content,encoding='utf8');flow_files.append(p)
 prod_names=[
-    'HomeSetupPolicy.java','OemLauncherExperimentPolicy.java','HomeDeviceGuide.java','HomeShellSetup.java','AotCompiler.java','HomePressTracker.java',
+    'HomeSetupPolicy.java','OemLauncherExperimentPolicy.java','HomeDeviceGuide.java','HomeShellSetup.java','AotCompiler.java','AutoLaunchPolicy.java','HomePressTracker.java',
     'HomeSetup.java','HomeSetupSnapshot.java','SystemIntegration.java','DefaultHomePanel.java',
     'LocalHomeAuthorizer.java','BootReceiver.java','StatusSnapshot.java','TaskBridgeClient.java',
 ]
