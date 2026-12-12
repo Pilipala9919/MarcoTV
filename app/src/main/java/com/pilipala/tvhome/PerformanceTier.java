@@ -38,6 +38,7 @@ final class PerformanceTier {
     /** Device-local preferences for first-launch auto-detection (excluded from BackupStore). */
     static final String AUTO_PREFS_NAME = "performance_tier_auto";
     static final String KEY_AUTO_DETECTED = "detected";
+    static final String KEY_INSTALL_FRESH = "install_fresh";
     static final String KEY_AUTO_TIER = "auto_tier";
     static final String KEY_AUTO_REASON = "auto_reason";
     static final String KEY_AUTO_RENDERER = "gles_renderer";
@@ -228,6 +229,23 @@ final class PerformanceTier {
 
     static boolean isFreshInstall(SharedPreferences homePrefs) {
         return homePrefs == null || homePrefs.getAll().isEmpty();
+    }
+
+    /**
+     * Evaluates and persists whether this installation started as a fresh install at the beginning
+     * of the very first onCreate (before any migration writes to "home"). Subsequent onCreate calls
+     * — including a cold-start watchdog recreate() before the first frame draws — reuse the
+     * persisted flag so fresh installs are never misclassified as upgrade installs.
+     */
+    static boolean resolveAndPersistFreshInstall(SharedPreferences autoPrefs, SharedPreferences homePrefs) {
+        if (autoPrefs != null && autoPrefs.contains(KEY_INSTALL_FRESH)) {
+            return autoPrefs.getBoolean(KEY_INSTALL_FRESH, false);
+        }
+        boolean fresh = isFreshInstall(homePrefs);
+        if (autoPrefs != null) {
+            autoPrefs.edit().putBoolean(KEY_INSTALL_FRESH, fresh).apply();
+        }
+        return fresh;
     }
 
     static boolean shouldRunFirstLaunchDetection(SharedPreferences autoPrefs) {

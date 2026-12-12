@@ -42,14 +42,18 @@ assert 'performance_tier_auto' not in backup_src, 'BackupStore must never includ
 assert 'PerformanceTier.PREF_OVERRIDE' in backup_src, 'BackupStore must skip non-overridden auto value when capturing'
 
 main_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/MainActivity.java').read_text(encoding='utf-8')
-assert 'PerformanceTier.readCachedOrInitialFallback(this, firstInstall)' in main_src, \
-    'MainActivity must preserve Quality-first auto tier on upgrade installs'
-assert 'PerformanceTier.shouldProbeHardwareAutoTier(performanceAutoPrefs(), firstInstall)' in main_src, \
-    'MainActivity must probe GLES only on fresh installs'
+resolve_idx = main_src.index('PerformanceTier.resolveAndPersistFreshInstall(')
+identity_idx = main_src.index('"identity_v06"')
+assert resolve_idx < identity_idx, \
+    'MainActivity must persist fresh-install marker at start of onCreate before writing home preferences'
+assert 'PerformanceTier.readCachedOrInitialFallback(this, freshInstallForPerf)' in main_src, \
+    'MainActivity must preserve Quality-first auto tier on upgrade installs using persisted fresh flag'
+assert 'PerformanceTier.shouldProbeHardwareAutoTier(performanceAutoPrefs(), freshInstallForPerf)' in main_src, \
+    'MainActivity must probe GLES on fresh installs even after cold-start watchdog recreate()'
 on_create_idx = main_src.index('void onCreate(')
 first_frame_idx = main_src.index('void onHomeFirstFrameDrawn()')
 probe_idx = main_src.index('PerformanceTier.probeGlesRenderer()')
-assert probe_idx > first_frame_idx and first_frame_idx > on_create_idx, \
+assert resolve_idx > on_create_idx and probe_idx > first_frame_idx and first_frame_idx > on_create_idx, \
     'MainActivity must defer PerformanceTier.probeGlesRenderer() until after first frame (onHomeFirstFrameDrawn)'
 assert 'PerformanceTier.detectAndPersistFirstLaunch' in main_src, 'MainActivity must persist first-launch auto detection'
 print('PASS performance_tier_source_wiring')

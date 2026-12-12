@@ -126,6 +126,43 @@ public final class PerformanceTierChecks {
                         && PerformanceTier.saveFirstLaunchDetection(autoPrefs, true, 64, 3840, 2160, "Mali-450 MP") == PerformanceTier.TIER_BALANCED
                         && PerformanceTier.readAutoTier(autoPrefs) == PerformanceTier.TIER_BALANCED);
 
+        // 2b. Cold-start watchdog recreate() on fresh install MUST NOT misclassify as upgrade install
+        MemoryPrefs recreateHome = new MemoryPrefs();
+        MemoryPrefs recreateAuto = new MemoryPrefs();
+        // First onCreate: "home" is empty -> marker persists KEY_INSTALL_FRESH=true before migrations write "home"
+        boolean firstOnCreateFresh = PerformanceTier.resolveAndPersistFreshInstall(recreateAuto, recreateHome);
+        recreateHome.edit()
+                .putBoolean("identity_v06", true)
+                .putBoolean("clock_style_v06", true)
+                .putInt("card_radius", 32)
+                .apply();
+        // Watchdog fires recreate() before first frame drawn (KEY_AUTO_DETECTED is still false, "home" is now non-empty!)
+        boolean afterRecreateFresh = PerformanceTier.resolveAndPersistFreshInstall(recreateAuto, recreateHome);
+        boolean stillProbesAfterRecreate = PerformanceTier.shouldProbeHardwareAutoTier(recreateAuto, afterRecreateFresh);
+        int downgradedAfterRecreate = PerformanceTier.saveFirstLaunchDetection(
+                recreateAuto, false, 128, 1920, 1080, "Mali-450 MP");
+        check("watchdog_recreate_on_fresh_install_preserves_fresh_flag_and_completes_gl_downgrade",
+                firstOnCreateFresh
+                        && afterRecreateFresh
+                        && !PerformanceTier.isFreshInstall(recreateHome)
+                        && stillProbesAfterRecreate
+                        && downgradedAfterRecreate == PerformanceTier.TIER_SMOOTH
+                        && PerformanceTier.readAutoTier(recreateAuto) == PerformanceTier.TIER_SMOOTH
+                        && !PerformanceTier.shouldProbeHardwareAutoTier(recreateAuto, afterRecreateFresh));
+
+        // Upgrade install persists KEY_INSTALL_FRESH=false and keeps Quality-first across recreate()
+        MemoryPrefs upgradeHome2 = new MemoryPrefs();
+        upgradeHome2.edit().putInt("card_radius", 32).apply();
+        MemoryPrefs upgradeAuto2 = new MemoryPrefs();
+        boolean upgradeFirst = PerformanceTier.resolveAndPersistFreshInstall(upgradeAuto2, upgradeHome2);
+        boolean upgradeAfterRecreate = PerformanceTier.resolveAndPersistFreshInstall(upgradeAuto2, new MemoryPrefs());
+        check("upgrade_install_persists_false_fresh_flag_and_excludes_from_backup",
+                !upgradeFirst
+                        && !upgradeAfterRecreate
+                        && !PerformanceTier.shouldProbeHardwareAutoTier(upgradeAuto2, upgradeAfterRecreate)
+                        && !SettingsCatalog.allowed("home", PerformanceTier.KEY_INSTALL_FRESH)
+                        && !SettingsCatalog.allowed(PerformanceTier.AUTO_PREFS_NAME, PerformanceTier.KEY_INSTALL_FRESH));
+
         // 3. Manual override takes precedence over auto-detection
         MemoryPrefs homePrefs = new MemoryPrefs();
         check("auto_tier_used_when_no_manual_override",

@@ -208,6 +208,8 @@ public final class MainActivity extends Activity {
         } catch(Exception e){
             Diagnostics.event("RESTORE_ROLLBACK_FAILED");
         }
+        boolean freshInstallForPerf = PerformanceTier.resolveAndPersistFreshInstall(
+                performanceAutoPrefs(), getSharedPreferences("home", MODE_PRIVATE));
         try{
             MenuMigration.apply(this);
         }catch(RuntimeException e){
@@ -258,8 +260,8 @@ public final class MainActivity extends Activity {
         fullscreen();
         wallpaperLibrary = new WallpaperLibrary(this);
         bingWallpapers = new BingWallpaperStore(this);
-        detectedPerformanceTier = PerformanceTier.readCachedOrInitialFallback(this, firstInstall);
-        pendingGlesPerformanceProbe = PerformanceTier.shouldProbeHardwareAutoTier(performanceAutoPrefs(), firstInstall);
+        detectedPerformanceTier = PerformanceTier.readCachedOrInitialFallback(this, freshInstallForPerf);
+        pendingGlesPerformanceProbe = PerformanceTier.shouldProbeHardwareAutoTier(performanceAutoPrefs(), freshInstallForPerf);
         home = new HomeView(this);
         home.setFirstFrameListener(this::onHomeFirstFrameDrawn);
         stage = new DesktopStage(this, home);
