@@ -53,7 +53,7 @@ public final class FolderChecks {
     }
 
     public static void main(String[] args) {
-        // 1. Two-stage dwell (600ms silent) -> merge-ready (800ms progress) state machine
+        // 1. Dwell (600ms silent) -> manual-confirm merge-ready state machine (NEVER auto-merges)
         FolderModel.HoverMergeState hover = new FolderModel.HoverMergeState();
         check("hover_merge_starts_inactive",
                 !hover.isActive() && !hover.isDwelling(1000L) && !hover.isMergeReady(1000L) && hover.progress(1000L) == 0f);
@@ -67,27 +67,38 @@ public final class FolderChecks {
                         && !hover.isMergeReady(1599L)
                         && hover.progress(1000L) == 0f
                         && hover.progress(1599L) == 0f
-                        && !hover.isReadyToMerge(1599L)
-                        && !hover.consumeMerge(1599L));
-        check("hover_merge_enters_merge_ready_at_600ms_with_progress",
+                        && !hover.confirmMerge(1599L)
+                        && !hover.cancelMergeReady(1599L));
+        check("hover_merge_enters_merge_ready_at_600ms_and_never_auto_merges",
                 !hover.isDwelling(1600L)
                         && hover.isMergeReady(1600L)
-                        && Math.abs(hover.progress(1600L) - 0f) < 0.001f
-                        && Math.abs(hover.progress(2000L) - 0.5f) < 0.01f
-                        && !hover.isReadyToMerge(2399L)
-                        && !hover.consumeMerge(2399L));
-        check("hover_merge_triggers_once_after_confirm_window",
-                hover.isReadyToMerge(2400L)
-                        && Math.abs(hover.progress(2400L) - 1f) < 0.001f
-                        && hover.consumeMerge(2400L)
+                        && Math.abs(hover.progress(1600L) - 1f) < 0.001f
+                        // Dwelling indefinitely without pressing OK must NEVER auto-merge or deactivate
+                        && hover.isActive()
+                        && hover.isMergeReady(2400L)
+                        && hover.isMergeReady(10_000L)
+                        && hover.isMergeReady(600_000L)
+                        && Math.abs(hover.progress(600_000L) - 1f) < 0.001f
+                        && hover.targetIndex() == 2);
+        check("hover_merge_triggers_only_on_explicit_confirm_and_once",
+                hover.confirmMerge(600_000L)
                         && !hover.isActive()
-                        && !hover.isMergeReady(2500L)
-                        && !hover.consumeMerge(2500L));
+                        && !hover.isMergeReady(600_001L)
+                        && !hover.confirmMerge(600_001L));
 
         hover.start(1, -1, 3000L);
+        check("back_cancels_merge_ready_only_after_600ms",
+                !hover.cancelMergeReady(3599L)
+                        && hover.isActive()
+                        && hover.cancelMergeReady(3600L)
+                        && !hover.isActive()
+                        && !hover.isMergeReady(5000L)
+                        && !hover.confirmMerge(5000L));
+
+        hover.start(1, -1, 6000L);
         hover.cancel();
-        check("hover_cancel_during_dwell_or_merge_ready_prevents_merge",
-                !hover.isActive() && !hover.isMergeReady(5000L) && !hover.isReadyToMerge(5000L) && !hover.consumeMerge(5000L));
+        check("hover_cancel_during_dwell_prevents_merge_ready",
+                !hover.isActive() && !hover.isMergeReady(10_000L) && !hover.confirmMerge(10_000L));
 
         // 2. Merge eligibility rules
         check("merge_rules_allow_cards_and_adding_to_folder_but_forbid_nesting_or_favorites",

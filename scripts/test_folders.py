@@ -28,11 +28,17 @@ print(result.stdout, end='')
 mover_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/CardMover.java').read_text(encoding='utf-8')
 assert 'FolderModel.MERGE_HOLD_MS' in mover_src, 'CardMover must use 600ms FolderModel.MERGE_HOLD_MS dwell before merge-ready'
 assert 'createFolder(' in mover_src and 'addToFolder(' in mover_src, 'CardMover must persist merged folders into CardStore'
+assert 'mergeTimeout' not in mover_src and 'isReadyToMerge' not in mover_src, \
+    'CardMover must never auto-merge on a timer'
 key_down_block = mover_src[mover_src.index('boolean keyDown('):mover_src.index('boolean swallowKeyUp(')]
 swap_pos = key_down_block.index('Collections.swap(movingRow.tiles, from, to)')
 dwell_pos = key_down_block.index('startDwell(from, dir)')
 assert swap_pos < dwell_pos, 'CardMover.keyDown must immediately swap tiles before starting 600ms dwell timer'
 assert 'cancelHover();' in key_down_block, 'CardMover.keyDown must cancel dwell/merge-ready on subsequent keys'
+assert 'hoverMerge.confirmMerge(' in mover_src and 'confirmMerge(now);' in key_down_block, \
+    'CardMover must merge only on explicit confirm key while merge-ready'
+assert 'hoverMerge.cancelMergeReady(now)' in key_down_block, \
+    'CardMover BACK while merge-ready must cancel merge-ready without abandoning the move'
 
 main_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/MainActivity.java').read_text(encoding='utf-8')
 pause_block = main_src[main_src.index('protected void onPause()'):main_src.index('protected void onStop()')]
@@ -42,6 +48,8 @@ home_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/HomeView.java').read_t
 assert 'drawFolderTileContent(' in home_src, 'HomeView must draw 2x2 thumbnail grid for folder tiles'
 assert 'focusedTileScreenRect()' in home_src, 'HomeView must provide anchor rect for in-place folder overlay'
 assert 'mover.isMergeReady()' in home_src, 'HomeView must show merge progress UI only after entering merge-ready'
+assert '确定合并为文件夹 · 方向键继续移动' in home_src and 'mover.mergeTargetLabel()' in home_src, \
+    'HomeView merge-ready hint must include target card name and manual confirm prompt'
 
 backup_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/BackupStore.java').read_text(encoding='utf-8')
 assert 'validFolderMembers' in backup_src and 'validFolderId' in backup_src, 'BackupStore must validate folder backup payloads'

@@ -665,9 +665,9 @@ final class HomeView extends View {
         if(mover.active()){
             String movingLabel = mover.movingRow.tiles.get(mover.movingRow.selected).label;
             if (mover.isMergeReady() && mover.hoverTargetIndex() >= 0 && mover.hoverTargetIndex() < mover.movingRow.tiles.size()) {
-                setContentDescription("合并预备：即将与" + mover.movingRow.tiles.get(mover.hoverTargetIndex()).label + "合并为文件夹，按确定仅换位，按方向键取消合并");
+                setContentDescription("合并预备：与" + mover.mergeTargetLabel() + "合并，确定合并为文件夹，方向键继续移动，返回取消预备");
             } else {
-                setContentDescription("移动卡片，" + movingLabel + "，左右立即换位，停留 0.6 秒进入合并预备，确定保存，返回取消");
+                setContentDescription("移动卡片，" + movingLabel + "，左右换位，停留 0.6 秒进入合并预备，确定放下，返回取消");
             }
         }
         else if(edgeOpen)setContentDescription("分类操作栏，"+edgeItems[edgeSelected]);
@@ -1068,35 +1068,23 @@ final class HomeView extends View {
             wifiIcon(canvas, Math.round(wifiX), 113, row == -1 && headerMenu.selected() == HomeHeaderMenu.SLOT_WIFI ? topRightActive : muted);
             if (mover.active()) {
                 if (mover.isMergeReady()) {
-                    float mp = clamp01(mover.hoverProgress());
-                    int pct = Math.round(mp * 100f);
-                    String targetName = "";
-                    int tIdx = mover.hoverTargetIndex();
-                    if (mover.movingRow != null && tIdx >= 0 && tIdx < mover.movingRow.tiles.size()) {
-                        targetName = "「" + mover.movingRow.tiles.get(tIdx).label + "」";
-                    }
-                    String moveHint = "正在与" + targetName + "合并文件夹（" + pct + "%） · 确定仅换位 · 方向键取消";
-                    rect.set(450f, 922f, 1470f, 996f);
+                    String rawTarget = mover.mergeTargetLabel();
+                    String clippedTarget = rawTarget.isEmpty() ? "" : "「" + clippedLabel(rawTarget, 260f, 24f) + "」";
+                    String moveHint = (clippedTarget.isEmpty() ? "" : "与" + clippedTarget + "合并 · ")
+                            + "确定合并为文件夹 · 方向键继续移动 · 返回取消预备";
+                    rect.set(340f, 926f, 1580f, 992f);
                     paint.setShader(null);
                     paint.setStyle(Paint.Style.FILL);
                     paint.setColor(DesignTokens.GLASS_FILL);
-                    canvas.drawRoundRect(rect, 37f, 37f, paint);
+                    canvas.drawRoundRect(rect, 33f, 33f, paint);
                     paint.setStyle(Paint.Style.STROKE);
                     paint.setStrokeWidth(2f);
                     paint.setColor(DesignTokens.FOLDER_HOVER_RING);
-                    canvas.drawRoundRect(rect, 37f, 37f, paint);
+                    canvas.drawRoundRect(rect, 33f, 33f, paint);
                     paint.setStyle(Paint.Style.FILL);
-                    shadowText(canvas, moveHint, 960f, 959f, 24f, bold, DesignTokens.TEXT_WHITE, Paint.Align.CENTER, 1f);
-                    rect.set(520f, 974f, 1400f, 984f);
-                    paint.setColor(DesignTokens.FOLDER_HOVER_RING_TRACK);
-                    canvas.drawRoundRect(rect, 5f, 5f, paint);
-                    if (mp > 0.005f) {
-                        rect.set(520f, 974f, 520f + 880f * mp, 984f);
-                        paint.setColor(DesignTokens.FOLDER_HOVER_RING);
-                        canvas.drawRoundRect(rect, 5f, 5f, paint);
-                    }
+                    shadowText(canvas, moveHint, 960f, 967f, 24f, bold, DesignTokens.TEXT_WHITE, Paint.Align.CENTER, 1f);
                 } else {
-                    String moveHint = "左右立即换位  ·  停留 0.6 秒进入合并  ·  确定放下  ·  返回取消";
+                    String moveHint = "左右换位  ·  停留 0.6 秒进入合并预备  ·  确定放下  ·  返回取消";
                     shadowText(canvas, moveHint, 960, 960, 26, bold, desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE, Paint.Align.CENTER, 1f);
                 }
             }
@@ -1716,7 +1704,7 @@ final class HomeView extends View {
         if (raised >= 0) {
             float drawX = raisedX;
             if (rowHovering && raised == hoverMovingIdx && hoverTargetIdx >= 0) {
-                drawX = raisedX + (hoverTargetX - raisedX) * (0.18f + 0.24f * hoverProg);
+                drawX = raisedX + (hoverTargetX - raisedX) * 0.28f;
             }
             drawTile(canvas, rowIndex, raised, r.tiles.get(raised), drawX, y, opacity, labelScale, false, 0f);
         }

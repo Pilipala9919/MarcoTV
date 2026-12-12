@@ -14,8 +14,6 @@ final class FolderModel {
     static final String KEY_PREFIX = "folder:";
     static final String DEFAULT_TITLE = "文件夹";
     static final long MERGE_HOLD_MS = 600L;
-    static final long MERGE_CONFIRM_MS = 800L;
-    static final long MERGE_TOTAL_MS = MERGE_HOLD_MS + MERGE_CONFIRM_MS;
     static final int MAX_FOLDERS = 40;
     static final int MAX_ITEMS_PER_FOLDER = 36;
     static final int MIN_VISIBLE_MEMBERS = 2;
@@ -235,17 +233,19 @@ final class FolderModel {
     }
 
     /**
-     * Deterministic two-stage dwell state machine for folder creation while moving a tile:
+     * Deterministic dwell-to-merge-ready state machine for folder creation while moving a tile:
      * 1. After an immediate swap, dwells silently for MERGE_HOLD_MS (600ms) with no merge visual.
-     * 2. If still stationary with no other key at 600ms, enters merge-ready and runs a clear
-     *    progress countdown for MERGE_CONFIRM_MS (800ms) before triggering the merge.
+     * 2. If still stationary with no other key at 600ms, enters merge-ready and displays the ready
+     *    ring/hint indefinitely without ever auto-merging.
+     * 3. Only an explicit confirm key press executes the merge; direction keys cancel and keep
+     *    moving; BACK cancels merge-ready while staying in move mode.
      */
     static final class HoverMergeState {
         private boolean active;
         private int targetIndex = -1;
         private int direction;
         private long startedAtMs;
-        private boolean consumed;
+        private boolean confirmed;
 
         boolean isActive() {
             return active;
@@ -264,7 +264,7 @@ final class FolderModel {
             this.targetIndex = targetIndex;
             this.direction = direction;
             this.startedAtMs = nowMs;
-            this.consumed = false;
+            this.confirmed = false;
         }
 
         void cancel() {
@@ -272,43 +272,39 @@ final class FolderModel {
             this.targetIndex = -1;
             this.direction = 0;
             this.startedAtMs = 0L;
-            this.consumed = false;
+            this.confirmed = false;
         }
 
         boolean isDwelling(long nowMs) {
-            return active && !consumed && Math.max(0L, nowMs - startedAtMs) < MERGE_HOLD_MS;
+            return active && !confirmed && Math.max(0L, nowMs - startedAtMs) < MERGE_HOLD_MS;
         }
 
         boolean isMergeReady(long nowMs) {
-            return active && !consumed && Math.max(0L, nowMs - startedAtMs) >= MERGE_HOLD_MS;
+            return active && !confirmed && Math.max(0L, nowMs - startedAtMs) >= MERGE_HOLD_MS;
         }
 
         long msUntilMergeReady(long nowMs) {
-            if (!active || consumed) return 0L;
+            if (!active || confirmed) return 0L;
             return Math.max(0L, MERGE_HOLD_MS - Math.max(0L, nowMs - startedAtMs));
         }
 
-        long msUntilMerge(long nowMs) {
-            if (!active || consumed) return 0L;
-            return Math.max(0L, MERGE_TOTAL_MS - Math.max(0L, nowMs - startedAtMs));
-        }
-
-        /** Merge-ready confirmation progress in [0, 1]; stays 0 during the initial 600ms silent dwell. */
+        /** Ring progress in [0, 1]: 0 during silent 600ms dwell, full 1 once merge-ready. */
         float progress(long nowMs) {
-            if (!active || consumed) return 0f;
-            long elapsed = Math.max(0L, nowMs - startedAtMs);
-            if (elapsed < MERGE_HOLD_MS) return 0f;
-            return Math.min(1f, (elapsed - MERGE_HOLD_MS) / (float) MERGE_CONFIRM_MS);
+            return isMergeReady(nowMs) ? 1f : 0f;
         }
 
-        boolean isReadyToMerge(long nowMs) {
-            return active && !consumed && Math.max(0L, nowMs - startedAtMs) >= MERGE_TOTAL_MS;
-        }
-
-        boolean consumeMerge(long nowMs) {
-            if (!isReadyToMerge(nowMs)) return false;
-            consumed = true;
+        /** Never auto-merges: only an explicit user confirm press while merge-ready triggers merge once. */
+        boolean confirmMerge(long nowMs) {
+            if (!isMergeReady(nowMs)) return false;
+            confirmed = true;
             active = false;
+            return true;
+        }
+
+        /** Exits merge-ready on BACK without cancelling the overall card move; returns true if merge-ready was active. */
+        boolean cancelMergeReady(long nowMs) {
+            if (!isMergeReady(nowMs)) return false;
+            cancel();
             return true;
         }
     }

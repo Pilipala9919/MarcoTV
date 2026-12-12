@@ -3,14 +3,15 @@
 package com.pilipala.tvhome;
 
 import android.os.SystemClock;
-import android.view.Choreographer;
 import android.view.KeyEvent;
 import java.util.ArrayList;
 import java.util.Collections;
 
 /**
  * Reorders one home shelf with the remote: direction keys swap tiles immediately, and remaining
- * stationary for 600ms without other keys enters merge-ready with a visible progress countdown.
+ * stationary for 600ms without other keys enters merge-ready (never auto-merging). Only an explicit
+ * confirm key merges with the card just swapped out of the focused slot; direction keys keep moving;
+ * BACK cancels merge-ready while staying in move mode.
  */
 final class CardMover {
     private final MainActivity host;
@@ -20,10 +21,7 @@ final class CardMover {
     private int moveOriginalIndex;
     private boolean swallowMoveKey;
     private final FolderModel.HoverMergeState hoverMerge = new FolderModel.HoverMergeState();
-    private boolean hoverTickScheduled;
     private final Runnable enterMergeReadyTask = this::onDwellElapsed;
-    private final Runnable mergeTimeout = this::checkHoverMerge;
-    private final Choreographer.FrameCallback hoverFrame = this::tickHoverFrame;
 
     CardMover(MainActivity host, HomeView view) {
         this.host = host;
@@ -46,6 +44,13 @@ final class CardMover {
         return isMergeReady() ? hoverMerge.targetIndex() : -1;
     }
 
+    String mergeTargetLabel() {
+        int idx = hoverTargetIndex();
+        if (movingRow == null || idx < 0 || idx >= movingRow.tiles.size()) return "";
+        String label = movingRow.tiles.get(idx).label;
+        return label == null ? "" : label;
+    }
+
     int movingIndex() {
         return movingRow == null ? -1 : movingRow.selected;
     }
@@ -64,7 +69,7 @@ final class CardMover {
         boolean canFolderHere = !"order_favorites".equals(movingRow.orderKey)
                 && !movingRow.tiles.get(movingRow.selected).isFolder();
         host.toast(canFolderHere
-                ? "左右立即换位 · 停留 0.6 秒合并文件夹 · 确定放下 · 返回取消"
+                ? "左右换位 · 停留 0.6 秒进入合并预备 · 确定放下 · 返回取消"
                 : "左右移动 · 确定放下 · 返回取消");
         view.invalidate();
     }
@@ -119,11 +124,6 @@ final class CardMover {
             host.handler.postDelayed(enterMergeReadyTask, Math.max(16L, hoverMerge.msUntilMergeReady(now)));
             return;
         }
-        host.handler.postDelayed(mergeTimeout, Math.max(16L, hoverMerge.msUntilMerge(now)));
-        if (!hoverTickScheduled && view.isAttachedToWindow()) {
-            hoverTickScheduled = true;
-            Choreographer.getInstance().postFrameCallback(hoverFrame);
-        }
         view.describeFocus();
         view.invalidate();
     }
@@ -131,42 +131,13 @@ final class CardMover {
     private void cancelHover() {
         hoverMerge.cancel();
         host.handler.removeCallbacks(enterMergeReadyTask);
-        host.handler.removeCallbacks(mergeTimeout);
-        if (hoverTickScheduled) {
-            Choreographer.getInstance().removeFrameCallback(hoverFrame);
-            hoverTickScheduled = false;
-        }
     }
 
-    private void tickHoverFrame(long frameNanos) {
-        if (!active() || !hoverMerge.isActive() || !view.isAttachedToWindow()) {
-            hoverTickScheduled = false;
-            return;
-        }
-        long now = SystemClock.uptimeMillis();
-        view.invalidate();
-        if (hoverMerge.isReadyToMerge(now)) {
-            hoverTickScheduled = false;
-            checkHoverMerge();
-            return;
-        }
-        Choreographer.getInstance().postFrameCallback(hoverFrame);
-    }
-
-    private void checkHoverMerge() {
+    private void confirmMerge(long nowMs) {
         if (!active() || !hoverMerge.isActive()) return;
-        long now = SystemClock.uptimeMillis();
         int targetIndex = hoverMerge.targetIndex();
-        if (!hoverMerge.consumeMerge(now)) {
-            host.handler.postDelayed(mergeTimeout, Math.max(16L, hoverMerge.msUntilMerge(now)));
-            return;
-        }
-        if (hoverTickScheduled) {
-            Choreographer.getInstance().removeFrameCallback(hoverFrame);
-            hoverTickScheduled = false;
-        }
+        if (!hoverMerge.confirmMerge(nowMs)) return;
         host.handler.removeCallbacks(enterMergeReadyTask);
-        host.handler.removeCallbacks(mergeTimeout);
         Row rowRef = movingRow;
         int from = rowRef.selected;
         if (from < 0 || from >= rowRef.tiles.size() || targetIndex < 0 || targetIndex >= rowRef.tiles.size() || from == targetIndex) {
@@ -236,9 +207,20 @@ final class CardMover {
     /** Handles a key press while moving; the matching key release is swallowed. */
     boolean keyDown(int code) {
         swallowMoveKey = true;
+        long now = SystemClock.uptimeMillis();
         if (code == KeyEvent.KEYCODE_BACK) {
+            if (hoverMerge.cancelMergeReady(now)) {
+                host.handler.removeCallbacks(enterMergeReadyTask);
+                view.describeFocus();
+                view.invalidate();
+                return true;
+            }
             finish(false);
         } else if (HomeView.isConfirmKey(code)) {
+            if (hoverMerge.isMergeReady(now)) {
+                confirmMerge(now);
+                return true;
+            }
             finish(true);
         } else if (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT) {
             cancelHover();
