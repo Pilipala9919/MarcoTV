@@ -218,22 +218,57 @@ public final class ControlCenterChecks {
         check("volume_mute_and_media_keys_pass_through_to_system",
                 allPass && nonePass);
 
-        // Screensaver wake via long-press MENU + opening ControlCenter clears wakingKey/menu/longPressed flags
+        // Screensaver wake: auto-repeats & long-press of the waking key are ignored until key-up clears wakingKey
         ControlCenterModel.HomeKeyWakeState wake = new ControlCenterModel.HomeKeyWakeState();
-        wake.onWakeFromIdle();
+        final int keyMenu = 82; // KEYCODE_MENU
+        final int keyOk = 23;   // KEYCODE_DPAD_CENTER
+        wake.onWakeFromIdle(keyMenu);
+        check("waking_menu_key_ignores_all_repeats_and_long_press_until_release",
+                wake.wakingKey
+                && wake.shouldIgnoreKeyDown(keyMenu, 1)
+                && wake.shouldIgnoreKeyDown(keyMenu, 3)
+                && wake.shouldIgnoreKeyDown(keyMenu, 8)
+                && wake.shouldIgnoreKeyLongPress(keyMenu)
+                && !wake.consumeWakingKeyUp(keyOk)
+                && wake.wakingKey
+                && wake.consumeWakingKeyUp(keyMenu)
+                && !wake.wakingKey
+                && !wake.shouldIgnoreKeyDown(keyMenu, 0)
+                && !wake.shouldIgnoreKeyDown(keyMenu, 3)
+                && !wake.shouldIgnoreKeyLongPress(keyMenu)
+                && !wake.consumeWakingKeyUp(keyMenu));
+
+        wake.onWakeFromIdle(keyOk);
+        check("waking_ok_key_ignores_repeats_so_card_menu_never_opens_before_release",
+                wake.wakingKey
+                && wake.shouldIgnoreKeyDown(keyOk, 1)
+                && wake.shouldIgnoreKeyDown(keyOk, 3)
+                && wake.shouldIgnoreKeyLongPress(keyOk)
+                && wake.consumeWakingKeyUp(keyOk)
+                && !wake.wakingKey
+                && !wake.shouldIgnoreKeyDown(keyOk, 3)
+                && !wake.consumeWakingKeyUp(keyOk));
+
+        wake.onWakeFromIdle(keyMenu);
+        check("fresh_non_repeat_key_down_recovers_if_waking_key_up_was_dropped",
+                !wake.shouldIgnoreKeyDown(keyOk, 0)
+                && !wake.wakingKey
+                && !wake.consumeWakingKeyUp(keyOk));
+
+        wake.onWakeFromIdle(keyMenu);
         wake.menuLongPressed = true;
         wake.menuDownTracking = true;
         wake.longPressed = true;
-        boolean consumedWake = wake.consumeWakingKeyUp();
+        boolean consumedWake = wake.consumeWakingKeyUp(keyMenu);
         check("waking_key_up_clears_menu_and_long_press_flags",
                 consumedWake
                 && !wake.wakingKey
                 && !wake.menuLongPressed
                 && !wake.menuDownTracking
                 && !wake.longPressed
-                && !wake.consumeWakingKeyUp());
+                && !wake.consumeWakingKeyUp(keyMenu));
 
-        wake.onWakeFromIdle();
+        wake.onWakeFromIdle(keyMenu);
         wake.menuLongPressed = true;
         wake.longPressed = true;
         wake.resetForOverlayOrPause();
@@ -242,7 +277,7 @@ public final class ControlCenterChecks {
                 && !wake.longPressed
                 && !wake.menuLongPressed
                 && !wake.menuDownTracking
-                && !wake.consumeWakingKeyUp());
+                && !wake.consumeWakingKeyUp(keyMenu));
 
         // 5. Trigger rules & formatters
         check("invocation_rules_respect_toggle",

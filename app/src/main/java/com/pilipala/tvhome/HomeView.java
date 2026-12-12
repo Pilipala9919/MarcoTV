@@ -2112,8 +2112,11 @@ final class HomeView extends View {
                 || code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_MENU;
         if (!navigation) return super.onKeyDown(code, event);
         if (idleMode) {
-            keyWake.onWakeFromIdle();
+            keyWake.onWakeFromIdle(code);
             setIdle(false);
+            return true;
+        }
+        if (keyWake.shouldIgnoreKeyDown(code, event.getRepeatCount())) {
             return true;
         }
         host.armIdle();
@@ -2274,6 +2277,9 @@ final class HomeView extends View {
     }
 
     @Override public boolean onKeyLongPress(int code, KeyEvent event) {
+        if (keyWake.shouldIgnoreKeyLongPress(code)) {
+            return true;
+        }
         if (code == KeyEvent.KEYCODE_MENU && host.controlCenterEnabled() && !keyWake.menuLongPressed) {
             keyWake.menuLongPressed = true;
             keyWake.menuDownTracking = false;
@@ -2287,7 +2293,7 @@ final class HomeView extends View {
         if(host.recents.visible)return host.recents.key(code,event);
         if (launchTransition.isActive()) return true;
         if(mover.swallowKeyUp())return true;
-        if (keyWake.consumeWakingKeyUp()) {
+        if (keyWake.consumeWakingKeyUp(code)) {
             return true;
         }
         if (code == KeyEvent.KEYCODE_MENU) {

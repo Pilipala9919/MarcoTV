@@ -40,8 +40,12 @@ open_cc = main_src[main_src.index('void openControlCenter()'):main_src.index('vo
 assert 'home.resetKeyTrackingState()' in open_cc, \
     'MainActivity.openControlCenter must reset wakingKey/longPressed/menu flags on HomeView'
 home_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/HomeView.java').read_text(encoding='utf-8')
-assert 'keyWake.onWakeFromIdle()' in home_src and 'keyWake.consumeWakingKeyUp()' in home_src, \
-    'HomeView must clear menu/long-press flags in wakingKey path'
+assert 'keyWake.onWakeFromIdle(code)' in home_src and 'keyWake.consumeWakingKeyUp(code)' in home_src, \
+    'HomeView must record waking keyCode and clear wakingKey on key-up'
+assert 'keyWake.shouldIgnoreKeyDown(code, event.getRepeatCount())' in home_src, \
+    'HomeView.onKeyDown must ignore auto-repeat events of waking key before release'
+assert 'keyWake.shouldIgnoreKeyLongPress(code)' in home_src, \
+    'HomeView.onKeyLongPress must ignore long-press of waking key before release'
 assert 'shouldOpenFromTopBarUp(host.controlCenterEnabled(), row, event.getRepeatCount())' in home_src, \
     'HomeView must pass event.getRepeatCount() so held DPAD_UP auto-repeat does not open ControlCenter'
 print('PASS control_center_source_wiring')

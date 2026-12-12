@@ -51,25 +51,59 @@ final class ControlCenterModel {
     }
 
     /**
-     * Tracks HomeView wake-from-screensaver and long-press flags so waking via a held MENU key
-     * and opening ControlCenter never leaves stale wakingKey/longPressed flags that swallow OK.
+     * Tracks HomeView wake-from-screensaver and long-press flags so the key that wakes screensaver
+     * ignores all auto-repeat/long-press events until released (MENU cannot open ControlCenter,
+     * OK cannot open card menu) and clears wakingKey cleanly on release or overlay open.
      */
     static final class HomeKeyWakeState {
         boolean wakingKey;
+        int wakingKeyCode;
         boolean longPressed;
         boolean menuLongPressed;
         boolean menuDownTracking;
 
         void onWakeFromIdle() {
+            onWakeFromIdle(0);
+        }
+
+        void onWakeFromIdle(int keyCode) {
             wakingKey = true;
+            wakingKeyCode = keyCode;
             longPressed = false;
             menuLongPressed = false;
             menuDownTracking = false;
         }
 
-        boolean consumeWakingKeyUp() {
+        boolean shouldIgnoreKeyDown(int keyCode, int repeatCount) {
             if (!wakingKey) return false;
+            if (repeatCount > 0 && (wakingKeyCode == 0 || wakingKeyCode == keyCode)) {
+                return true;
+            }
+            if (repeatCount == 0) {
+                wakingKey = false;
+                wakingKeyCode = 0;
+                longPressed = false;
+                menuLongPressed = false;
+                menuDownTracking = false;
+            }
+            return false;
+        }
+
+        boolean shouldIgnoreKeyLongPress(int keyCode) {
+            return wakingKey && (wakingKeyCode == 0 || wakingKeyCode == keyCode);
+        }
+
+        boolean consumeWakingKeyUp() {
+            return consumeWakingKeyUp(0);
+        }
+
+        boolean consumeWakingKeyUp(int keyCode) {
+            if (!wakingKey) return false;
+            if (wakingKeyCode != 0 && keyCode != 0 && wakingKeyCode != keyCode) {
+                return false;
+            }
             wakingKey = false;
+            wakingKeyCode = 0;
             longPressed = false;
             menuLongPressed = false;
             menuDownTracking = false;
@@ -78,6 +112,7 @@ final class ControlCenterModel {
 
         void resetForOverlayOrPause() {
             wakingKey = false;
+            wakingKeyCode = 0;
             longPressed = false;
             menuLongPressed = false;
             menuDownTracking = false;
