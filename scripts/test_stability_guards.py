@@ -38,6 +38,8 @@ assert 'StabilityGuards.FIRST_FRAME_TIMEOUT_MS' in main_src and 'recreate();' in
     'MainActivity must schedule 5s first-frame timeout with once-per-boot recreate'
 assert 'Diagnostics.event(StabilityGuards.DIAG_COLD_START_FIRST_FRAME_TIMEOUT)' in main_src, \
     'MainActivity must log diagnostic event on first-frame timeout'
+assert 'pm.isInteractive()' in main_src and 'firstFrameGuard.shouldArmWatchdog(isScreenInteractive())' in main_src, \
+    'MainActivity watchdog must check PowerManager.isInteractive() before arming and recreating'
 assert 'firstFrameNotified' in home_src and 'firstFrameListener' in home_src, \
     'HomeView.onDraw must notify first-frame completion'
 print('PASS cold_start_first_frame_watchdog_wiring')

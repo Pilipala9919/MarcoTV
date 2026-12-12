@@ -52,9 +52,18 @@ public final class StabilityGuardsChecks {
 
         StabilityGuards.FirstFrameGuard bgGuard = new StabilityGuards.FirstFrameGuard();
         check("background_finishing_or_destroyed_never_recreates",
-                bgGuard.evaluateTimeout(false, false, false, "bc:14", "") == StabilityGuards.TimeoutAction.NONE
-                        && bgGuard.evaluateTimeout(true, true, false, "bc:14", "") == StabilityGuards.TimeoutAction.NONE
-                        && bgGuard.evaluateTimeout(true, false, true, "bc:14", "") == StabilityGuards.TimeoutAction.NONE);
+                bgGuard.evaluateTimeout(false, true, false, false, "bc:14", "") == StabilityGuards.TimeoutAction.NONE
+                        && bgGuard.evaluateTimeout(true, true, true, false, "bc:14", "") == StabilityGuards.TimeoutAction.NONE
+                        && bgGuard.evaluateTimeout(true, true, false, true, "bc:14", "") == StabilityGuards.TimeoutAction.NONE);
+
+        StabilityGuards.FirstFrameGuard sleepGuard = new StabilityGuards.FirstFrameGuard();
+        check("non_interactive_screen_off_does_not_arm_or_recreate_or_consume_guard",
+                !sleepGuard.shouldArmWatchdog(false)
+                        && sleepGuard.shouldArmWatchdog(true)
+                        && sleepGuard.evaluateTimeout(true, false, false, false, "bc:15", "") == StabilityGuards.TimeoutAction.NONE
+                        // Still armed & active once screen becomes interactive later
+                        && sleepGuard.shouldArmWatchdog(true)
+                        && sleepGuard.evaluateTimeout(true, true, false, false, "bc:15", "") == StabilityGuards.TimeoutAction.LOG_AND_RECREATE);
 
         StabilityGuards.FirstFrameGuard blankBoot1 = new StabilityGuards.FirstFrameGuard();
         StabilityGuards.FirstFrameGuard blankBoot2 = new StabilityGuards.FirstFrameGuard();

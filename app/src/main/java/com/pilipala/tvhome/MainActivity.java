@@ -441,6 +441,7 @@ public final class MainActivity extends Activity {
             if (foreground) {
                 fullscreen();
                 syncLiveWallpaper();
+                if (firstFrameWatchdog == null) armFirstFrameWatchdog();
             }
         }
     }
@@ -615,16 +616,26 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private boolean isScreenInteractive() {
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        if (pm == null) return true;
+        try {
+            return pm.isInteractive();
+        } catch (RuntimeException ignored) {
+            return true;
+        }
+    }
+
     private void armFirstFrameWatchdog() {
         cancelFirstFrameWatchdog();
-        if (firstFrameGuard.isFirstFrameDrawn()) return;
+        if (!firstFrameGuard.shouldArmWatchdog(isScreenInteractive())) return;
         firstFrameWatchdog = () -> {
             firstFrameWatchdog = null;
             SharedPreferences guardPrefs = getSharedPreferences(StabilityGuards.PREFS_NAME, MODE_PRIVATE);
             String bootKey = HomeSetup.currentBootRoundKey(this);
             String lastBoot = guardPrefs.getString(StabilityGuards.KEY_LAST_RECREATE_BOOT, "");
             StabilityGuards.TimeoutAction action = firstFrameGuard.evaluateTimeout(
-                    foreground, isFinishing(), isDestroyed(), bootKey, lastBoot);
+                    foreground, isScreenInteractive(), isFinishing(), isDestroyed(), bootKey, lastBoot);
             if (action == StabilityGuards.TimeoutAction.NONE) return;
             Diagnostics.event(StabilityGuards.DIAG_COLD_START_FIRST_FRAME_TIMEOUT);
             if (action == StabilityGuards.TimeoutAction.LOG_AND_RECREATE) {

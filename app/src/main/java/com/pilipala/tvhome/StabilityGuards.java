@@ -45,9 +45,13 @@ final class StabilityGuards {
             return firstFrameDrawn;
         }
 
-        TimeoutAction evaluateTimeout(boolean foreground, boolean finishing, boolean destroyed,
+        boolean shouldArmWatchdog(boolean interactive) {
+            return !firstFrameDrawn && !timeoutHandled && interactive;
+        }
+
+        TimeoutAction evaluateTimeout(boolean foreground, boolean interactive, boolean finishing, boolean destroyed,
                                       String currentBootKey, String lastRecreateBootKey) {
-            if (firstFrameDrawn || timeoutHandled || !foreground || finishing || destroyed) {
+            if (firstFrameDrawn || timeoutHandled || !foreground || !interactive || finishing || destroyed) {
                 return TimeoutAction.NONE;
             }
             timeoutHandled = true;
@@ -57,6 +61,11 @@ final class StabilityGuards {
                 return TimeoutAction.LOG_ONLY;
             }
             return TimeoutAction.LOG_AND_RECREATE;
+        }
+
+        TimeoutAction evaluateTimeout(boolean foreground, boolean finishing, boolean destroyed,
+                                      String currentBootKey, String lastRecreateBootKey) {
+            return evaluateTimeout(foreground, true, finishing, destroyed, currentBootKey, lastRecreateBootKey);
         }
     }
 
