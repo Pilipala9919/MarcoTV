@@ -109,12 +109,20 @@ public final class MarcoDreamService extends DreamService {
         ValueAnimator animator;
 
         private final ArrayList<String> photoUris = new ArrayList<>();
+        private final PhotoSlideshowPolicy.SlideDecodeState slideDecode = new PhotoSlideshowPolicy.SlideDecodeState();
         private boolean slideshowActive;
+        private int slideshowGen;
         private long slideshowStartMs;
-        private int loadedCurrentIdx = -1;
-        private int loadingCurrentIdx = -1;
         private Bitmap slideCurrent;
         private Bitmap slidePrevious;
+        private float slideLastScale = PhotoSlideshowPolicy.SCALE_MIN;
+        private float slideLastPanX;
+        private float slideLastPanY;
+        private float slidePrevScale = PhotoSlideshowPolicy.SCALE_MIN;
+        private float slidePrevPanX;
+        private float slidePrevPanY;
+        private boolean hasLastTransform;
+        private long slideSwappedCycle = -1L;
         private PhotoSlideshowPolicy.Frame currentFrame = PhotoSlideshowPolicy.evaluate(0L, 0);
         private final Choreographer.FrameCallback kenBurnsTick = this::onKenBurnsFrame;
 
@@ -126,8 +134,9 @@ public final class MarcoDreamService extends DreamService {
         void setPhotoUris(List<String> uris) {
             photoUris.clear();
             if (uris != null) photoUris.addAll(uris);
+            slideDecode.reset(photoUris.size());
             if (slideshowActive && !photoUris.isEmpty()) {
-                ensureSlideLoaded(0);
+                ensureSlideLoaded(0, 0L);
             }
         }
 
@@ -142,8 +151,12 @@ public final class MarcoDreamService extends DreamService {
             if (PhotoSlideshowPolicy.clampSource(prefs.getInt(PhotoSlideshowPolicy.PREF_AMBIENT_SOURCE, 0))
                     == PhotoSlideshowPolicy.SOURCE_PHOTO_KEN_BURNS) {
                 slideshowActive = true;
+                slideshowGen++;
                 slideshowStartMs = SystemClock.uptimeMillis();
-                if (!photoUris.isEmpty()) ensureSlideLoaded(0);
+                hasLastTransform = false;
+                slideSwappedCycle = -1L;
+                slideDecode.reset(photoUris.size());
+                if (!photoUris.isEmpty()) ensureSlideLoaded(0, 0L);
                 Choreographer.getInstance().postFrameCallback(kenBurnsTick);
             }
         }
@@ -151,6 +164,8 @@ public final class MarcoDreamService extends DreamService {
         void stop() {
             if (animator != null) animator.cancel();
             slideshowActive = false;
+            slideshowGen++;
+            slideDecode.reset(photoUris.size());
             Choreographer.getInstance().removeFrameCallback(kenBurnsTick);
         }
 
@@ -159,38 +174,66 @@ public final class MarcoDreamService extends DreamService {
             if (!photoUris.isEmpty()) {
                 long elapsed = SystemClock.uptimeMillis() - slideshowStartMs;
                 currentFrame = PhotoSlideshowPolicy.evaluate(elapsed, photoUris.size());
-                ensureSlideLoaded(currentFrame.currentIndex);
+                ensureSlideLoaded(currentFrame.currentIndex, currentFrame.cycleIndex);
                 invalidate();
             }
             Choreographer.getInstance().postFrameCallback(kenBurnsTick);
         }
 
-        private void ensureSlideLoaded(int index) {
+        private void ensureSlideLoaded(int desiredIndex, long cycleIndex) {
+            if (photoUris.isEmpty()) return;
+            final int index = slideDecode.beginLoad(desiredIndex, SystemClock.uptimeMillis());
             if (index < 0 || index >= photoUris.size()) return;
-            if (index == loadedCurrentIdx || index == loadingCurrentIdx) return;
-            loadingCurrentIdx = index;
+            final int gen = slideshowGen;
             final String spec = photoUris.get(index);
-            loader.execute(() -> {
-                Bitmap decoded = spec.startsWith("builtin:")
-                        ? WallpaperSource.load(MarcoDreamService.this, "", Integer.parseInt(spec.substring(8)))
-                        : WallpaperSource.load(MarcoDreamService.this, spec, 0);
-                handler.post(() -> {
-                    if (!slideshowActive || view != this) {
-                        if (decoded != null && !decoded.isRecycled()) decoded.recycle();
+            try {
+                loader.execute(() -> {
+                    if (!slideshowActive || gen != slideshowGen) {
+                        handler.post(() -> slideDecode.onTaskDiscarded(index));
                         return;
                     }
-                    if (loadingCurrentIdx == index) loadingCurrentIdx = -1;
-                    if (decoded != null) {
-                        if (slidePrevious != null && slidePrevious != slideCurrent && !slidePrevious.isRecycled()) {
-                            slidePrevious.recycle();
-                        }
-                        slidePrevious = slideCurrent;
-                        slideCurrent = decoded;
-                        loadedCurrentIdx = index;
-                        invalidate();
+                    Bitmap decoded = null;
+                    try {
+                        decoded = spec.startsWith("builtin:")
+                                ? WallpaperSource.load(MarcoDreamService.this, "", Integer.parseInt(spec.substring(8)))
+                                : WallpaperSource.load(MarcoDreamService.this, spec, 0);
+                    } catch (Throwable ignored) {
+                        decoded = null;
                     }
+                    final Bitmap result = decoded;
+                    handler.post(() -> {
+                        if (!slideshowActive || view != this || gen != slideshowGen) {
+                            if (result != null && !result.isRecycled()) result.recycle();
+                            slideDecode.onTaskDiscarded(index);
+                            return;
+                        }
+                        if (result != null) {
+                            slideDecode.onLoadSuccess(index);
+                            if (slidePrevious != null && slidePrevious != slideCurrent && !slidePrevious.isRecycled()) {
+                                slidePrevious.recycle();
+                            }
+                            if (hasLastTransform) {
+                                slidePrevScale = slideLastScale;
+                                slidePrevPanX = slideLastPanX;
+                                slidePrevPanY = slideLastPanY;
+                            } else {
+                                slidePrevScale = currentFrame.prevScale;
+                                slidePrevPanX = currentFrame.prevPanXFraction;
+                                slidePrevPanY = currentFrame.prevPanYFraction;
+                            }
+                            slidePrevious = slideCurrent;
+                            slideCurrent = result;
+                            slideSwappedCycle = cycleIndex;
+                            invalidate();
+                        } else {
+                            slideDecode.onLoadFailure(index, SystemClock.uptimeMillis());
+                            ensureSlideLoaded(desiredIndex, cycleIndex);
+                        }
+                    });
                 });
-            });
+            } catch (RejectedExecutionException rejected) {
+                slideDecode.onTaskDiscarded(index);
+            }
         }
 
         void release() {
@@ -202,6 +245,8 @@ public final class MarcoDreamService extends DreamService {
             if (slidePrevious != null && slidePrevious != slideCurrent && !slidePrevious.isRecycled()) slidePrevious.recycle();
             slideCurrent = null;
             slidePrevious = null;
+            hasLastTransform = false;
+            slideSwappedCycle = -1L;
         }
 
         private void drawScaled(Canvas c, Bitmap bmp, float zoom, float panXFrac, float panYFrac, int alpha) {
@@ -224,12 +269,26 @@ public final class MarcoDreamService extends DreamService {
             c.drawColor(Color.BLACK);
             float scale = Math.min(getWidth() / 1920f, getHeight() / 1080f);
             if (slideshowActive && slideCurrent != null && !slideCurrent.isRecycled()) {
-                if (slidePrevious != null && !slidePrevious.isRecycled() && currentFrame.crossfadeAlpha < 0.995f) {
-                    drawScaled(c, slidePrevious, 1.04f, 0f, 0f, 255);
-                    drawScaled(c, slideCurrent, currentFrame.scale, currentFrame.panXFraction, currentFrame.panYFraction,
-                            Math.round(255f * currentFrame.crossfadeAlpha));
+                int targetIdx = slideDecode.resolveTargetIndex(currentFrame.currentIndex, SystemClock.uptimeMillis());
+                if (targetIdx >= 0 && targetIdx == slideDecode.loadedIndex()) {
+                    slideLastScale = currentFrame.scale;
+                    slideLastPanX = currentFrame.panXFraction;
+                    slideLastPanY = currentFrame.panYFraction;
+                    hasLastTransform = true;
+                    if (slidePrevious != null && !slidePrevious.isRecycled()
+                            && slideSwappedCycle == currentFrame.cycleIndex
+                            && currentFrame.crossfadeAlpha < 0.995f) {
+                        drawScaled(c, slidePrevious, slidePrevScale, slidePrevPanX, slidePrevPanY, 255);
+                        drawScaled(c, slideCurrent, currentFrame.scale, currentFrame.panXFraction, currentFrame.panYFraction,
+                                Math.round(255f * currentFrame.crossfadeAlpha));
+                    } else {
+                        drawScaled(c, slideCurrent, currentFrame.scale, currentFrame.panXFraction, currentFrame.panYFraction, 255);
+                    }
                 } else {
-                    drawScaled(c, slideCurrent, currentFrame.scale, currentFrame.panXFraction, currentFrame.panYFraction, 255);
+                    float holdScale = hasLastTransform ? slideLastScale : currentFrame.prevScale;
+                    float holdPanX = hasLastTransform ? slideLastPanX : currentFrame.prevPanXFraction;
+                    float holdPanY = hasLastTransform ? slideLastPanY : currentFrame.prevPanYFraction;
+                    drawScaled(c, slideCurrent, holdScale, holdPanX, holdPanY, 255);
                 }
             } else if (wallpaper != null && !wallpaper.isRecycled()) {
                 drawScaled(c, wallpaper, 1f, 0f, 0f, 255);

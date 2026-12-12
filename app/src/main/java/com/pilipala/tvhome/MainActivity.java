@@ -114,6 +114,11 @@ public final class MainActivity extends Activity {
     final ExecutorService loader = Executors.newSingleThreadExecutor();
     final LatestTaskQueue appReads=new LatestTaskQueue("Marco-apps");
     final LatestTaskQueue wallpaperReads=new LatestTaskQueue("Marco-wallpaper");
+    final ExecutorService slideshowReads=Executors.newSingleThreadExecutor(r->{
+        Thread t=new Thread(r,"Marco-slideshow");
+        t.setDaemon(true);
+        return t;
+    });
     final LatestTaskQueue taskReads=new LatestTaskQueue("Marco-tasks");
     final LatestTaskQueue taskImages=new LatestTaskQueue("Marco-task-images");
     final ExecutorService taskCommands=Executors.newSingleThreadExecutor();
@@ -499,6 +504,7 @@ public final class MainActivity extends Activity {
         if(recents!=null&&home!=null)recents.close();
         appReads.close();
         wallpaperReads.close();
+        slideshowReads.shutdownNow();
         taskReads.close();
         taskImages.close();
         taskCommands.shutdownNow();

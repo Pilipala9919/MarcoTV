@@ -107,12 +107,22 @@ final class HomeView extends View {
     private boolean motionScheduled;
     private long lastFrameNanos;
     private final ArrayList<String> slideshowPhotos = new ArrayList<>();
+    private final PhotoSlideshowPolicy.SlideDecodeState slideshowDecode = new PhotoSlideshowPolicy.SlideDecodeState();
     private boolean slideshowRunning;
+    private int slideshowGeneration;
     private long slideshowStartMs;
     private int slideshowLoadedIdx = -1;
     private int slideshowLoadingIdx = -1;
     private Bitmap slideshowCurrent;
     private Bitmap slideshowPrevious;
+    private float slideshowLastScale = PhotoSlideshowPolicy.SCALE_MIN;
+    private float slideshowLastPanX;
+    private float slideshowLastPanY;
+    private float slideshowPrevScale = PhotoSlideshowPolicy.SCALE_MIN;
+    private float slideshowPrevPanX;
+    private float slideshowPrevPanY;
+    private boolean slideshowHasLastTransform;
+    private long slideshowSwappedCycle = -1L;
     private final Choreographer.FrameCallback slideshowFrame = this::advanceSlideshow;
     private float scale = 1, offsetY;
     private float radius = 70, focusScale = .24f;
@@ -157,37 +167,53 @@ final class HomeView extends View {
         }
         if (slideshowRunning) return;
         slideshowRunning = true;
+        final int gen = ++slideshowGeneration;
         slideshowStartMs = android.os.SystemClock.uptimeMillis();
         slideshowLoadedIdx = -1;
         slideshowLoadingIdx = -1;
+        slideshowHasLastTransform = false;
+        slideshowSwappedCycle = -1L;
         slideshowPhotos.clear();
-        host.wallpaperReads.execute(() -> {
-            ArrayList<String> uris = new ArrayList<>();
-            if (host.wallpaperLibrary != null) {
-                for (WallpaperLibrary.Entry entry : host.wallpaperLibrary.list()) {
-                    if (!entry.video) {
-                        java.io.File f = host.wallpaperLibrary.mediaFile(entry);
-                        if (f.isFile()) uris.add(android.net.Uri.fromFile(f).toString());
+        slideshowDecode.reset(0);
+        try {
+            host.slideshowReads.execute(() -> {
+                if (!slideshowRunning || gen != slideshowGeneration || host.isDestroyed()) return;
+                ArrayList<String> uris = new ArrayList<>();
+                if (host.wallpaperLibrary != null) {
+                    for (WallpaperLibrary.Entry entry : host.wallpaperLibrary.list()) {
+                        if (!entry.video) {
+                            java.io.File f = host.wallpaperLibrary.mediaFile(entry);
+                            if (f.isFile()) uris.add(android.net.Uri.fromFile(f).toString());
+                        }
                     }
                 }
-            }
-            if (uris.isEmpty()) {
-                for (int i = 0; i < WallpaperSource.ASSETS.length; i++) {
-                    uris.add("builtin:" + i);
+                if (uris.isEmpty()) {
+                    for (int i = 0; i < WallpaperSource.ASSETS.length; i++) {
+                        uris.add("builtin:" + i);
+                    }
                 }
-            }
-            host.handler.post(() -> {
-                if (!slideshowRunning || host.isDestroyed()) return;
-                slideshowPhotos.clear();
-                slideshowPhotos.addAll(uris);
-                loadSlideAt(0);
+                host.handler.post(() -> {
+                    if (!slideshowRunning || gen != slideshowGeneration || host.isDestroyed()) return;
+                    slideshowPhotos.clear();
+                    slideshowPhotos.addAll(uris);
+                    slideshowDecode.reset(slideshowPhotos.size());
+                    slideshowLoadingIdx = slideshowDecode.loadingIndex();
+                    loadSlideAt(0, 0L);
+                });
             });
-        });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            slideshowRunning = false;
+            slideshowLoadingIdx = -1;
+            return;
+        }
         Choreographer.getInstance().postFrameCallback(slideshowFrame);
     }
 
     private void stopPhotoSlideshow(boolean releaseBitmaps) {
         slideshowRunning = false;
+        slideshowGeneration++;
+        slideshowDecode.reset(0);
+        slideshowLoadingIdx = -1;
         Choreographer.getInstance().removeFrameCallback(slideshowFrame);
         if (wallpaperLayer != null && releaseBitmaps) {
             wallpaperLayer.clearKenBurns();
@@ -200,7 +226,8 @@ final class HomeView extends View {
             slideshowCurrent = null;
             slideshowPrevious = null;
             slideshowLoadedIdx = -1;
-            slideshowLoadingIdx = -1;
+            slideshowHasLastTransform = false;
+            slideshowSwappedCycle = -1L;
         }
     }
 
@@ -212,42 +239,98 @@ final class HomeView extends View {
             return;
         }
         if (!slideshowPhotos.isEmpty() && wallpaperLayer != null) {
-            long elapsed = android.os.SystemClock.uptimeMillis() - slideshowStartMs;
+            long now = android.os.SystemClock.uptimeMillis();
+            long elapsed = now - slideshowStartMs;
             PhotoSlideshowPolicy.Frame f = PhotoSlideshowPolicy.evaluate(elapsed, slideshowPhotos.size());
-            loadSlideAt(f.currentIndex);
+            loadSlideAt(f.currentIndex, f.cycleIndex);
             if (slideshowCurrent != null && !slideshowCurrent.isRecycled()) {
-                wallpaperLayer.setKenBurnsFrame(slideshowCurrent, slideshowPrevious, f.crossfadeAlpha,
-                        f.scale, f.panXFraction, f.panYFraction, ambientProgress);
+                int targetIdx = slideshowDecode.resolveTargetIndex(f.currentIndex, now);
+                if (targetIdx >= 0 && targetIdx == slideshowDecode.loadedIndex()) {
+                    slideshowLastScale = f.scale;
+                    slideshowLastPanX = f.panXFraction;
+                    slideshowLastPanY = f.panYFraction;
+                    slideshowHasLastTransform = true;
+                    boolean showCrossfade = slideshowPrevious != null && !slideshowPrevious.isRecycled()
+                            && slideshowSwappedCycle == f.cycleIndex && f.crossfadeAlpha < 0.995f;
+                    wallpaperLayer.setKenBurnsFrame(slideshowCurrent,
+                            showCrossfade ? slideshowPrevious : null,
+                            showCrossfade ? f.crossfadeAlpha : 1f,
+                            f.scale, f.panXFraction, f.panYFraction,
+                            slideshowPrevScale, slideshowPrevPanX, slideshowPrevPanY,
+                            ambientProgress);
+                } else {
+                    // Hold current photo smoothly at its last transform while the next slide decodes.
+                    float holdScale = slideshowHasLastTransform ? slideshowLastScale : f.prevScale;
+                    float holdPanX = slideshowHasLastTransform ? slideshowLastPanX : f.prevPanXFraction;
+                    float holdPanY = slideshowHasLastTransform ? slideshowLastPanY : f.prevPanYFraction;
+                    wallpaperLayer.setKenBurnsFrame(slideshowCurrent, null, 1f,
+                            holdScale, holdPanX, holdPanY,
+                            holdScale, holdPanX, holdPanY, ambientProgress);
+                }
             }
         }
         Choreographer.getInstance().postFrameCallback(slideshowFrame);
     }
 
-    private void loadSlideAt(int index) {
+    private void loadSlideAt(int desiredIndex, long cycleIndex) {
+        if (slideshowPhotos.isEmpty()) return;
+        long now = android.os.SystemClock.uptimeMillis();
+        final int index = slideshowDecode.beginLoad(desiredIndex, now);
         if (index < 0 || index >= slideshowPhotos.size()) return;
-        if (index == slideshowLoadedIdx || index == slideshowLoadingIdx) return;
         slideshowLoadingIdx = index;
+        final int gen = slideshowGeneration;
         final String spec = slideshowPhotos.get(index);
-        host.wallpaperReads.execute(() -> {
-            Bitmap decoded = spec.startsWith("builtin:")
-                    ? WallpaperSource.load(host, "", Integer.parseInt(spec.substring(8)))
-                    : WallpaperSource.load(host, spec, 0);
-            host.handler.post(() -> {
-                if (!slideshowRunning || host.isDestroyed()) {
-                    if (decoded != null && !decoded.isRecycled()) decoded.recycle();
+        try {
+            host.slideshowReads.execute(() -> {
+                if (!slideshowRunning || gen != slideshowGeneration || host.isDestroyed()) {
+                    host.handler.post(() -> {
+                        slideshowDecode.onTaskDiscarded(index);
+                        if (slideshowLoadingIdx == index) slideshowLoadingIdx = -1;
+                    });
                     return;
                 }
-                if (slideshowLoadingIdx == index) slideshowLoadingIdx = -1;
-                if (decoded != null) {
-                    if (slideshowPrevious != null && slideshowPrevious != slideshowCurrent && !slideshowPrevious.isRecycled()) {
-                        slideshowPrevious.recycle();
-                    }
-                    slideshowPrevious = slideshowCurrent;
-                    slideshowCurrent = decoded;
-                    slideshowLoadedIdx = index;
+                Bitmap decoded = null;
+                try {
+                    decoded = spec.startsWith("builtin:")
+                            ? WallpaperSource.load(host, "", Integer.parseInt(spec.substring(8)))
+                            : WallpaperSource.load(host, spec, 0);
+                } catch (Throwable ignored) {
+                    decoded = null;
                 }
+                final Bitmap result = decoded;
+                host.handler.post(() -> {
+                    if (!slideshowRunning || gen != slideshowGeneration || host.isDestroyed()) {
+                        if (result != null && !result.isRecycled()) result.recycle();
+                        slideshowDecode.onTaskDiscarded(index);
+                        if (slideshowLoadingIdx == index) slideshowLoadingIdx = -1;
+                        return;
+                    }
+                    if (result != null) {
+                        slideshowDecode.onLoadSuccess(index);
+                        slideshowLoadingIdx = slideshowDecode.loadingIndex();
+                        if (slideshowPrevious != null && slideshowPrevious != slideshowCurrent && !slideshowPrevious.isRecycled()) {
+                            slideshowPrevious.recycle();
+                        }
+                        if (slideshowHasLastTransform) {
+                            slideshowPrevScale = slideshowLastScale;
+                            slideshowPrevPanX = slideshowLastPanX;
+                            slideshowPrevPanY = slideshowLastPanY;
+                        }
+                        slideshowPrevious = slideshowCurrent;
+                        slideshowCurrent = result;
+                        slideshowLoadedIdx = index;
+                        slideshowSwappedCycle = cycleIndex;
+                    } else {
+                        slideshowDecode.onLoadFailure(index, android.os.SystemClock.uptimeMillis());
+                        slideshowLoadingIdx = slideshowDecode.loadingIndex();
+                        loadSlideAt(desiredIndex, cycleIndex);
+                    }
+                });
             });
-        });
+        } catch (java.util.concurrent.RejectedExecutionException rejected) {
+            slideshowDecode.onTaskDiscarded(index);
+            if (slideshowLoadingIdx == index) slideshowLoadingIdx = -1;
+        }
     }
     private final Paint surfacePaint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.DITHER_FLAG);
     private final Paint shadowPaint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG|Paint.DITHER_FLAG);

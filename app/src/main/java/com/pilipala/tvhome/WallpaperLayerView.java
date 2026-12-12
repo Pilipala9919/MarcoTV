@@ -58,6 +58,9 @@ final class WallpaperLayerView extends View {
     private float kenBurnsScale = 1f;
     private float kenBurnsPanX;
     private float kenBurnsPanY;
+    private float kenBurnsPrevScale = 1f;
+    private float kenBurnsPrevPanX;
+    private float kenBurnsPrevPanY;
     private float kenBurnsVisibility;
 
     WallpaperLayerView(Context context) {
@@ -79,13 +82,18 @@ final class WallpaperLayerView extends View {
     }
 
     void setKenBurnsFrame(Bitmap current, Bitmap previous, float crossfadeAlpha,
-                          float scale, float panXFraction, float panYFraction, float visibility) {
+                          float scale, float panXFraction, float panYFraction,
+                          float prevScale, float prevPanXFraction, float prevPanYFraction,
+                          float visibility) {
         kenBurnsCurrent = current;
         kenBurnsPrevious = previous;
         kenBurnsCrossfade = Math.max(0f, Math.min(1f, crossfadeAlpha));
         kenBurnsScale = Math.max(1.0f, Math.min(1.08f, scale));
         kenBurnsPanX = panXFraction;
         kenBurnsPanY = panYFraction;
+        kenBurnsPrevScale = Math.max(1.0f, Math.min(1.08f, prevScale));
+        kenBurnsPrevPanX = prevPanXFraction;
+        kenBurnsPrevPanY = prevPanYFraction;
         kenBurnsVisibility = Math.max(0f, Math.min(1f, visibility));
         invalidate();
     }
@@ -98,6 +106,9 @@ final class WallpaperLayerView extends View {
         kenBurnsScale = 1f;
         kenBurnsPanX = 0f;
         kenBurnsPanY = 0f;
+        kenBurnsPrevScale = 1f;
+        kenBurnsPrevPanX = 0f;
+        kenBurnsPrevPanY = 0f;
         kenBurnsVisibility = 0f;
         if (had) invalidate();
     }
@@ -154,7 +165,8 @@ final class WallpaperLayerView extends View {
         if (kenBurnsVisibility > 0.005f && kenBurnsCurrent != null && !kenBurnsCurrent.isRecycled()) {
             int visAlpha = Math.round(255f * kenBurnsVisibility);
             if (kenBurnsPrevious != null && !kenBurnsPrevious.isRecycled() && kenBurnsCrossfade < 0.995f) {
-                drawKenBurnsBitmap(canvas, kenBurnsPrevious, width, height, 1.04f, 0f, 0f, visAlpha);
+                drawKenBurnsBitmap(canvas, kenBurnsPrevious, width, height,
+                        kenBurnsPrevScale, kenBurnsPrevPanX, kenBurnsPrevPanY, visAlpha);
                 int curAlpha = Math.round(visAlpha * kenBurnsCrossfade);
                 drawKenBurnsBitmap(canvas, kenBurnsCurrent, width, height, kenBurnsScale, kenBurnsPanX, kenBurnsPanY, curAlpha);
             } else {

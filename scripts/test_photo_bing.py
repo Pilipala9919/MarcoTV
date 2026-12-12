@@ -44,6 +44,23 @@ for token in ['必应每日一图', 'bing.com', 'HTTPS', '每天最多', '保留
 
 home_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/HomeView.java').read_text(encoding='utf-8')
 assert 'PhotoSlideshowPolicy.evaluate' in home_src, 'HomeView must drive Ken Burns photo slideshow in idle screensaver'
+assert 'host.slideshowReads.execute' in home_src, 'HomeView slideshow must use dedicated slideshowReads executor'
+assert 'slideshowDecode.onTaskDiscarded' in home_src, 'HomeView must reset slideshowLoadingIdx when decode task is discarded'
+assert 'slideshowDecode.onLoadFailure' in home_src, 'HomeView must skip failed slideshow photos with backoff'
+slide_start = home_src.index('private void startPhotoSlideshowIfConfigured()')
+slide_end = home_src.index('private void loadSlideAt(') + 2800
+slide_block = home_src[slide_start:slide_end]
+assert 'wallpaperReads' not in slide_block, 'HomeView photo slideshow must not share wallpaperReads LatestTaskQueue'
+
+main_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/MainActivity.java').read_text(encoding='utf-8')
+assert 'slideshowReads' in main_src and 'Marco-slideshow' in main_src, 'MainActivity must provide dedicated slideshowReads executor'
+assert 'slideshowReads.shutdownNow()' in main_src, 'MainActivity.onDestroy must shut down slideshowReads'
+
 dream_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/MarcoDreamService.java').read_text(encoding='utf-8')
 assert 'PhotoSlideshowPolicy.evaluate' in dream_src, 'MarcoDreamService must support Ken Burns photo slideshow'
+assert 'slideDecode.onLoadFailure' in dream_src, 'MarcoDreamService must skip corrupt slideshow photos with backoff'
+assert '1.04f' not in dream_src, 'MarcoDreamService must not draw previous slide at hardcoded 1.04f scale'
+
+wl_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/WallpaperLayerView.java').read_text(encoding='utf-8')
+assert '1.04f' not in wl_src, 'WallpaperLayerView must not draw previous Ken Burns slide at hardcoded 1.04f scale'
 print('PASS photo_bing_source_and_privacy_wiring')

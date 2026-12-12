@@ -57,6 +57,64 @@ public final class PhotoAndBingChecks {
         check("single_photo_has_no_crossfade_ghost",
                 single.currentIndex == 0 && single.previousIndex == -1 && single.crossfadeAlpha == 1f);
 
+        // 1b. Crossfade previous transform matches exact ending pose of previous cycle (no 1.04f jump)
+        PhotoSlideshowPolicy.Frame c0End = PhotoSlideshowPolicy.evaluate(11_999L, 3);
+        PhotoSlideshowPolicy.Frame c1Start = PhotoSlideshowPolicy.evaluate(12_000L, 3);
+        PhotoSlideshowPolicy.Frame c1End = PhotoSlideshowPolicy.evaluate(23_999L, 3);
+        PhotoSlideshowPolicy.Frame c2Start = PhotoSlideshowPolicy.evaluate(24_000L, 3);
+        check("crossfade_prev_transform_matches_previous_cycle_end_without_104_jump",
+                Math.abs(c1Start.prevScale - c0End.scale) < 0.001f
+                        && Math.abs(c1Start.prevScale - 1.08f) < 0.001f
+                        && Math.abs(c1Start.prevPanXFraction - c0End.panXFraction) < 0.001f
+                        && Math.abs(c1Start.prevPanYFraction - c0End.panYFraction) < 0.001f
+                        && Math.abs(c2Start.prevScale - c1End.scale) < 0.001f
+                        && Math.abs(c2Start.prevScale - 1.00f) < 0.001f
+                        && Math.abs(c2Start.prevPanXFraction - c1End.panXFraction) < 0.001f
+                        && Math.abs(c2Start.prevPanYFraction - c1End.panYFraction) < 0.001f);
+
+        // 1c. SlideDecodeState: discard resets loadingIndex without backoff penalty
+        PhotoSlideshowPolicy.SlideDecodeState state = new PhotoSlideshowPolicy.SlideDecodeState();
+        state.reset(3);
+        int first = state.beginLoad(0, 1_000L);
+        int dup = state.beginLoad(0, 1_010L);
+        state.onTaskDiscarded(first);
+        int afterDiscard = state.beginLoad(0, 1_020L);
+        check("slide_decode_discard_resets_loading_index_without_backoff",
+                first == 0 && dup == -1 && !state.isBackedOff(0, 1_020L) && afterDiscard == 0 && state.loadingIndex() == 0);
+        state.onLoadSuccess(0);
+        check("slide_decode_success_updates_loaded_and_clears_loading",
+                state.loadedIndex() == 0 && state.loadingIndex() == -1 && state.beginLoad(0, 2_000L) == -1);
+
+        // 1d. SlideDecodeState: bad photo skips to next valid photo with exponential backoff
+        int tryBad = state.beginLoad(1, 12_000L);
+        long backoff1 = state.onLoadFailure(1, 12_050L);
+        int skippedTo = state.beginLoad(1, 12_060L);
+        check("slide_decode_bad_photo_skips_to_next_and_backs_off",
+                tryBad == 1
+                        && backoff1 == PhotoSlideshowPolicy.FAIL_BACKOFF_BASE_MS
+                        && state.isBackedOff(1, 12_060L)
+                        && skippedTo == 2
+                        && state.loadingIndex() == 2);
+        state.onLoadSuccess(2);
+        // After backoff expires, failure doubles delay up to cap
+        int retryBad = state.beginLoad(1, 12_050L + backoff1 + 1L);
+        long backoff2 = state.onLoadFailure(1, 12_050L + backoff1 + 10L);
+        check("slide_decode_backoff_grows_exponentially_when_bad_photo_keeps_failing",
+                retryBad == 1 && backoff2 == PhotoSlideshowPolicy.FAIL_BACKOFF_BASE_MS * 2L);
+
+        // 1e. SlideDecodeState: when all photos are corrupt, returns -1 until backoff expires
+        PhotoSlideshowPolicy.SlideDecodeState allBad = new PhotoSlideshowPolicy.SlideDecodeState();
+        allBad.reset(2);
+        int b0 = allBad.beginLoad(0, 100L);
+        long d0 = allBad.onLoadFailure(0, 110L);
+        int b1 = allBad.beginLoad(0, 120L);
+        long d1 = allBad.onLoadFailure(1, 130L);
+        int noneDuringBackoff = allBad.beginLoad(0, 500L);
+        int retryAfterExpiry = allBad.beginLoad(0, 110L + d0 + 1L);
+        check("slide_decode_stops_spinning_when_all_photos_fail_until_backoff_expires",
+                b0 == 0 && b1 == 1 && d0 == PhotoSlideshowPolicy.FAIL_BACKOFF_BASE_MS && d1 == PhotoSlideshowPolicy.FAIL_BACKOFF_BASE_MS
+                        && noneDuringBackoff == -1 && retryAfterExpiry == 0);
+
         // 2. SettingsCatalog & SettingsTaxonomy sync for ambient_source
         check("ambient_source_allowlisted_and_registered",
                 SettingsCatalog.allowed("home", PhotoSlideshowPolicy.PREF_AMBIENT_SOURCE)
