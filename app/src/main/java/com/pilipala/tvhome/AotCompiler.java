@@ -15,20 +15,25 @@ import java.util.concurrent.Executors;
 /**
  * One-shot per-versionCode background ART speed-profile AOT compiler over local ADB shell.
  *
- * <p>Failures stay silent to UI (recorded only in Diagnostics) and never trigger retry storms
- * within the same versionCode.
+ * <p>Only auto-triggers when the local {@code home-setup} key already exists and this device has
+ * previously succeeded in authenticating local ADB. Uses silent signature-only connect so no system
+ * authorization popup is ever triggered; connection failures never burn the per-version attempted
+ * marker, while 45s shell read timeouts are recorded as unconfirmed ("未确认") rather than failed.
  */
 final class AotCompiler {
     static final String PREFS_NAME = "aot_compile";
     static final String KEY_ATTEMPTED_CODE = "aot_attempted_code";
     static final String KEY_STATUS_CODE = "aot_status_code";
     static final String KEY_STATUS = "aot_status";
+    static final String KEY_LOCAL_ADB_AUTHORIZED = "local_adb_authorized";
 
     static final String STATUS_COMPLETED = "completed";
+    static final String STATUS_UNCONFIRMED = "unconfirmed";
     static final String STATUS_UNSUPPORTED = "unsupported";
     static final String STATUS_FAILED = "failed";
 
     static final String LABEL_COMPLETED = "已完成";
+    static final String LABEL_UNCONFIRMED = "未确认";
     static final String LABEL_NOT_RUN = "未执行";
     static final String LABEL_UNSUPPORTED = "不支持";
 
@@ -38,10 +43,12 @@ final class AotCompiler {
         int statusCode();
         String status();
         void saveOutcome(int versionCode, String status);
+        boolean localAdbAuthorized();
+        void markLocalAdbAuthorized();
     }
 
-    interface Runner {
-        HomeShellSetup.CompileOutcome execute() throws Exception;
+    interface CompileSession {
+        HomeShellSetup.CompileOutcome execute(Runnable onCompileStart) throws Exception;
     }
 
     interface EventSink {
@@ -88,10 +95,36 @@ final class AotCompiler {
                     .putString(KEY_STATUS, status == null ? "" : status)
                     .commit();
         }
+
+        @Override public boolean localAdbAuthorized() {
+            return prefs.getBoolean(KEY_LOCAL_ADB_AUTHORIZED, false);
+        }
+
+        @Override public void markLocalAdbAuthorized() {
+            if (!prefs.getBoolean(KEY_LOCAL_ADB_AUTHORIZED, false)) {
+                prefs.edit().putBoolean(KEY_LOCAL_ADB_AUTHORIZED, true).apply();
+            }
+        }
     }
 
-    static boolean shouldRun(Store store, int versionCode, int sdkInt) {
+    static void markLocalAdbAuthorized(Context context) {
+        if (context == null) return;
+        Context app = context.getApplicationContext();
+        new PrefsStore(app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)).markLocalAdbAuthorized();
+    }
+
+    static boolean canAutoTrigger(boolean hasKeyFile, boolean localAdbAuthorized) {
+        return hasKeyFile && localAdbAuthorized;
+    }
+
+    static boolean shouldRun(Store store, int versionCode, int sdkInt, boolean hasKeyFile) {
         if (store == null || versionCode <= 0) return false;
+        if (sdkInt > 0 && sdkInt < 24) {
+            synchronized (LOCK) {
+                return inFlightVersionCode != versionCode && store.attemptedCode() != versionCode;
+            }
+        }
+        if (!canAutoTrigger(hasKeyFile, store.localAdbAuthorized())) return false;
         synchronized (LOCK) {
             if (inFlightVersionCode == versionCode) return false;
             return store.attemptedCode() != versionCode;
@@ -99,52 +132,79 @@ final class AotCompiler {
     }
 
     /**
-     * Runs AOT compilation at most once per versionCode.
-     * Returns true only when the runner was actually invoked for this versionCode.
+     * Runs AOT compilation at most once per versionCode when local ADB key + prior authorization
+     * are present. Connection/auth failures before compile starts do NOT mark attempted; only
+     * actually issuing the compile command marks attempted.
+     *
+     * @return true only when the compile command was actually issued for this versionCode.
      */
-    static boolean runOnce(Store store, int versionCode, int sdkInt, Runner runner, EventSink events) {
+    static boolean runOnce(Store store, int versionCode, int sdkInt, boolean hasKeyFile,
+                           CompileSession session, EventSink events) {
         if (store == null || versionCode <= 0) return false;
+        if (sdkInt > 0 && sdkInt < 24) {
+            synchronized (LOCK) {
+                if (inFlightVersionCode == versionCode || store.attemptedCode() == versionCode) {
+                    return false;
+                }
+                store.markAttempted(versionCode);
+                store.saveOutcome(versionCode, STATUS_UNSUPPORTED);
+            }
+            if (events != null) events.record("AOT_COMPILE_UNSUPPORTED");
+            return false;
+        }
+        if (!canAutoTrigger(hasKeyFile, store.localAdbAuthorized())) return false;
         synchronized (LOCK) {
             if (inFlightVersionCode == versionCode || store.attemptedCode() == versionCode) {
                 return false;
             }
-            // Persist attempted marker before running so failures or interruptions never retry-storm.
-            store.markAttempted(versionCode);
-            if (sdkInt > 0 && sdkInt < 24) {
-                store.saveOutcome(versionCode, STATUS_UNSUPPORTED);
-                if (events != null) events.record("AOT_COMPILE_UNSUPPORTED");
-                return false;
-            }
             inFlightVersionCode = versionCode;
         }
+        final boolean[] compileStarted = {false};
         HomeShellSetup.CompileOutcome outcome = HomeShellSetup.CompileOutcome.FAILED;
         try {
-            if (runner != null) {
-                HomeShellSetup.CompileOutcome result = runner.execute();
+            if (session != null) {
+                HomeShellSetup.CompileOutcome result = session.execute(() -> {
+                    if (!compileStarted[0]) {
+                        compileStarted[0] = true;
+                        synchronized (LOCK) {
+                            store.markAttempted(versionCode);
+                        }
+                    }
+                });
                 if (result != null) outcome = result;
             }
         } catch (Throwable ignored) {
             outcome = HomeShellSetup.CompileOutcome.FAILED;
         } finally {
-            String statusValue;
-            String eventName;
-            if (outcome == HomeShellSetup.CompileOutcome.COMPLETED) {
-                statusValue = STATUS_COMPLETED;
-                eventName = "AOT_COMPILE_COMPLETED";
-            } else if (outcome == HomeShellSetup.CompileOutcome.UNSUPPORTED) {
-                statusValue = STATUS_UNSUPPORTED;
-                eventName = "AOT_COMPILE_UNSUPPORTED";
+            if (!compileStarted[0]) {
+                synchronized (LOCK) {
+                    if (inFlightVersionCode == versionCode) inFlightVersionCode = -1;
+                }
+                if (events != null) events.record("AOT_COMPILE_CONNECT_FAILED");
             } else {
-                statusValue = STATUS_FAILED;
-                eventName = "AOT_COMPILE_FAILED";
+                String statusValue;
+                String eventName;
+                if (outcome == HomeShellSetup.CompileOutcome.COMPLETED) {
+                    statusValue = STATUS_COMPLETED;
+                    eventName = "AOT_COMPILE_COMPLETED";
+                } else if (outcome == HomeShellSetup.CompileOutcome.UNCONFIRMED) {
+                    statusValue = STATUS_UNCONFIRMED;
+                    eventName = "AOT_COMPILE_UNCONFIRMED";
+                } else if (outcome == HomeShellSetup.CompileOutcome.UNSUPPORTED) {
+                    statusValue = STATUS_UNSUPPORTED;
+                    eventName = "AOT_COMPILE_UNSUPPORTED";
+                } else {
+                    statusValue = STATUS_FAILED;
+                    eventName = "AOT_COMPILE_FAILED";
+                }
+                synchronized (LOCK) {
+                    store.saveOutcome(versionCode, statusValue);
+                    if (inFlightVersionCode == versionCode) inFlightVersionCode = -1;
+                }
+                if (events != null) events.record(eventName);
             }
-            synchronized (LOCK) {
-                store.saveOutcome(versionCode, statusValue);
-                if (inFlightVersionCode == versionCode) inFlightVersionCode = -1;
-            }
-            if (events != null) events.record(eventName);
         }
-        return true;
+        return compileStarted[0];
     }
 
     static String statusLabel(Store store, int versionCode, int sdkInt) {
@@ -152,6 +212,7 @@ final class AotCompiler {
         if (store != null && versionCode > 0 && store.statusCode() == versionCode) {
             String st = store.status();
             if (STATUS_COMPLETED.equals(st)) return LABEL_COMPLETED;
+            if (STATUS_UNCONFIRMED.equals(st)) return LABEL_UNCONFIRMED;
             if (STATUS_UNSUPPORTED.equals(st)) return LABEL_UNSUPPORTED;
         }
         return LABEL_NOT_RUN;
@@ -167,24 +228,28 @@ final class AotCompiler {
         return statusLabel(new PrefsStore(prefs), code, sdk);
     }
 
-    /** Schedules a non-blocking, silent background AOT compilation if not yet attempted for this versionCode. */
+    /** Schedules a non-blocking, silent background AOT compilation only if local ADB key + auth exist. */
     static void triggerAsync(Context context) {
         if (context == null) return;
         final Context app = context.getApplicationContext();
         final int versionCode = installedVersionCode(app);
         final int sdkInt = Build.VERSION.SDK_INT;
         if (versionCode <= 0) return;
+        final File folder = new File(app.getNoBackupFilesDir(), "home-setup");
         final Store store = new PrefsStore(app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE));
-        if (!shouldRun(store, versionCode, sdkInt)) return;
-        WORKER.execute(() -> runOnce(store, versionCode, sdkInt, () -> {
-            File folder = new File(app.getNoBackupFilesDir(), "home-setup");
-            if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("No ADB key directory");
-            java.security.KeyPair key = LocalAdbWire.key(folder);
+        if (sdkInt >= 24 && !canAutoTrigger(LocalAdbWire.hasKey(folder), store.localAdbAuthorized())) {
+            return;
+        }
+        if (!shouldRun(store, versionCode, sdkInt, LocalAdbWire.hasKey(folder))) return;
+        WORKER.execute(() -> runOnce(store, versionCode, sdkInt, LocalAdbWire.hasKey(folder), onCompileStart -> {
+            if (!LocalAdbWire.hasKey(folder)) throw new IOException("Missing local ADB key");
+            java.security.KeyPair key = LocalAdbWire.loadExistingKey(folder);
             LocalAdbWire wire = new LocalAdbWire();
             try {
-                wire.connect("127.0.0.1", 5555, key, status -> { });
+                wire.connectSilent("127.0.0.1", 5555, key);
                 HomeShellSetup shell = new HomeShellSetup(wire::shell, android.os.Process.myUid() / 100000);
                 shell.authenticate();
+                onCompileStart.run();
                 return shell.compileSpeed(sdkInt);
             } finally {
                 wire.close();

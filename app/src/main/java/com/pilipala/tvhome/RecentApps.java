@@ -539,6 +539,7 @@ final class RecentApps {
                 if(cancelled[0])return;
                 HomeShellSetup shell=new HomeShellSetup(wire::shell,android.os.Process.myUid()/100000);
                 shell.authenticate();
+                AotCompiler.markLocalAdbAuthorized(host);
                 HomeShellSetup.ProcessListStatus psStatus=shell.startTaskBridge(host.getApplicationInfo().sourceDir,android.os.Process.myUid());
                 boolean connected=false;
                 for(int i=0;i<35&&!cancelled[0];i++){

@@ -385,6 +385,9 @@ class HomeSetupSnapshot {
     static boolean restoreLocal(Context c){localRestores++;return true;}
     static void clear(Context c){saved=false;}
 }
+class AotCompiler {
+    static void markLocalAdbAuthorized(Context c) {}
+}
 class LocalAdbWire {
     interface Hook {void run(String command)throws Exception;}
     static Hook hook;

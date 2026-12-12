@@ -4324,10 +4324,15 @@ class LocalAdbWire {
         connectFails = false;
         selectSucceeds = true;
     }
+    static boolean hasKey(java.io.File folder) { return false; }
+    static java.security.KeyPair loadExistingKey(java.io.File folder) throws Exception { throw new java.io.IOException("no key"); }
     static java.security.KeyPair key(java.io.File folder) { return null; }
     void connect(String host, int port, java.security.KeyPair key, Status status) throws Exception {
         connects.incrementAndGet();
         if (connectFails) throw new java.io.IOException("unavailable");
+    }
+    void connectSilent(String host, int port, java.security.KeyPair key) throws Exception {
+        connect(host, port, key, m -> {});
     }
     String shell(String command) throws Exception {
         commands.add(command);

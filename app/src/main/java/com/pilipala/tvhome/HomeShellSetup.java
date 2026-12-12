@@ -257,14 +257,21 @@ final class HomeShellSetup {
 
     static final String AOT_COMPILE_COMMAND = "cmd package compile -m speed -f com.pilipala.tvhome";
 
-    enum CompileOutcome { COMPLETED, UNSUPPORTED, FAILED }
+    enum CompileOutcome { COMPLETED, UNSUPPORTED, UNCONFIRMED, FAILED }
 
     CompileOutcome compileSpeed(int sdkInt) {
         if (sdkInt > 0 && sdkInt < 24) return CompileOutcome.UNSUPPORTED;
         if (!authenticated) return CompileOutcome.FAILED;
         try {
             return classifyCompileOutput(sdkInt, shell.run(AOT_COMPILE_COMMAND));
+        } catch (java.net.SocketTimeoutException timeout) {
+            return CompileOutcome.UNCONFIRMED;
         } catch (Exception e) {
+            for (Throwable cur = e; cur != null; cur = cur.getCause()) {
+                if (cur instanceof java.net.SocketTimeoutException) {
+                    return CompileOutcome.UNCONFIRMED;
+                }
+            }
             return CompileOutcome.FAILED;
         }
     }
@@ -282,7 +289,8 @@ final class HomeShellSetup {
             return CompileOutcome.UNSUPPORTED;
         }
         if (text.contains("success")) return CompileOutcome.COMPLETED;
-        if (text.contains("failure")
+        if (text.isEmpty()
+                || text.contains("failure")
                 || text.contains("error")
                 || text.contains("exception")
                 || text.contains("permission")
@@ -291,7 +299,7 @@ final class HomeShellSetup {
                 || text.contains("usage:")) {
             return CompileOutcome.FAILED;
         }
-        return text.isEmpty() ? CompileOutcome.COMPLETED : CompileOutcome.FAILED;
+        return CompileOutcome.FAILED;
     }
 
     static String brand(String manufacturer, String brand) {

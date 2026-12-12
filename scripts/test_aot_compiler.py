@@ -14,8 +14,11 @@ import java.io.File;
 import java.security.KeyPair;
 final class LocalAdbWire {
     interface Status { void onStatus(String s); }
+    static boolean hasKey(File f) { return false; }
+    static KeyPair loadExistingKey(File f) throws Exception { return null; }
     static KeyPair key(File f) { return null; }
     void connect(String h, int p, KeyPair k, Status s) throws Exception {}
+    void connectSilent(String h, int p, KeyPair k) throws Exception {}
     String shell(String cmd) throws Exception { return ""; }
     void close() {}
 }''',
@@ -45,3 +48,18 @@ result = subprocess.run(
 )
 (folder / 'result.txt').write_text(result.stdout, encoding='utf-8')
 print(result.stdout, end='')
+
+aot_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/AotCompiler.java').read_text(encoding='utf-8')
+assert 'LocalAdbWire.hasKey(' in aot_src, 'AotCompiler must require an existing home-setup key'
+assert 'LocalAdbWire.loadExistingKey(' in aot_src and 'LocalAdbWire.key(' not in aot_src, \
+    'AotCompiler must never generate a new ADB keypair in the background'
+assert 'connectSilent(' in aot_src and 'wire.connect(' not in aot_src, \
+    'AotCompiler must use connectSilent so signature rejection never pops up a public-key dialog'
+assert 'store.localAdbAuthorized()' in aot_src, 'AotCompiler must require prior successful local ADB authorization'
+update_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/UpdateManager.java').read_text(encoding='utf-8')
+assert 'AotCompiler.triggerAsync(' in update_src, 'UpdateManager must trigger AOT through the gated AotCompiler.triggerAsync'
+auth_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/LocalHomeAuthorizer.java').read_text(encoding='utf-8')
+recent_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/RecentApps.java').read_text(encoding='utf-8')
+assert 'AotCompiler.markLocalAdbAuthorized(' in auth_src and 'AotCompiler.markLocalAdbAuthorized(' in recent_src, \
+    'LocalHomeAuthorizer and RecentApps must mark local ADB authorized only after shell authentication succeeds'
+print('PASS aot_compiler_source_wiring')

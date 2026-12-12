@@ -17,6 +17,7 @@ import android.util.Base64;
 /** Loopback-only ADB transport adapted from our installer. No remote hosts, uploads or shell UI. */
 final class LocalAdbWire implements Closeable {
     static final int CNXN=0x4e584e43,AUTH=0x48545541,OPEN=0x4e45504f,OKAY=0x59414b4f,WRTE=0x45545257,CLSE=0x45534c43;
+    static final String KEY_FILE_NAME="home-setup-adb-key";
     private final Socket socket=new Socket();private InputStream in;private OutputStream out;private int serial;
     public static byte[] utf(String s){return s.getBytes(StandardCharsets.UTF_8);}
     interface Status { void accept(String message); }
@@ -24,13 +25,22 @@ final class LocalAdbWire implements Closeable {
         if(!"127.0.0.1".equals(text))throw new IOException("Only this TV is allowed");
         return InetAddress.getByAddress(new byte[]{127,0,0,1});
     }
+    public static boolean hasKey(File folder){
+        return folder!=null&&new File(folder,KEY_FILE_NAME).isFile();
+    }
+    public static KeyPair loadExistingKey(File folder)throws Exception{
+        if(folder==null)throw new IOException("缺少本机调试密钥目录");
+        File f=new File(folder,KEY_FILE_NAME);
+        if(!f.isFile())throw new IOException("尚未生成本机调试密钥");
+        if(f.length()>8192)throw new IOException("连接密钥异常，请清除助手数据后重新授权");
+        byte[] b=new byte[(int)f.length()];try(InputStream in=new FileInputStream(f)){exact(in,b);}
+        KeyFactory factory=KeyFactory.getInstance("RSA");
+        PrivateKey priv=factory.generatePrivate(new PKCS8EncodedKeySpec(b));RSAPrivateKeySpec spec=factory.getKeySpec(priv,RSAPrivateKeySpec.class);return new KeyPair(factory.generatePublic(new RSAPublicKeySpec(spec.getModulus(),RSAKeyGenParameterSpec.F4)),priv);
+    }
     public static KeyPair key(File folder)throws Exception{
-        File f=new File(folder,"home-setup-adb-key");KeyFactory factory=KeyFactory.getInstance("RSA");
-        if(f.exists()){
-            if(f.length()>8192)throw new IOException("连接密钥异常，请清除助手数据后重新授权");byte[] b=new byte[(int)f.length()];try(InputStream in=new FileInputStream(f)){exact(in,b);}
-            PrivateKey priv=factory.generatePrivate(new PKCS8EncodedKeySpec(b));RSAPrivateKeySpec spec=factory.getKeySpec(priv,RSAPrivateKeySpec.class);return new KeyPair(factory.generatePublic(new RSAPublicKeySpec(spec.getModulus(),RSAKeyGenParameterSpec.F4)),priv);
-        }
-        KeyPairGenerator g=KeyPairGenerator.getInstance("RSA");g.initialize(new RSAKeyGenParameterSpec(2048,RSAKeyGenParameterSpec.F4));KeyPair k=g.generateKeyPair();File tmp=new File(folder,"home-setup-adb-key.tmp");try(FileOutputStream o=new FileOutputStream(tmp)){o.write(k.getPrivate().getEncoded());o.getFD().sync();}if(!tmp.renameTo(f))throw new IOException("无法保存连接密钥");return k;
+        File f=new File(folder,KEY_FILE_NAME);
+        if(f.exists())return loadExistingKey(folder);
+        KeyPairGenerator g=KeyPairGenerator.getInstance("RSA");g.initialize(new RSAKeyGenParameterSpec(2048,RSAKeyGenParameterSpec.F4));KeyPair k=g.generateKeyPair();File tmp=new File(folder,KEY_FILE_NAME+".tmp");try(FileOutputStream o=new FileOutputStream(tmp)){o.write(k.getPrivate().getEncoded());o.getFD().sync();}if(!tmp.renameTo(f))throw new IOException("无法保存连接密钥");return k;
     }
     private static byte[] little(BigInteger n,int size){byte[] b=n.toByteArray(),r=new byte[size];for(int i=0;i<size&&i<b.length;i++)r[i]=b[b.length-1-i];return r;}
     public static byte[] publicKey(RSAPublicKey key){BigInteger n=key.getModulus(),mod=BigInteger.ONE.shiftLeft(32);ByteBuffer b=ByteBuffer.allocate(524).order(ByteOrder.LITTLE_ENDIAN);b.putInt(64).putInt(mod.subtract(n.modInverse(mod)).intValue());b.put(little(n,256)).put(little(BigInteger.ONE.shiftLeft(4096).mod(n),256)).putInt(key.getPublicExponent().intValue());return b.array();}
@@ -39,9 +49,15 @@ final class LocalAdbWire implements Closeable {
         Cipher c=Cipher.getInstance("RSA/ECB/PKCS1Padding");c.init(Cipher.ENCRYPT_MODE,key.getPrivate());return c.doFinal(msg);
     }
     public void connect(String host,int port,KeyPair key,Status status)throws Exception{
+        connect(host,port,key,status,true);
+    }
+    public void connectSilent(String host,int port,KeyPair key)throws Exception{
+        connect(host,port,key,m->{},false);
+    }
+    public void connect(String host,int port,KeyPair key,Status status,boolean allowPublicKeyPrompt)throws Exception{
         try{
             if(port<1||port>65535)throw new IOException("端口须为 1–65535");socket.connect(new InetSocketAddress(address(host),port),7000);socket.setSoTimeout(8000);socket.setTcpNoDelay(true);in=socket.getInputStream();out=socket.getOutputStream();send(CNXN,0x01000000,4096,utf("host::\0"));int count=0;
-            for(int i=0;i<6;i++){Packet p=read();if(p.cmd==CNXN){socket.setSoTimeout(45000);return;}if(p.cmd!=AUTH||p.a!=1||p.data.length!=20)throw new IOException("此端口不支持普通网络 ADB；无线配对码机型请查看其他路线");if(count++==0)send(AUTH,2,0,sign(key,p.data));else{socket.setSoTimeout(45000);status.accept("请在电视上用遥控器选择“允许连接”");send(AUTH,3,0,utf(Base64.encodeToString(publicKey((RSAPublicKey)key.getPublic()),Base64.NO_WRAP)+" Pilipala@MarcoTVLocalSetup\0"));}}
+            for(int i=0;i<6;i++){Packet p=read();if(p.cmd==CNXN){socket.setSoTimeout(45000);return;}if(p.cmd!=AUTH||p.a!=1||p.data.length!=20)throw new IOException("此端口不支持普通网络 ADB；无线配对码机型请查看其他路线");if(count++==0)send(AUTH,2,0,sign(key,p.data));else{if(!allowPublicKeyPrompt)throw new IOException("本机 ADB 签名未获授权，静默连接已中止");socket.setSoTimeout(45000);if(status!=null)status.accept("请在电视上用遥控器选择“允许连接”");send(AUTH,3,0,utf(Base64.encodeToString(publicKey((RSAPublicKey)key.getPublic()),Base64.NO_WRAP)+" Pilipala@MarcoTVLocalSetup\0"));}}
             throw new IOException("电视尚未完成授权，请确认弹窗后重试");
         }catch(Exception e){close();throw e;}
     }

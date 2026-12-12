@@ -60,6 +60,38 @@ public final class LocalAdbWireChecks {
             try(Socket s=server.accept()){receive(s);long start=System.nanoTime();wire.close();job.get(2,TimeUnit.SECONDS);check(System.nanoTime()-start<2000000000L,"cancel interrupts pending authorization");}
             finally{pool.shutdownNow();}
         }
+        // Silent mode: empty dir must not generate a key file; rejected signature must fail immediately without sending AUTH(3) public key.
+        File emptyDir=new File(dir,"empty-silent");emptyDir.mkdirs();
+        boolean missingKeyRejected=false;
+        try{LocalAdbWire.loadExistingKey(emptyDir);}catch(IOException expected){missingKeyRejected=true;}
+        check(missingKeyRejected&&!LocalAdbWire.hasKey(emptyDir)&&LocalAdbWire.hasKey(dir),"loadExistingKey rejects missing key without generating one");
+        try(ServerSocket server=new ServerSocket(0,1,InetAddress.getLoopbackAddress());LocalAdbWire wire=new LocalAdbWire()){
+            ExecutorService pool=Executors.newSingleThreadExecutor();
+            final boolean[] sawPublicKeyPacket={false};
+            final boolean[] sawSignaturePacket={false};
+            Future<?> serverTask=pool.submit(()->{
+                try(Socket s=server.accept()){
+                    s.setSoTimeout(3000);
+                    receive(s); // CNXN
+                    byte[] token1=new byte[20];Arrays.fill(token1,(byte)1);
+                    send(s,LocalAdbWire.AUTH,1,0,token1);
+                    int[] sigPkt=receive(s);
+                    sawSignaturePacket[0]=(sigPkt[0]==LocalAdbWire.AUTH&&sigPkt[1]==2);
+                    // Reject signature by sending a second AUTH(1) token; silent client must close and NEVER send AUTH(3) pubkey!
+                    byte[] token2=new byte[20];Arrays.fill(token2,(byte)2);
+                    send(s,LocalAdbWire.AUTH,1,0,token2);
+                    try{
+                        int[] next=receive(s);
+                        if(next[0]==LocalAdbWire.AUTH&&next[1]==3)sawPublicKeyPacket[0]=true;
+                    }catch(EOFException|SocketException expectedClose){}
+                }catch(Exception e){throw new RuntimeException(e);}
+            });
+            boolean silentFailed=false;
+            try{wire.connectSilent("127.0.0.1",server.getLocalPort(),key);}catch(IOException expected){silentFailed=true;}
+            serverTask.get(5,TimeUnit.SECONDS);
+            pool.shutdownNow();
+            check(silentFailed&&sawSignaturePacket[0]&&!sawPublicKeyPacket[0],"connectSilent fails on rejected signature without sending public key");
+        }
         System.out.println("OK "+passed+" local ADB transport checks");
     }
 }

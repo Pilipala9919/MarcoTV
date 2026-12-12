@@ -75,6 +75,7 @@ final class LocalHomeAuthorizer {
                     return w.shell(command);
                 }, userId);
                 commands.authenticate();
+                AotCompiler.markLocalAdbAuthorized(context);
                 return commands;
             }
             @Override public void close() {
@@ -115,6 +116,7 @@ final class LocalHomeAuthorizer {
                     return output;
                 }, userId);
                 commands.authenticate();
+                AotCompiler.markLocalAdbAuthorized(context);
                 return commands;
             }
             @Override public void close() {
@@ -287,6 +289,7 @@ final class LocalHomeAuthorizer {
                             return output;
                         }, android.os.Process.myUid() / 100000);
                         commands.authenticate();
+                        AotCompiler.markLocalAdbAuthorized(context);
                         Diagnostics.event("HOME_AUTO_ADB_AUTHENTICATED");
                         if (restore) result = restore(commands);
                         else {
