@@ -63,6 +63,14 @@ store_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/CardStore.java').read
 assert 'synchronized (FolderModel.FOLDER_LOCK)' in store_src, 'CardStore folder ops must synchronize on FolderModel.FOLDER_LOCK'
 assert 'synchronized (FolderModel.FOLDER_LOCK)' in mover_src, 'CardMover folder writes must synchronize on FolderModel.FOLDER_LOCK'
 assert 'FolderModel.MISSING_STATE_PREFS' in store_src, 'CardStore must store missing counts in local MISSING_STATE_PREFS'
+for method_sig, next_sig in [
+    ('void pinFirst(String id)', 'void unpin(String id)'),
+    ('void unpin(String id)', 'void syncPinOrder(List<Tile> tiles)'),
+    ('void syncPinOrder(List<Tile> tiles)', 'private static String removeOrder('),
+]:
+    block = store_src[store_src.index(method_sig):store_src.index(next_sig)]
+    assert 'synchronized (FolderModel.FOLDER_LOCK)' in block, \
+        f'CardStore.{method_sig} must synchronize on FolderModel.FOLDER_LOCK'
 
 catalog_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/AppCatalog.java').read_text(encoding='utf-8')
 assert 'FolderModel.shouldDisplayAsFolder(children.size())' in catalog_src, \

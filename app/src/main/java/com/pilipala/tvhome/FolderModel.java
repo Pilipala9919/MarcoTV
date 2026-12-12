@@ -64,6 +64,79 @@ final class FolderModel {
         }
     }
 
+    static List<String> readPinOrder(SharedPreferences cardsPrefs) {
+        if (cardsPrefs == null) return new ArrayList<>();
+        synchronized (FOLDER_LOCK) {
+            return decodePinOrder(cardsPrefs.getString("pin_order", ""));
+        }
+    }
+
+    static void pinFirst(SharedPreferences cardsPrefs, String id) {
+        if (cardsPrefs == null || id == null || id.isEmpty()) return;
+        synchronized (FOLDER_LOCK) {
+            LinkedHashSet<String> pinned = new LinkedHashSet<>(cardsPrefs.getStringSet("pinned", Collections.emptySet()));
+            pinned.add(id);
+            List<String> order = decodePinOrder(cardsPrefs.getString("pin_order", ""));
+            order.remove(id);
+            order.add(0, id);
+            cardsPrefs.edit()
+                    .putStringSet("pinned", pinned)
+                    .putString("pin_order", joinPinOrder(order))
+                    .apply();
+        }
+    }
+
+    static void unpin(SharedPreferences cardsPrefs, String id) {
+        if (cardsPrefs == null || id == null || id.isEmpty()) return;
+        synchronized (FOLDER_LOCK) {
+            LinkedHashSet<String> pinned = new LinkedHashSet<>(cardsPrefs.getStringSet("pinned", Collections.emptySet()));
+            pinned.remove(id);
+            List<String> order = decodePinOrder(cardsPrefs.getString("pin_order", ""));
+            order.remove(id);
+            cardsPrefs.edit()
+                    .putStringSet("pinned", pinned)
+                    .putString("pin_order", joinPinOrder(order))
+                    .apply();
+        }
+    }
+
+    static void syncPinOrder(SharedPreferences cardsPrefs, List<String> orderedIds) {
+        if (cardsPrefs == null) return;
+        synchronized (FOLDER_LOCK) {
+            LinkedHashSet<String> pinned = new LinkedHashSet<>(cardsPrefs.getStringSet("pinned", Collections.emptySet()));
+            ArrayList<String> next = new ArrayList<>();
+            if (orderedIds != null) {
+                for (String id : orderedIds) {
+                    if (id != null && pinned.contains(id) && !next.contains(id)) next.add(id);
+                }
+            }
+            for (String existing : decodePinOrder(cardsPrefs.getString("pin_order", ""))) {
+                if (pinned.contains(existing) && !next.contains(existing)) next.add(existing);
+            }
+            cardsPrefs.edit().putString("pin_order", joinPinOrder(next)).apply();
+        }
+    }
+
+    private static List<String> decodePinOrder(String raw) {
+        ArrayList<String> out = new ArrayList<>();
+        if (raw != null && !raw.isEmpty()) {
+            for (String item : raw.split("\\|")) {
+                if (!item.isEmpty() && !out.contains(item)) out.add(item);
+            }
+        }
+        return out;
+    }
+
+    private static String joinPinOrder(List<String> list) {
+        StringBuilder out = new StringBuilder();
+        for (String item : list) {
+            if (item == null || item.isEmpty()) continue;
+            if (out.length() > 0) out.append('|');
+            out.append(item);
+        }
+        return out.toString();
+    }
+
     static boolean isFolderId(String id) {
         return SettingsCatalog.validFolderId(id);
     }

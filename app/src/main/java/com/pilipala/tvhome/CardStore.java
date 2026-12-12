@@ -76,38 +76,46 @@ final class CardStore {
         return prefs.getStringSet(key, Collections.emptySet()).contains(id);
     }
     void toggle(String key, String id, boolean enabled) {
+        if ("pinned".equals(key)) {
+            synchronized (FolderModel.FOLDER_LOCK) {
+                if (enabled) {
+                    Set<String> values = set(key);
+                    values.add(id);
+                    prefs.edit().putStringSet(key, values).apply();
+                } else {
+                    FolderModel.unpin(prefs, id);
+                }
+            }
+            return;
+        }
         Set<String> values = set(key);
         if (enabled) values.add(id);
         else values.remove(id);
-        SharedPreferences.Editor edit = prefs.edit().putStringSet(key, values);
-        if ("pinned".equals(key) && !enabled) edit.putString("pin_order", removeOrder(pinOrder(), id));
-        edit.apply();
+        prefs.edit().putStringSet(key, values).apply();
     }
     List<String> pinOrder() {
-        String raw = prefs.getString("pin_order", "");
-        ArrayList<String> out = new ArrayList<>();
-        if (raw != null && !raw.isEmpty()) {
-            for (String item : raw.split("\\|")) if (!item.isEmpty() && !out.contains(item)) out.add(item);
+        synchronized (FolderModel.FOLDER_LOCK) {
+            return FolderModel.readPinOrder(prefs);
         }
-        return out;
     }
     void pinFirst(String id) {
-        Set<String> pinned = set("pinned");
-        pinned.add(id);
-        List<String> order = pinOrder();
-        order.remove(id);
-        order.add(0, id);
-        prefs.edit().putStringSet("pinned", pinned).putString("pin_order", joinOrder(order)).apply();
+        synchronized (FolderModel.FOLDER_LOCK) {
+            FolderModel.pinFirst(prefs, id);
+        }
     }
     void unpin(String id) {
-        toggle("pinned", id, false);
+        synchronized (FolderModel.FOLDER_LOCK) {
+            FolderModel.unpin(prefs, id);
+        }
     }
     void syncPinOrder(List<Tile> tiles) {
-        Set<String> pinned = set("pinned");
-        ArrayList<String> next = new ArrayList<>();
-        for (Tile t : tiles) if (pinned.contains(t.id) && !next.contains(t.id)) next.add(t.id);
-        for (String existing : pinOrder()) if (pinned.contains(existing) && !next.contains(existing)) next.add(existing);
-        prefs.edit().putString("pin_order", joinOrder(next)).apply();
+        ArrayList<String> ids = new ArrayList<>(tiles == null ? 0 : tiles.size());
+        if (tiles != null) {
+            for (Tile t : tiles) if (t != null && t.id != null) ids.add(t.id);
+        }
+        synchronized (FolderModel.FOLDER_LOCK) {
+            FolderModel.syncPinOrder(prefs, ids);
+        }
     }
     private static String removeOrder(List<String> list, String id) {
         list.remove(id);

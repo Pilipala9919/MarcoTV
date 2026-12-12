@@ -18,14 +18,14 @@ public final class FolderChecks {
     private static final class MemoryPrefs implements SharedPreferences {
         final HashMap<String, Object> data = new HashMap<>();
 
-        @Override public Map<String, ?> getAll() { return new HashMap<>(data); }
-        @Override public String getString(String k, String d) { Object v = data.get(k); return v instanceof String ? (String) v : d; }
-        @Override @SuppressWarnings("unchecked") public Set<String> getStringSet(String k, Set<String> d) { Object v = data.get(k); return v instanceof Set ? new LinkedHashSet<>((Set<String>) v) : d; }
-        @Override public int getInt(String k, int d) { Object v = data.get(k); return v instanceof Integer ? (Integer) v : d; }
-        @Override public long getLong(String k, long d) { Object v = data.get(k); return v instanceof Long ? (Long) v : d; }
-        @Override public float getFloat(String k, float d) { Object v = data.get(k); return v instanceof Float ? (Float) v : d; }
-        @Override public boolean getBoolean(String k, boolean d) { Object v = data.get(k); return v instanceof Boolean ? (Boolean) v : d; }
-        @Override public boolean contains(String k) { return data.containsKey(k); }
+        @Override public synchronized Map<String, ?> getAll() { return new HashMap<>(data); }
+        @Override public synchronized String getString(String k, String d) { Object v = data.get(k); return v instanceof String ? (String) v : d; }
+        @Override @SuppressWarnings("unchecked") public synchronized Set<String> getStringSet(String k, Set<String> d) { Object v = data.get(k); return v instanceof Set ? new LinkedHashSet<>((Set<String>) v) : d; }
+        @Override public synchronized int getInt(String k, int d) { Object v = data.get(k); return v instanceof Integer ? (Integer) v : d; }
+        @Override public synchronized long getLong(String k, long d) { Object v = data.get(k); return v instanceof Long ? (Long) v : d; }
+        @Override public synchronized float getFloat(String k, float d) { Object v = data.get(k); return v instanceof Float ? (Float) v : d; }
+        @Override public synchronized boolean getBoolean(String k, boolean d) { Object v = data.get(k); return v instanceof Boolean ? (Boolean) v : d; }
+        @Override public synchronized boolean contains(String k) { return data.containsKey(k); }
         @Override public void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l) {}
         @Override public void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l) {}
         @Override public Editor edit() {
@@ -44,9 +44,11 @@ public final class FolderChecks {
                 @Override public Editor clear() { cleared = true; pending.clear(); removals.clear(); return this; }
                 @Override public boolean commit() { apply(); return true; }
                 @Override public void apply() {
-                    if (cleared) data.clear();
-                    for (String k : removals) data.remove(k);
-                    data.putAll(pending);
+                    synchronized (MemoryPrefs.this) {
+                        if (cleared) data.clear();
+                        for (String k : removals) data.remove(k);
+                        data.putAll(pending);
+                    }
                 }
             };
         }
@@ -302,6 +304,66 @@ public final class FolderChecks {
                         && "com.a".equals(prunePrefs.getString("pin_order", ""))
                         && FolderModel.missingCount(pruneMissing, "com.gone1") == 0
                         && FolderModel.missingCount(pruneMissing, "com.gone2") == 0);
+
+        // 6g. Pin operations (pinFirst/unpin/syncPinOrder) share FOLDER_LOCK cleanly with concurrent folder sanitization
+        MemoryPrefs pinPrefs = new MemoryPrefs();
+        FolderModel.pinFirst(pinPrefs, "com.b");
+        FolderModel.pinFirst(pinPrefs, "com.a");
+        FolderModel.pinFirst(pinPrefs, "folder:f1");
+        FolderModel.syncPinOrder(pinPrefs, Arrays.asList("com.a", "folder:f1", "com.unpinned"));
+        List<String> syncedOrder = FolderModel.readPinOrder(pinPrefs);
+        FolderModel.unpin(pinPrefs, "folder:f1");
+        List<String> afterUnpin = FolderModel.readPinOrder(pinPrefs);
+        check("pin_first_unpin_and_sync_pin_order_preserve_exact_order",
+                syncedOrder.equals(Arrays.asList("com.a", "folder:f1", "com.b"))
+                        && afterUnpin.equals(Arrays.asList("com.a", "com.b"))
+                        && !pinPrefs.getStringSet("pinned", Collections.emptySet()).contains("folder:f1"));
+
+        MemoryPrefs concurrentCards = new MemoryPrefs();
+        MemoryPrefs concurrentMissing = new MemoryPrefs();
+        concurrentCards.edit()
+                .putStringSet(FolderModel.PREF_FOLDERS, new LinkedHashSet<>(Arrays.asList("folder:live", "folder:dead")))
+                .putString("folder:live", "com.x|com.y")
+                .putString("folder:dead", "com.p|com.q")
+                .apply();
+        FolderModel.pinFirst(concurrentCards, "com.x");
+        FolderModel.pinFirst(concurrentCards, "folder:dead");
+        final Throwable[] workerError = {null};
+        Thread pinner = new Thread(() -> {
+            try {
+                for (int i = 0; i < 60; i++) {
+                    FolderModel.pinFirst(concurrentCards, "com.tmp");
+                    FolderModel.syncPinOrder(concurrentCards, Arrays.asList("com.x", "com.tmp"));
+                    FolderModel.unpin(concurrentCards, "com.tmp");
+                }
+            } catch (Throwable t) {
+                workerError[0] = t;
+            }
+        });
+        Thread pruner = new Thread(() -> {
+            try {
+                Set<String> present = new LinkedHashSet<>(Arrays.asList("com.x", "com.y"));
+                for (int i = 0; i < 20; i++) {
+                    FolderModel.pruneMissingMembers(concurrentCards, concurrentMissing, present, true, true, false);
+                }
+            } catch (Throwable t) {
+                workerError[0] = t;
+            }
+        });
+        pinner.start();
+        pruner.start();
+        try {
+            pinner.join(5000);
+            pruner.join(5000);
+        } catch (InterruptedException ie) {
+            workerError[0] = ie;
+        }
+        check("concurrent_pin_ops_and_folder_pruning_serialized_by_folder_lock",
+                workerError[0] == null
+                        && concurrentCards.getStringSet("pinned", Collections.emptySet()).contains("com.x")
+                        && !concurrentCards.getStringSet("pinned", Collections.emptySet()).contains("folder:dead")
+                        && !concurrentCards.getStringSet("pinned", Collections.emptySet()).contains("com.tmp")
+                        && FolderModel.readPinOrder(concurrentCards).equals(Collections.singletonList("com.x")));
 
         // 7. In-place overlay bounds & clamping + grid navigation
         float[] centered = FolderModel.computeOverlayBounds(700f, 620f, 1020f, 800f, 600f, 400f, 1920f, 1080f, 48f);
