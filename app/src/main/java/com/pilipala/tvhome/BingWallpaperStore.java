@@ -14,22 +14,35 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.TimeZone;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 /**
- * Fetches and caches Bing Daily Wallpaper strictly over HTTPS, at most once per calendar day.
- * Any network, redirect, JSON, or image decode failure leaves the previous cached wallpaper intact.
+ * Fetches and caches Bing Daily Wallpaper strictly over HTTPS on its own dedicated background thread:
+ * at most one in-flight request at a time, up to 3 attempts per calendar day, and 5/15/60 minute
+ * backoff on consecutive failures. Any failure leaves the previous cached wallpaper intact.
  */
 final class BingWallpaperStore {
+    interface RefreshCallback {
+        void onFinished(RefreshResult result);
+    }
+
     static final class RefreshResult {
         final boolean fetched;
         final boolean skippedDailyLimit;
+        final boolean skippedBackoff;
+        final boolean skippedInFlight;
         final boolean updated;
         final String title;
         final String error;
 
-        RefreshResult(boolean fetched, boolean skippedDailyLimit, boolean updated, String title, String error) {
+        RefreshResult(boolean fetched, boolean skippedDailyLimit, boolean skippedBackoff,
+                      boolean skippedInFlight, boolean updated, String title, String error) {
             this.fetched = fetched;
             this.skippedDailyLimit = skippedDailyLimit;
+            this.skippedBackoff = skippedBackoff;
+            this.skippedInFlight = skippedInFlight;
             this.updated = updated;
             this.title = title == null ? BingWallpaperPolicy.DISPLAY_TITLE : title;
             this.error = error;
@@ -37,9 +50,23 @@ final class BingWallpaperStore {
     }
 
     private final Context context;
+    private final BingWallpaperPolicy.SingleFlightGate inFlight = new BingWallpaperPolicy.SingleFlightGate();
+    private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "Marco-bing");
+        t.setDaemon(true);
+        return t;
+    });
 
     BingWallpaperStore(Context context) {
         this.context = context.getApplicationContext();
+    }
+
+    void shutdown() {
+        executor.shutdownNow();
+    }
+
+    boolean isRequestInFlight() {
+        return inFlight.isRunning();
     }
 
     SharedPreferences statePrefs() {
@@ -65,9 +92,47 @@ final class BingWallpaperStore {
     }
 
     boolean canFetchToday() {
+        SharedPreferences state = statePrefs();
         String today = BingWallpaperPolicy.dayKey(System.currentTimeMillis(), TimeZone.getDefault());
         return BingWallpaperPolicy.shouldFetchToday(
-                statePrefs().getString(BingWallpaperPolicy.KEY_LAST_ATTEMPT_DAY, ""), today);
+                state.getString(BingWallpaperPolicy.KEY_LAST_IMAGE_DAY, ""),
+                state.getString(BingWallpaperPolicy.KEY_LAST_ATTEMPT_DAY, ""),
+                state.getInt(BingWallpaperPolicy.KEY_DAILY_ATTEMPTS, 0),
+                today);
+    }
+
+    boolean isInBackoff() {
+        long now = System.currentTimeMillis();
+        long nextRetryAt = statePrefs().getLong(BingWallpaperPolicy.KEY_NEXT_RETRY_AT, 0L);
+        return BingWallpaperPolicy.isInBackoff(now, nextRetryAt);
+    }
+
+    boolean canFetchNow() {
+        if (inFlight.isRunning()) return false;
+        SharedPreferences state = statePrefs();
+        long now = System.currentTimeMillis();
+        String today = BingWallpaperPolicy.dayKey(now, TimeZone.getDefault());
+        return BingWallpaperPolicy.canFetchNow(
+                state.getString(BingWallpaperPolicy.KEY_LAST_IMAGE_DAY, ""),
+                state.getString(BingWallpaperPolicy.KEY_LAST_ATTEMPT_DAY, ""),
+                state.getInt(BingWallpaperPolicy.KEY_DAILY_ATTEMPTS, 0),
+                state.getLong(BingWallpaperPolicy.KEY_NEXT_RETRY_AT, 0L),
+                today,
+                now);
+    }
+
+    /** Schedules a single-flight Bing refresh on the dedicated Marco-bing thread (never using MainActivity.loader). */
+    boolean refreshAsync(MainActivity host, RefreshCallback callback) {
+        if (inFlight.isRunning()) return false;
+        try {
+            executor.execute(() -> {
+                RefreshResult result = refreshIfDue(host);
+                if (callback != null) callback.onFinished(result);
+            });
+            return true;
+        } catch (RejectedExecutionException ignored) {
+            return false;
+        }
     }
 
     /** Applies existing cached Bing image if present without disturbing previous wallpaper on cold start. */
@@ -110,75 +175,105 @@ final class BingWallpaperStore {
     }
 
     /**
-     * Refreshes Bing Daily Wallpaper over HTTPS at most once per calendar day.
-     * Counts today's attempt ONLY when network is available and the HTTPS request is actually dispatched.
+     * Refreshes Bing Daily Wallpaper over HTTPS with single-flight protection, at most 3 attempts
+     * per calendar day, and 5/15/60 minute consecutive-failure backoff.
+     * Counts a daily attempt ONLY when network is available and the HTTPS request is actually dispatched.
      * On any failure, preserves the previous cached image and active wallpaper untouched.
      */
     RefreshResult refreshIfDue(MainActivity host) {
-        SharedPreferences state = statePrefs();
-        String today = BingWallpaperPolicy.dayKey(System.currentTimeMillis(), TimeZone.getDefault());
-        if (!BingWallpaperPolicy.shouldFetchToday(state.getString(BingWallpaperPolicy.KEY_LAST_ATTEMPT_DAY, ""), today)) {
-            return new RefreshResult(false, true, false, cachedTitle(), null);
+        if (!inFlight.tryAcquire()) {
+            return new RefreshResult(false, false, false, true, false, cachedTitle(), null);
         }
-        final boolean networkAvailable = isNetworkAvailable();
-        if (!networkAvailable) {
-            return new RefreshResult(false, false, false, cachedTitle(), "网络未连接");
-        }
-        final boolean[] attemptRecorded = {false};
-        Runnable recordOnDispatch = () -> {
-            if (!attemptRecorded[0] && BingWallpaperPolicy.shouldRecordDailyAttempt(networkAvailable, true)) {
-                attemptRecorded[0] = true;
-                state.edit().putString(BingWallpaperPolicy.KEY_LAST_ATTEMPT_DAY, today).apply();
-            }
-        };
-
-        File part = new File(context.getFilesDir(), "bing-daily.jpg.part");
         try {
-            byte[] jsonBytes = downloadHttpsBytes(BingWallpaperPolicy.API_URL, BingWallpaperPolicy.MAX_JSON_BYTES, recordOnDispatch);
-            BingWallpaperPolicy.Entry entry = BingWallpaperPolicy.parseArchiveJson(
-                    new String(jsonBytes, StandardCharsets.UTF_8));
-            downloadHttpsToFile(entry.imageUrl, part, BingWallpaperPolicy.MAX_IMAGE_BYTES);
+            SharedPreferences state = statePrefs();
+            long nowMs = System.currentTimeMillis();
+            String today = BingWallpaperPolicy.dayKey(nowMs, TimeZone.getDefault());
+            String lastImageDay = state.getString(BingWallpaperPolicy.KEY_LAST_IMAGE_DAY, "");
+            String lastAttemptDay = state.getString(BingWallpaperPolicy.KEY_LAST_ATTEMPT_DAY, "");
+            int storedAttempts = state.getInt(BingWallpaperPolicy.KEY_DAILY_ATTEMPTS, 0);
+            int consecutiveFailures = Math.max(0, state.getInt(BingWallpaperPolicy.KEY_CONSECUTIVE_FAILURES, 0));
+            long nextRetryAt = state.getLong(BingWallpaperPolicy.KEY_NEXT_RETRY_AT, 0L);
 
-            BitmapFactory.Options bounds = new BitmapFactory.Options();
-            bounds.inJustDecodeBounds = true;
-            BitmapFactory.decodeFile(part.getPath(), bounds);
-            if (!WallpaperCatalogPolicy.validDimensions(bounds.outWidth, bounds.outHeight)) {
-                throw new IOException("Invalid Bing wallpaper dimensions");
+            if (!BingWallpaperPolicy.shouldFetchToday(lastImageDay, lastAttemptDay, storedAttempts, today)) {
+                return new RefreshResult(false, true, false, false, false, cachedTitle(), null);
             }
-
-            // Atomically replace local Bing cache only after full download & dimension verification.
-            File target = imageFile();
-            if (!part.renameTo(target)) {
-                copyFile(part, target);
-                part.delete();
+            if (BingWallpaperPolicy.isInBackoff(nowMs, nextRetryAt)) {
+                return new RefreshResult(false, false, true, false, false, cachedTitle(), null);
             }
-
-            state.edit()
-                    .putString(BingWallpaperPolicy.KEY_LAST_IMAGE_DAY, today)
-                    .putString(BingWallpaperPolicy.KEY_LAST_TITLE, entry.title)
-                    .putString(BingWallpaperPolicy.KEY_LAST_COPYRIGHT, entry.copyright)
-                    .apply();
-
-            if (host != null && BingWallpaperPolicy.UNIFIED_ID.equals(host.preferences.getString("wallpaper_id", ""))) {
-                File staged = File.createTempFile("bing-pub-", ".img", host.getFilesDir());
-                try {
-                    copyFile(target, staged);
-                    File published = WallpaperFile.publish(staged, host.getFilesDir());
-                    host.preferences.edit()
-                            .putString("wallpaper", Uri.fromFile(published).toString())
-                            .putString("wallpaper_video", "")
-                            .putString("wallpaper_label", BingWallpaperPolicy.DISPLAY_TITLE)
+            final boolean networkAvailable = isNetworkAvailable();
+            if (!networkAvailable) {
+                return new RefreshResult(false, false, false, false, false, cachedTitle(), "网络未连接");
+            }
+            final int nextAttempts = BingWallpaperPolicy.attemptsForDay(lastAttemptDay, storedAttempts, today) + 1;
+            final boolean[] attemptRecorded = {false};
+            Runnable recordOnDispatch = () -> {
+                if (!attemptRecorded[0] && BingWallpaperPolicy.shouldRecordDailyAttempt(networkAvailable, true)) {
+                    attemptRecorded[0] = true;
+                    state.edit()
+                            .putString(BingWallpaperPolicy.KEY_LAST_ATTEMPT_DAY, today)
+                            .putInt(BingWallpaperPolicy.KEY_DAILY_ATTEMPTS, nextAttempts)
                             .apply();
-                } catch (IOException error) {
-                    staged.delete();
-                    throw error;
                 }
+            };
+
+            File part = new File(context.getFilesDir(), "bing-daily.jpg.part");
+            try {
+                byte[] jsonBytes = downloadHttpsBytes(BingWallpaperPolicy.API_URL, BingWallpaperPolicy.MAX_JSON_BYTES, recordOnDispatch);
+                BingWallpaperPolicy.Entry entry = BingWallpaperPolicy.parseArchiveJson(
+                        new String(jsonBytes, StandardCharsets.UTF_8));
+                downloadHttpsToFile(entry.imageUrl, part, BingWallpaperPolicy.MAX_IMAGE_BYTES);
+
+                BitmapFactory.Options bounds = new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                BitmapFactory.decodeFile(part.getPath(), bounds);
+                if (!WallpaperCatalogPolicy.validDimensions(bounds.outWidth, bounds.outHeight)) {
+                    throw new IOException("Invalid Bing wallpaper dimensions");
+                }
+
+                // Atomically replace local Bing cache only after full download & dimension verification.
+                File target = imageFile();
+                if (!part.renameTo(target)) {
+                    copyFile(part, target);
+                    part.delete();
+                }
+
+                state.edit()
+                        .putString(BingWallpaperPolicy.KEY_LAST_IMAGE_DAY, today)
+                        .putString(BingWallpaperPolicy.KEY_LAST_TITLE, entry.title)
+                        .putString(BingWallpaperPolicy.KEY_LAST_COPYRIGHT, entry.copyright)
+                        .putInt(BingWallpaperPolicy.KEY_CONSECUTIVE_FAILURES, 0)
+                        .putLong(BingWallpaperPolicy.KEY_NEXT_RETRY_AT, 0L)
+                        .apply();
+
+                if (host != null && BingWallpaperPolicy.UNIFIED_ID.equals(host.preferences.getString("wallpaper_id", ""))) {
+                    File staged = File.createTempFile("bing-pub-", ".img", host.getFilesDir());
+                    try {
+                        copyFile(target, staged);
+                        File published = WallpaperFile.publish(staged, host.getFilesDir());
+                        host.preferences.edit()
+                                .putString("wallpaper", Uri.fromFile(published).toString())
+                                .putString("wallpaper_video", "")
+                                .putString("wallpaper_label", BingWallpaperPolicy.DISPLAY_TITLE)
+                                .apply();
+                    } catch (IOException error) {
+                        staged.delete();
+                        throw error;
+                    }
+                }
+                return new RefreshResult(true, false, false, false, true, entry.title, null);
+            } catch (Exception error) {
+                part.delete();
+                int nextFailures = consecutiveFailures + 1;
+                long backoffMs = BingWallpaperPolicy.backoffDelayMs(nextFailures);
+                state.edit()
+                        .putInt(BingWallpaperPolicy.KEY_CONSECUTIVE_FAILURES, nextFailures)
+                        .putLong(BingWallpaperPolicy.KEY_NEXT_RETRY_AT, System.currentTimeMillis() + backoffMs)
+                        .apply();
+                Diagnostics.event("BING_WALLPAPER_FETCH_FAILED");
+                return new RefreshResult(attemptRecorded[0], false, false, false, false, cachedTitle(), error.getMessage());
             }
-            return new RefreshResult(true, false, true, entry.title, null);
-        } catch (Exception error) {
-            part.delete();
-            Diagnostics.event("BING_WALLPAPER_FETCH_FAILED");
-            return new RefreshResult(attemptRecorded[0], false, false, cachedTitle(), error.getMessage());
+        } finally {
+            inFlight.release();
         }
     }
 

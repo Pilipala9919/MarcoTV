@@ -517,6 +517,7 @@ public final class MainActivity extends Activity {
         taskReads.close();
         taskImages.close();
         taskCommands.shutdownNow();
+        if (bingWallpapers != null) bingWallpapers.shutdown();
         loader.shutdownNow();
         if (receiverRegistered) {
             unregisterReceiver(packageChanges);
@@ -570,9 +571,8 @@ public final class MainActivity extends Activity {
     void maybeRefreshBingWallpaper() {
         if (bingWallpapers == null || preferences == null) return;
         if (!BingWallpaperPolicy.UNIFIED_ID.equals(preferences.getString("wallpaper_id", ""))) return;
-        if (!bingWallpapers.canFetchToday()) return;
-        loader.execute(() -> {
-            BingWallpaperStore.RefreshResult res = bingWallpapers.refreshIfDue(MainActivity.this);
+        if (!bingWallpapers.canFetchNow()) return;
+        bingWallpapers.refreshAsync(MainActivity.this, res -> {
             if (res.updated && !isDestroyed()) {
                 handler.post(MainActivity.this::loadWallpaper);
             }

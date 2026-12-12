@@ -35,7 +35,13 @@ assert '>bing.com<' in nsc and '>bing.net<' in nsc, 'network_security_config mus
 bing_store = (ROOT / 'app/src/main/java/com/pilipala/tvhome/BingWallpaperStore.java').read_text(encoding='utf-8')
 assert 'setInstanceFollowRedirects(false)' in bing_store, 'BingWallpaperStore must validate redirects manually'
 assert 'BingWallpaperPolicy.isAllowedHttpsUrl' in bing_store, 'BingWallpaperStore must enforce HTTPS allowlist'
-assert 'BingWallpaperPolicy.shouldFetchToday' in bing_store, 'BingWallpaperStore must enforce at-most-once-per-day cap'
+assert 'BingWallpaperPolicy.shouldFetchToday' in bing_store, 'BingWallpaperStore must enforce daily attempt cap'
+assert 'BingWallpaperPolicy.SingleFlightGate' in bing_store and 'inFlight.tryAcquire()' in bing_store, \
+    'BingWallpaperStore must enforce single in-flight request via SingleFlightGate'
+assert 'BingWallpaperPolicy.backoffDelayMs(' in bing_store and 'BingWallpaperPolicy.isInBackoff(' in bing_store, \
+    'BingWallpaperStore must apply 5/15/60 minute backoff on consecutive failures'
+assert 'Marco-bing' in bing_store and 'void shutdown()' in bing_store, \
+    'BingWallpaperStore must use its own dedicated Marco-bing worker thread'
 assert 'part.delete()' in bing_store, 'BingWallpaperStore must clean only .part on failure and preserve previous image'
 assert 'isNetworkAvailable()' in bing_store and 'BingWallpaperPolicy.shouldRecordDailyAttempt' in bing_store, \
     'BingWallpaperStore must check network availability and record attempt only after request is dispatched'
@@ -60,6 +66,10 @@ assert 'wallpaperReads' not in slide_block, 'HomeView photo slideshow must not s
 main_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/MainActivity.java').read_text(encoding='utf-8')
 assert 'slideshowReads' in main_src and 'Marco-slideshow' in main_src, 'MainActivity must provide dedicated slideshowReads executor'
 assert 'slideshowReads.shutdownNow()' in main_src, 'MainActivity.onDestroy must shut down slideshowReads'
+bing_fn = main_src[main_src.index('void maybeRefreshBingWallpaper()'):main_src.index('int wallpaperGeneration()')]
+assert 'bingWallpapers.refreshAsync(' in bing_fn and 'loader.execute' not in bing_fn, \
+    'MainActivity.maybeRefreshBingWallpaper must use BingWallpaperStore dedicated thread, not shared loader'
+assert 'bingWallpapers.shutdown()' in main_src, 'MainActivity.onDestroy must shut down BingWallpaperStore executor'
 
 dream_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/MarcoDreamService.java').read_text(encoding='utf-8')
 assert 'PhotoSlideshowPolicy.evaluate' in dream_src, 'MarcoDreamService must support Ken Burns photo slideshow'

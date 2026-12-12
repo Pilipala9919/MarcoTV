@@ -85,7 +85,7 @@ final class WallpaperCenterDialog {
             String day = store == null ? "" : store.cachedDay();
             String sub = (store != null && store.hasCachedImage())
                     ? (store.cachedTitle() + (day.isEmpty() ? "" : " · " + day))
-                    : "仅 HTTPS · 每天最多更新一次";
+                    : "仅 HTTPS · 每天更新一次（失败最多尝试 3 次）";
             return new CardEntry(KIND_BING, BingWallpaperPolicy.UNIFIED_ID, BingWallpaperPolicy.DISPLAY_TITLE, sub);
         }
 
@@ -559,7 +559,7 @@ final class WallpaperCenterDialog {
     private void updateFooterHint(CardEntry entry) {
         if (entry == null) return;
         if (entry.kind == CardEntry.KIND_BING) {
-            footerHint.setText("必应每日一图：仅通过 HTTPS 拉取，每天最多一次；网络失败时自动保留上一张壁纸");
+            footerHint.setText("必应每日一图：仅通过 HTTPS 拉取，每天最多尝试 3 次并按失败退避；失败时自动保留上一张壁纸");
         } else if (entry.kind == CardEntry.KIND_IMPORTED) {
             footerHint.setText("确定立即应用  ·  菜单键弹出操作气泡（应用 / 重命名 / 删除）  ·  上键扫码导入");
         } else if (entry.kind == CardEntry.KIND_ONLINE && downloadProgress.containsKey(entry.online.id)) {
@@ -694,26 +694,31 @@ final class WallpaperCenterDialog {
             boolean hadCached = store.selectAsActive(host);
             refreshAllBadges();
             if (!store.canFetchToday()) {
-                host.toast(hadCached ? "已启用必应每日一图（今日已更新）" : "已设为必应每日一图（今日已达 1 次上限，保留当前壁纸）");
+                host.toast(hadCached ? "已启用必应每日一图（今日已更新或已达 3 次上限）" : "已设为必应每日一图（今日已达 3 次上限，保留当前壁纸）");
+                return;
+            }
+            if (store.isInBackoff()) {
+                host.toast("已设为必应每日一图，失败退避中，稍后自动重试");
+                return;
+            }
+            if (store.isRequestInFlight()) {
+                host.toast("正在通过 HTTPS 检查今日必应壁纸…");
                 return;
             }
             host.toast("已设为必应每日一图，正在通过 HTTPS 检查今日壁纸…");
-            applyExecutor.execute(() -> {
-                BingWallpaperStore.RefreshResult res = store.refreshIfDue(host);
-                host.handler.post(() -> {
-                    if (host.isDestroyed()) return;
-                    if (res.updated) {
-                        host.loadWallpaper();
-                        Bitmap prev = thumbCache.remove(BingWallpaperPolicy.UNIFIED_ID);
-                        if (prev != null && !prev.isRecycled()) prev.recycle();
-                        if (!closed.get()) reloadGrid();
-                        host.toast("必应每日一图已更新：" + res.title);
-                    } else if (!res.skippedDailyLimit) {
-                        if (!closed.get()) refreshAllBadges();
-                        host.toast("今日必应壁纸获取失败，已保留上一张壁纸");
-                    }
-                });
-            });
+            store.refreshAsync(host, res -> host.handler.post(() -> {
+                if (host.isDestroyed()) return;
+                if (res.updated) {
+                    host.loadWallpaper();
+                    Bitmap prev = thumbCache.remove(BingWallpaperPolicy.UNIFIED_ID);
+                    if (prev != null && !prev.isRecycled()) prev.recycle();
+                    if (!closed.get()) reloadGrid();
+                    host.toast("必应每日一图已更新：" + res.title);
+                } else if (!res.skippedDailyLimit && !res.skippedBackoff && !res.skippedInFlight) {
+                    if (!closed.get()) refreshAllBadges();
+                    host.toast("今日必应壁纸获取失败，已保留上一张壁纸");
+                }
+            }));
             return;
         }
         if (entry.kind == CardEntry.KIND_BUILTIN) {

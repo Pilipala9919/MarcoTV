@@ -9,10 +9,11 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 import java.util.TimeZone;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Pure HTTPS-only validation, once-per-day rate limiting, and JSON parsing policy
- * for F5 Bing Daily Wallpaper.
+ * Pure HTTPS-only validation, single-flight concurrency gate, daily attempt cap (3/day),
+ * failure backoff (5/15/60 min), and JSON parsing policy for F5 Bing Daily Wallpaper.
  */
 final class BingWallpaperPolicy {
     static final String UNIFIED_ID = "bing:daily";
@@ -23,13 +24,40 @@ final class BingWallpaperPolicy {
     static final int MAX_JSON_BYTES = 64 * 1024;
     static final long MAX_IMAGE_BYTES = 16L * 1024L * 1024L;
     static final int MAX_REDIRECTS = 3;
+    static final int MAX_DAILY_ATTEMPTS = 3;
+    static final long[] FAILURE_BACKOFF_MS = {
+            5L * 60_000L,
+            15L * 60_000L,
+            60L * 60_000L
+    };
+    static final long MAX_BACKOFF_MS = FAILURE_BACKOFF_MS[FAILURE_BACKOFF_MS.length - 1];
 
     /** Device-local state prefs (excluded from cross-device BackupStore). */
     static final String STATE_PREFS = "bing_wallpaper_state";
     static final String KEY_LAST_ATTEMPT_DAY = "last_attempt_day";
+    static final String KEY_DAILY_ATTEMPTS = "daily_attempt_count";
+    static final String KEY_CONSECUTIVE_FAILURES = "consecutive_failures";
+    static final String KEY_NEXT_RETRY_AT = "next_retry_at_ms";
     static final String KEY_LAST_IMAGE_DAY = "last_image_day";
     static final String KEY_LAST_TITLE = "last_title";
     static final String KEY_LAST_COPYRIGHT = "last_copyright";
+
+    /** Ensures at most one Bing network request executes at a time across all callers. */
+    static final class SingleFlightGate {
+        private final AtomicBoolean running = new AtomicBoolean(false);
+
+        boolean tryAcquire() {
+            return running.compareAndSet(false, true);
+        }
+
+        void release() {
+            running.set(false);
+        }
+
+        boolean isRunning() {
+            return running.get();
+        }
+    }
 
     static final class Entry {
         final String startDate;
@@ -90,13 +118,46 @@ final class BingWallpaperPolicy {
         return fmt.format(new Date(epochMillis));
     }
 
-    /** Strictly enforces at most one Bing network fetch attempt per calendar day. */
-    static boolean shouldFetchToday(String lastAttemptDay, String todayKey) {
-        if (todayKey == null || todayKey.trim().isEmpty()) return false;
-        return !todayKey.equals(lastAttemptDay);
+    /** Returns attempts already made on todayKey (resets to 0 when the calendar day advances). */
+    static int attemptsForDay(String lastAttemptDay, int storedCount, String todayKey) {
+        if (todayKey == null || todayKey.trim().isEmpty()) return MAX_DAILY_ATTEMPTS;
+        if (!todayKey.equals(lastAttemptDay)) return 0;
+        return Math.max(0, storedCount);
     }
 
-    /** Only marks today's daily attempt after network availability is confirmed and an HTTP request is dispatched. */
+    /** Backoff schedule for consecutive failures: 5 min, 15 min, 60 min (capped at 60 min). */
+    static long backoffDelayMs(int consecutiveFailures) {
+        if (consecutiveFailures <= 0) return 0L;
+        int idx = Math.min(consecutiveFailures - 1, FAILURE_BACKOFF_MS.length - 1);
+        return FAILURE_BACKOFF_MS[idx];
+    }
+
+    /** Returns true while inside an active failure backoff window (guards against backward clock jumps). */
+    static boolean isInBackoff(long nowMs, long nextRetryAtMs) {
+        if (nextRetryAtMs <= 0L || nowMs <= 0L) return false;
+        long remaining = nextRetryAtMs - nowMs;
+        if (remaining <= 0L) return false;
+        return remaining <= MAX_BACKOFF_MS;
+    }
+
+    /**
+     * Allows fetching today only when today's image has not yet succeeded and fewer than
+     * {@link #MAX_DAILY_ATTEMPTS} (3) attempts have been made today.
+     */
+    static boolean shouldFetchToday(String lastImageDay, String lastAttemptDay, int storedAttempts, String todayKey) {
+        if (todayKey == null || todayKey.trim().isEmpty()) return false;
+        if (todayKey.equals(lastImageDay)) return false;
+        return attemptsForDay(lastAttemptDay, storedAttempts, todayKey) < MAX_DAILY_ATTEMPTS;
+    }
+
+    /** Combines daily success/3-attempt cap with the 5/15/60 minute consecutive-failure backoff gate. */
+    static boolean canFetchNow(String lastImageDay, String lastAttemptDay, int storedAttempts,
+                               long nextRetryAtMs, String todayKey, long nowMs) {
+        return shouldFetchToday(lastImageDay, lastAttemptDay, storedAttempts, todayKey)
+                && !isInBackoff(nowMs, nextRetryAtMs);
+    }
+
+    /** Only marks a daily attempt after network availability is confirmed and an HTTPS request is dispatched. */
     static boolean shouldRecordDailyAttempt(boolean networkAvailable, boolean requestDispatched) {
         return networkAvailable && requestDispatched;
     }

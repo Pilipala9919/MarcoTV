@@ -141,17 +141,55 @@ public final class PhotoAndBingChecks {
                         && !BingWallpaperPolicy.isAllowedHttpsUrl("")
                         && !BingWallpaperPolicy.isAllowedHttpsUrl(null));
 
-        // 4. Bing daily rate limit (at most once per calendar day)
+        // 4. Bing daily rate limit (max 3 attempts/day, stops after daily success, resets next day)
         TimeZone utc = TimeZone.getTimeZone("UTC");
-        String day1 = BingWallpaperPolicy.dayKey(1797033600000L, utc); // 2026-12-12T00:00:00Z
-        String day1Later = BingWallpaperPolicy.dayKey(1797033600000L + 12 * 3600_000L, utc);
-        String day2 = BingWallpaperPolicy.dayKey(1797033600000L + 24 * 3600_000L, utc);
-        check("bing_daily_limit_allows_once_per_day_and_resets_next_day",
-                day1.equals(day1Later)
+        long tDay1 = 1797033600000L; // 2026-12-12T00:00:00Z
+        String day1 = BingWallpaperPolicy.dayKey(tDay1, utc);
+        String day1Later = BingWallpaperPolicy.dayKey(tDay1 + 12 * 3600_000L, utc);
+        String day2 = BingWallpaperPolicy.dayKey(tDay1 + 24 * 3600_000L, utc);
+        check("bing_daily_limit_allows_up_to_3_attempts_stops_after_success_and_resets_next_day",
+                BingWallpaperPolicy.MAX_DAILY_ATTEMPTS == 3
+                        && day1.equals(day1Later)
                         && !day1.equals(day2)
-                        && BingWallpaperPolicy.shouldFetchToday("", day1)
-                        && !BingWallpaperPolicy.shouldFetchToday(day1, day1Later)
-                        && BingWallpaperPolicy.shouldFetchToday(day1, day2));
+                        && BingWallpaperPolicy.shouldFetchToday("", "", 0, day1)
+                        && BingWallpaperPolicy.shouldFetchToday("", day1, 1, day1Later)
+                        && BingWallpaperPolicy.shouldFetchToday("", day1, 2, day1Later)
+                        && !BingWallpaperPolicy.shouldFetchToday("", day1, 3, day1Later)
+                        // Successful fetch today stops further fetches today even if < 3 attempts
+                        && !BingWallpaperPolicy.shouldFetchToday(day1, day1, 1, day1Later)
+                        // Next calendar day resets attempt count and allows fetching again
+                        && BingWallpaperPolicy.attemptsForDay(day1, 3, day2) == 0
+                        && BingWallpaperPolicy.shouldFetchToday(day1, day1, 3, day2));
+
+        // 4b. Consecutive failure backoff: 5, 15, 60 minutes + clock-jump guard
+        long min5 = 5L * 60_000L;
+        long min15 = 15L * 60_000L;
+        long min60 = 60L * 60_000L;
+        check("bing_consecutive_failure_backoff_is_5_15_60_minutes",
+                BingWallpaperPolicy.backoffDelayMs(0) == 0L
+                        && BingWallpaperPolicy.backoffDelayMs(1) == min5
+                        && BingWallpaperPolicy.backoffDelayMs(2) == min15
+                        && BingWallpaperPolicy.backoffDelayMs(3) == min60
+                        && BingWallpaperPolicy.backoffDelayMs(8) == min60
+                        && BingWallpaperPolicy.isInBackoff(tDay1 + 1_000L, tDay1 + min5)
+                        && !BingWallpaperPolicy.isInBackoff(tDay1 + min5, tDay1 + min5)
+                        // Backward clock jump (> MAX_BACKOFF_MS remaining) must not lock out forever
+                        && !BingWallpaperPolicy.isInBackoff(tDay1, tDay1 + min60 + 60_000L)
+                        && !BingWallpaperPolicy.canFetchNow("", day1, 1, tDay1 + min5, day1, tDay1 + 60_000L)
+                        && BingWallpaperPolicy.canFetchNow("", day1, 1, tDay1 + min5, day1, tDay1 + min5));
+
+        // 4c. Single-flight gate allows strictly one request at a time
+        BingWallpaperPolicy.SingleFlightGate gate = new BingWallpaperPolicy.SingleFlightGate();
+        check("bing_single_flight_gate_allows_only_one_concurrent_request",
+                !gate.isRunning()
+                        && gate.tryAcquire()
+                        && gate.isRunning()
+                        && !gate.tryAcquire()
+                        && gate.isRunning());
+        gate.release();
+        check("bing_single_flight_gate_allows_next_request_after_release",
+                !gate.isRunning() && gate.tryAcquire());
+        gate.release();
 
         check("bing_daily_attempt_recorded_only_when_online_and_request_sent",
                 !BingWallpaperPolicy.shouldRecordDailyAttempt(false, false)
