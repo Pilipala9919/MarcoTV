@@ -18,8 +18,15 @@ final class FolderModel {
     static final long MERGE_TOTAL_MS = MERGE_HOLD_MS + MERGE_CONFIRM_MS;
     static final int MAX_FOLDERS = 40;
     static final int MAX_ITEMS_PER_FOLDER = 36;
+    static final int MIN_VISIBLE_MEMBERS = 2;
+    /** Shared monitor serializing all folder reads/writes across AppCatalog, CardMover, CardStore, and BackupStore. */
+    static final Object FOLDER_LOCK = new Object();
 
     private FolderModel() {}
+
+    static boolean shouldDisplayAsFolder(int visibleMemberCount) {
+        return visibleMemberCount >= MIN_VISIBLE_MEMBERS;
+    }
 
     static boolean isFolderId(String id) {
         return SettingsCatalog.validFolderId(id);
@@ -72,6 +79,23 @@ final class FolderModel {
      */
     static boolean migrateAndSanitize(SharedPreferences cardsPrefs) {
         if (cardsPrefs == null) return false;
+        synchronized (FOLDER_LOCK) {
+            return sanitizeLocked(cardsPrefs, null);
+        }
+    }
+
+    /**
+     * Removes folder members that are no longer present in {@code existingMemberIds} (e.g. uninstalled apps),
+     * dissolving any folder left with fewer than {@link #MIN_VISIBLE_MEMBERS} members.
+     */
+    static boolean pruneMissingMembers(SharedPreferences cardsPrefs, Set<String> existingMemberIds) {
+        if (cardsPrefs == null || existingMemberIds == null || existingMemberIds.isEmpty()) return false;
+        synchronized (FOLDER_LOCK) {
+            return sanitizeLocked(cardsPrefs, existingMemberIds);
+        }
+    }
+
+    private static boolean sanitizeLocked(SharedPreferences cardsPrefs, Set<String> existingMemberIds) {
         Map<String, ?> all = cardsPrefs.getAll();
         boolean hasAnyFolderData = all.containsKey(PREF_FOLDERS);
         if (!hasAnyFolderData) {
@@ -115,11 +139,17 @@ final class FolderModel {
             List<String> decoded = decodeMembers(rawMembers);
             ArrayList<String> unique = new ArrayList<>();
             for (String m : decoded) {
+                if (existingMemberIds != null && !existingMemberIds.contains(m)) continue;
                 if (assignedMembers.add(m)) unique.add(m);
             }
-            if (unique.isEmpty()) continue;
+            if (unique.size() < MIN_VISIBLE_MEMBERS) continue;
             cleanIds.add(folderId);
             cleanEncoded.put(folderId, encodeMembers(unique));
+        }
+
+        LinkedHashSet<String> droppedIds = new LinkedHashSet<>();
+        for (String folderId : candidateIds) {
+            if (!cleanIds.contains(folderId)) droppedIds.add(folderId);
         }
 
         boolean changed = !orphanKeys.isEmpty();
@@ -131,6 +161,11 @@ final class FolderModel {
         }
         for (String key : all.keySet()) {
             if (key != null && key.startsWith(KEY_PREFIX) && !cleanEncoded.containsKey(key)) {
+                changed = true;
+            }
+        }
+        for (String dropped : droppedIds) {
+            if (all.containsKey("name:" + dropped) || all.containsKey("size:" + dropped)) {
                 changed = true;
             }
         }
@@ -147,6 +182,33 @@ final class FolderModel {
         for (String key : all.keySet()) {
             if (key != null && key.startsWith(KEY_PREFIX) && !cleanEncoded.containsKey(key)) {
                 edit.remove(key);
+            }
+        }
+        Object rawPinned = all.get("pinned");
+        LinkedHashSet<String> pinned = null;
+        boolean pinnedChanged = false;
+        if (rawPinned instanceof Set) {
+            pinned = new LinkedHashSet<>();
+            for (Object item : (Set<?>) rawPinned) {
+                if (item instanceof String) pinned.add((String) item);
+            }
+        }
+        for (String dropped : droppedIds) {
+            edit.remove("name:" + dropped);
+            edit.remove("size:" + dropped);
+            if (pinned != null && pinned.remove(dropped)) pinnedChanged = true;
+        }
+        if (pinnedChanged) {
+            edit.putStringSet("pinned", pinned);
+            Object rawPinOrder = all.get("pin_order");
+            if (rawPinOrder instanceof String && !((String) rawPinOrder).isEmpty()) {
+                StringBuilder nextOrder = new StringBuilder();
+                for (String part : ((String) rawPinOrder).split("\\|")) {
+                    if (part.isEmpty() || droppedIds.contains(part)) continue;
+                    if (nextOrder.length() > 0) nextOrder.append('|');
+                    nextOrder.append(part);
+                }
+                edit.putString("pin_order", nextOrder.toString());
             }
         }
         if (cleanIds.isEmpty()) {

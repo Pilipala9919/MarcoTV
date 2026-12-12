@@ -180,6 +180,9 @@ public final class MainActivity extends Activity {
                 ArtworkCache.invalidatePackage(pkg);
                 if (Intent.ACTION_PACKAGE_REMOVED.equals(intent.getAction())) {
                     boolean replacing = intent.getBooleanExtra(Intent.EXTRA_REPLACING, false);
+                    if (!replacing && cards != null) {
+                        cards.removeUninstalledMember(pkg);
+                    }
                     if (AutoLaunchPolicy.clearIfPackageUninstalled(preferences, pkg, replacing)) {
                         cancelPendingAutoLaunch();
                         Diagnostics.event("AUTO_LAUNCH_CLEARED_UNINSTALL");

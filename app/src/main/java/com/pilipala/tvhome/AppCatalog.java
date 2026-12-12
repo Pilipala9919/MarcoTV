@@ -157,6 +157,7 @@ final class AppCatalog {
             PackageManager pm = host.getPackageManager();
             HashSet<String> seen = new HashSet<>();
             HashSet<String> excluded = new HashSet<>(Arrays.asList(host.getPackageName(), "com.spocky.projengmenu", "com.mitv.tvhome"));
+            boolean appDiscoverySucceeded = false;
             try {
                 for (ResolveInfo r : pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER), 0)) {
                     if(generation!=loadGeneration||Thread.currentThread().isInterrupted())return;
@@ -223,6 +224,7 @@ final class AppCatalog {
                     if (bi < 0) bi = 1000;
                     return ai != bi ? ai - bi : a.label.compareToIgnoreCase(b.label);
                 });
+                appDiscoverySucceeded = true;
             } catch (Exception ex) {
                 android.util.Log.e("TVHome", "Application discovery", ex);
             }
@@ -303,7 +305,15 @@ final class AppCatalog {
                 Iterator<Tile> iterator = r.tiles.iterator();
                 while (iterator.hasNext()) if (host.cards.contains("hidden", iterator.next().id)) iterator.remove();
             }
-            host.cards.sanitizeFolders();
+            if (appDiscoverySucceeded && !catalog.isEmpty()) {
+                HashSet<String> existingMemberIds = new HashSet<>(catalog.size());
+                for (Tile t : catalog) {
+                    if (t != null && t.id != null) existingMemberIds.add(t.id);
+                }
+                host.cards.pruneUninstalledFolderMembers(existingMemberIds);
+            } else {
+                host.cards.sanitizeFolders();
+            }
             Map<String, List<String>> folders = host.cards.allFolders();
             if (!folders.isEmpty()) {
                 applyFoldersToRow(apps, folders);
@@ -412,7 +422,7 @@ final class AppCatalog {
                     if (firstMemberId == null) firstMemberId = memberId;
                 }
             }
-            if (children.isEmpty() || firstMemberId == null) continue;
+            if (!FolderModel.shouldDisplayAsFolder(children.size()) || firstMemberId == null) continue;
             Tile folderTile = new Tile();
             folderTile.id = folderId;
             folderTile.kind = Tile.KIND_FOLDER;

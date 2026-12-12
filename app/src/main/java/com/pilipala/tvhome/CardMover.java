@@ -182,47 +182,49 @@ final class CardMover {
         }
 
         String focusFolderId;
-        if (target.isFolder()) {
-            if (!host.cards.addToFolder(target.id, moving.id)) {
-                host.toast("文件夹已满或包含重复应用");
-                finish(false);
-                return;
+        synchronized (FolderModel.FOLDER_LOCK) {
+            if (target.isFolder()) {
+                if (!host.cards.addToFolder(target.id, moving.id)) {
+                    host.toast("文件夹已满或包含重复应用");
+                    finish(false);
+                    return;
+                }
+                focusFolderId = target.id;
+                ArrayList<Tile> nextOrder = new ArrayList<>();
+                for (int i = 0; i < rowRef.tiles.size(); i++) {
+                    if (i != from) nextOrder.add(rowRef.tiles.get(i));
+                }
+                rowRef.tiles = nextOrder;
+                persistRowOrder(rowRef);
+                host.toast("已加入文件夹「" + target.label + "」");
+            } else {
+                String newFolderId = host.cards.createFolder(target.id, moving.id, FolderModel.DEFAULT_TITLE);
+                if (newFolderId == null) {
+                    host.toast("无法创建文件夹");
+                    finish(false);
+                    return;
+                }
+                if (target.pinned) {
+                    host.cards.pinFirst(newFolderId);
+                    host.cards.unpin(target.id);
+                    host.cards.unpin(moving.id);
+                }
+                focusFolderId = newFolderId;
+                Tile placeholder = new Tile();
+                placeholder.id = newFolderId;
+                placeholder.kind = Tile.KIND_FOLDER;
+                placeholder.label = FolderModel.DEFAULT_TITLE;
+                placeholder.pinned = target.pinned;
+                ArrayList<Tile> nextOrder = new ArrayList<>();
+                for (int i = 0; i < rowRef.tiles.size(); i++) {
+                    if (i == from) continue;
+                    if (i == targetIndex) nextOrder.add(placeholder);
+                    else nextOrder.add(rowRef.tiles.get(i));
+                }
+                rowRef.tiles = nextOrder;
+                persistRowOrder(rowRef);
+                host.toast("已创建文件夹「" + FolderModel.DEFAULT_TITLE + "」");
             }
-            focusFolderId = target.id;
-            ArrayList<Tile> nextOrder = new ArrayList<>();
-            for (int i = 0; i < rowRef.tiles.size(); i++) {
-                if (i != from) nextOrder.add(rowRef.tiles.get(i));
-            }
-            rowRef.tiles = nextOrder;
-            persistRowOrder(rowRef);
-            host.toast("已加入文件夹「" + target.label + "」");
-        } else {
-            String newFolderId = host.cards.createFolder(target.id, moving.id, FolderModel.DEFAULT_TITLE);
-            if (newFolderId == null) {
-                host.toast("无法创建文件夹");
-                finish(false);
-                return;
-            }
-            if (target.pinned) {
-                host.cards.pinFirst(newFolderId);
-                host.cards.unpin(target.id);
-                host.cards.unpin(moving.id);
-            }
-            focusFolderId = newFolderId;
-            Tile placeholder = new Tile();
-            placeholder.id = newFolderId;
-            placeholder.kind = Tile.KIND_FOLDER;
-            placeholder.label = FolderModel.DEFAULT_TITLE;
-            placeholder.pinned = target.pinned;
-            ArrayList<Tile> nextOrder = new ArrayList<>();
-            for (int i = 0; i < rowRef.tiles.size(); i++) {
-                if (i == from) continue;
-                if (i == targetIndex) nextOrder.add(placeholder);
-                else nextOrder.add(rowRef.tiles.get(i));
-            }
-            rowRef.tiles = nextOrder;
-            persistRowOrder(rowRef);
-            host.toast("已创建文件夹「" + FolderModel.DEFAULT_TITLE + "」");
         }
 
         movingRow = null;

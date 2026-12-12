@@ -49,4 +49,16 @@ assert 'FolderModel.migrateAndSanitize' in backup_src, 'BackupStore must run fol
 
 stage_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/DesktopStage.java').read_text(encoding='utf-8')
 assert 'FolderOverlay' in stage_src, 'DesktopStage must host FolderOverlay for in-place expansion'
+
+store_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/CardStore.java').read_text(encoding='utf-8')
+assert 'synchronized (FolderModel.FOLDER_LOCK)' in store_src, 'CardStore folder ops must synchronize on FolderModel.FOLDER_LOCK'
+assert 'synchronized (FolderModel.FOLDER_LOCK)' in mover_src, 'CardMover folder writes must synchronize on FolderModel.FOLDER_LOCK'
+
+catalog_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/AppCatalog.java').read_text(encoding='utf-8')
+assert 'FolderModel.shouldDisplayAsFolder(children.size())' in catalog_src, \
+    'AppCatalog must not display folders with fewer than 2 visible members'
+assert 'pruneUninstalledFolderMembers(' in catalog_src, \
+    'AppCatalog must prune uninstalled members from stored folders'
+assert 'removeUninstalledMember(pkg)' in main_src, \
+    'MainActivity package removal receiver must strip uninstalled members from folders'
 print('PASS folder_source_wiring')

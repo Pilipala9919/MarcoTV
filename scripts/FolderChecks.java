@@ -143,26 +143,60 @@ public final class FolderChecks {
                         && deviceCards.getStringSet("favorites", Collections.emptySet()).contains("com.legacy.a")
                         && "老应用".equals(deviceCards.getString("name:com.legacy.a", "")));
 
-        // 6. Orphan, duplicate-member, and invalid-folder migration repair is idempotent
+        // 6. Orphan, duplicate-member, <2-member, and invalid-folder migration repair is idempotent
         MemoryPrefs messy = new MemoryPrefs();
         messy.edit()
                 .putStringSet(FolderModel.PREF_FOLDERS, new LinkedHashSet<>(Arrays.asList("folder:a", "folder:missing", "folder:BAD!")))
                 .putString("folder:a", "com.one|com.two|folder:nested")
-                .putString("folder:orphan", "com.two|com.three")
+                .putString("folder:orphan_single", "com.two|com.three")
+                .putString("name:folder:orphan_single", "单成员应解散")
+                .putString("folder:orphan_valid", "com.two|com.four|com.five")
                 .putString("folder:empty", "folder:nested")
-                .putString("folder:../bad", "com.four")
+                .putString("folder:../bad", "com.six")
                 .apply();
         boolean repaired = FolderModel.migrateAndSanitize(messy);
         boolean secondPass = FolderModel.migrateAndSanitize(messy);
         Set<String> cleanIds = messy.getStringSet(FolderModel.PREF_FOLDERS, Collections.emptySet());
-        check("migration_repairs_orphans_duplicates_and_nested_idempotently",
+        check("migration_repairs_orphans_duplicates_and_dissolves_sub2_idempotently",
                 repaired
                         && !secondPass
-                        && cleanIds.equals(new LinkedHashSet<>(Arrays.asList("folder:a", "folder:orphan")))
+                        && cleanIds.equals(new LinkedHashSet<>(Arrays.asList("folder:a", "folder:orphan_valid")))
                         && "com.one|com.two".equals(messy.getString("folder:a", ""))
-                        && "com.three".equals(messy.getString("folder:orphan", ""))
+                        && "com.four|com.five".equals(messy.getString("folder:orphan_valid", ""))
+                        && !messy.contains("folder:orphan_single")
+                        && !messy.contains("name:folder:orphan_single")
                         && !messy.contains("folder:empty")
                         && !messy.contains("folder:../bad"));
+
+        // 6b. Visible member < 2 display rule + pruning uninstalled members
+        check("folders_require_at_least_two_visible_members",
+                !FolderModel.shouldDisplayAsFolder(0)
+                        && !FolderModel.shouldDisplayAsFolder(1)
+                        && FolderModel.shouldDisplayAsFolder(2)
+                        && FolderModel.shouldDisplayAsFolder(5));
+
+        MemoryPrefs prunePrefs = new MemoryPrefs();
+        prunePrefs.edit()
+                .putStringSet(FolderModel.PREF_FOLDERS, new LinkedHashSet<>(Arrays.asList("folder:keep", "folder:dissolve")))
+                .putString("folder:keep", "com.a|com.b|com.gone1")
+                .putString("folder:dissolve", "com.c|com.gone2")
+                .putString("name:folder:dissolve", "即将解散")
+                .putStringSet("pinned", new LinkedHashSet<>(Arrays.asList("folder:dissolve", "com.a")))
+                .putString("pin_order", "folder:dissolve|com.a")
+                .apply();
+        Set<String> installed = new LinkedHashSet<>(Arrays.asList("com.a", "com.b", "com.c"));
+        boolean pruned = FolderModel.pruneMissingMembers(prunePrefs, installed);
+        boolean prunedAgain = FolderModel.pruneMissingMembers(prunePrefs, installed);
+        check("prune_missing_members_removes_uninstalled_and_dissolves_single_leftover",
+                pruned
+                        && !prunedAgain
+                        && prunePrefs.getStringSet(FolderModel.PREF_FOLDERS, Collections.emptySet())
+                                .equals(new LinkedHashSet<>(Arrays.asList("folder:keep")))
+                        && "com.a|com.b".equals(prunePrefs.getString("folder:keep", ""))
+                        && !prunePrefs.contains("folder:dissolve")
+                        && !prunePrefs.contains("name:folder:dissolve")
+                        && !prunePrefs.getStringSet("pinned", Collections.emptySet()).contains("folder:dissolve")
+                        && "com.a".equals(prunePrefs.getString("pin_order", "")));
 
         // 7. In-place overlay bounds & clamping + grid navigation
         float[] centered = FolderModel.computeOverlayBounds(700f, 620f, 1020f, 800f, 600f, 400f, 1920f, 1080f, 48f);
