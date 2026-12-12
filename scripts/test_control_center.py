@@ -48,4 +48,17 @@ assert 'keyWake.shouldIgnoreKeyLongPress(code)' in home_src, \
     'HomeView.onKeyLongPress must ignore long-press of waking key before release'
 assert 'shouldOpenFromTopBarUp(host.controlCenterEnabled(), row, event.getRepeatCount())' in home_src, \
     'HomeView must pass event.getRepeatCount() so held DPAD_UP auto-repeat does not open ControlCenter'
+assert 'host.controlCenter.drawStatus(canvas,x,y,alpha)' in home_src, \
+    'HomeView.wifiIcon must render iPhoneDuo-style status icon via ControlCenter.drawStatus'
+assert 'controlCenter.resumeStatus()' in main_src and 'controlCenter.pauseStatus()' in main_src, \
+    'MainActivity must start and stop ControlCenter status badge polling on resume/pause'
+
+duo_dir = ROOT / 'app/src/main/assets/duo'
+duo_names = [
+    'auth', 'cast', 'fail', 'lan-recv', 'limited', 'off', 'pair',
+    'pending', 'recv', 'saved', 'update', 'wifi', 'wired-auth', 'wired-pair', 'wired',
+]
+for icon_name in duo_names:
+    asset = duo_dir / f'{icon_name}.png'
+    assert asset.is_file() and asset.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'), f'Missing valid PNG duo asset: {asset}'
 print('PASS control_center_source_wiring')

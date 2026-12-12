@@ -69,6 +69,10 @@ final class PhoneManager implements PhoneHttp.Handler {
     boolean active(){
         return !closed;
     }
+    int receivePercent(){return server==null?-1:server.receivePercent;}
+    boolean receiveFailed(){return server!=null&&server.recentFileFailure();}
+    boolean paired(){return active()&&approved;}
+    boolean awaitingConfirmation(){return active()&&!approved&&!nonce.isEmpty();}
     void catalogChanged(){
         revision++;
     }
@@ -793,6 +797,7 @@ final class PhoneManager implements PhoneHttp.Handler {
                     host.wallpaperLibrary.applyEntry(host,entry);
                     revision++;
                     notifyWallpaperChanged();
+                    if(host.controlCenter!=null)host.controlCenter.receivedFile();
                     host.toast("已导入并应用壁纸："+entry.title);
                     return json(state());
                 }catch(IOException error){
@@ -847,6 +852,7 @@ final class PhoneManager implements PhoneHttp.Handler {
                     host.cards.markImageCover(cardId,bmp);
                     host.catalog.applyCoverImage(cardId,bmp);
                     revision++;
+                    if(host.controlCenter!=null)host.controlCenter.receivedFile();
                     host.toast("已更新卡片封面："+tileName);
                     return json(state());
                 }finally{
@@ -886,6 +892,7 @@ final class PhoneManager implements PhoneHttp.Handler {
                     host.wallpaperLibrary.applyEntry(host,entry);
                     revision++;
                     notifyWallpaperChanged();
+                    if(host.controlCenter!=null)host.controlCenter.receivedFile();
                     host.toast("已导入动态壁纸："+entry.title);
                     return json(state());
                 }catch(IOException error){
@@ -945,6 +952,7 @@ final class PhoneManager implements PhoneHttp.Handler {
                     host.wallpaperLibrary.applyEntry(host,entry);
                     revision++;
                     notifyWallpaperChanged();
+                    if(host.controlCenter!=null)host.controlCenter.receivedFile();
                     host.toast("已导入动态壁纸："+entry.title);
                     return json(state());
                 }catch(IOException error){

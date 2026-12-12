@@ -4,6 +4,8 @@ package com.pilipala.tvhome;
 
 import android.app.ActivityManager;
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -12,6 +14,8 @@ import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.media.AudioManager;
 import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.NetworkInfo;
 import android.net.TrafficStats;
 import android.net.wifi.WifiInfo;
@@ -22,8 +26,11 @@ import android.provider.Settings;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import java.io.IOException;
+import java.io.InputStream;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.Locale;
 
 /**
@@ -86,6 +93,35 @@ final class ControlCenter extends View {
     private VolumeRepeatEngine volumeRepeat;
     private int heldVolumeKey;
     private final StabilityGuards.BackdropVersionTracker backdropTracker = new StabilityGuards.BackdropVersionTracker();
+
+    // iPhoneDuo-style top-bar dynamic status badge state (assets/duo/*.png)
+    private final HashMap<String, Bitmap> duoArt = new HashMap<>();
+    private final Paint duoIconPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final RectF duoIconBounds = new RectF();
+    private String statusNetworkIcon = "pending";
+    private long statusNetworkRefreshAt;
+    private long statusSavedUntil;
+    private boolean statusUpdateReady;
+    private String lastStatusIcon = "";
+    private int lastReceivePercent = -1;
+    private boolean statusBadgeActive;
+
+    private final Runnable statusBadgeTick = new Runnable() {
+        @Override public void run() {
+            if (!statusBadgeActive || !host.foreground) return;
+            statusNetworkRefreshAt = 0L;
+            readStatusNetwork();
+            statusUpdateReady = host.updates != null && host.updates.updates != null && host.updates.updates.ready();
+            int progress = host.phone == null ? -1 : host.phone.receivePercent();
+            String name = currentStatusIconName();
+            if (!lastStatusIcon.equals(name) || lastReceivePercent != progress) {
+                lastStatusIcon = name;
+                lastReceivePercent = progress;
+                if (host.home != null) host.home.invalidate();
+            }
+            host.handler.postDelayed(this, progress >= 0 ? 250L : 2500L);
+        }
+    };
 
     private final Runnable statusPoller = new Runnable() {
         @Override public void run() {
@@ -322,12 +358,115 @@ final class ControlCenter extends View {
 
     @Override protected void onDetachedFromWindow() {
         stopPolling();
+        pauseStatus();
         stopVolumeHold();
         if (revealMotion != null) {
             revealMotion.dispose();
             revealMotion = null;
         }
+        for (Bitmap b : duoArt.values()) {
+            if (b != null && !b.isRecycled()) b.recycle();
+        }
+        duoArt.clear();
         super.onDetachedFromWindow();
+    }
+
+    void resumeStatus() {
+        statusBadgeActive = true;
+        host.handler.removeCallbacks(statusBadgeTick);
+        statusBadgeTick.run();
+    }
+
+    void pauseStatus() {
+        statusBadgeActive = false;
+        host.handler.removeCallbacks(statusBadgeTick);
+    }
+
+    void receivedFile() {
+        statusSavedUntil = SystemClock.elapsedRealtime() + 5000L;
+        if (host.home != null) {
+            host.home.invalidate();
+            host.home.postInvalidateDelayed(5050L);
+        }
+    }
+
+    private Bitmap duoIcon(String name) {
+        Bitmap cached = duoArt.get(name);
+        if (cached != null && !cached.isRecycled()) return cached;
+        try (InputStream in = host.getAssets().open("duo/" + name + ".png")) {
+            cached = BitmapFactory.decodeStream(in);
+            if (cached != null) duoArt.put(name, cached);
+            return cached;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private void readStatusNetwork() {
+        long now = SystemClock.elapsedRealtime();
+        if (now < statusNetworkRefreshAt) return;
+        statusNetworkRefreshAt = now + 2500L;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) host.getSystemService(Context.CONNECTIVITY_SERVICE);
+            Network network = cm == null ? null : cm.getActiveNetwork();
+            NetworkCapabilities caps = (cm == null || network == null) ? null : cm.getNetworkCapabilities(network);
+            if (caps == null) {
+                statusNetworkIcon = "off";
+                return;
+            }
+            boolean wired = caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET);
+            boolean wireless = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+            statusNetworkIcon = wired ? "wired" : wireless ? "wifi" : "pending";
+            if (wireless && !wired && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                statusNetworkIcon = "limited";
+            }
+        } catch (RuntimeException ignored) {
+            statusNetworkIcon = "pending";
+        }
+    }
+
+    private String currentStatusIconName() {
+        readStatusNetwork();
+        int receivePercent = host.phone == null ? -1 : host.phone.receivePercent();
+        boolean receiveFailed = host.phone != null && host.phone.receiveFailed();
+        boolean awaitingConfirmation = host.phone != null && host.phone.awaitingConfirmation();
+        boolean recentlySaved = SystemClock.elapsedRealtime() < statusSavedUntil;
+        boolean castPlaying = host.cast != null && host.cast.isPlaying();
+        boolean paired = host.phone != null && host.phone.paired();
+        return ControlCenterModel.resolveStatusIconName(
+                statusNetworkIcon, receivePercent, receiveFailed,
+                awaitingConfirmation, recentlySaved, castPlaying, statusUpdateReady, paired);
+    }
+
+    /** Draws the iPhoneDuo-style dynamic status icon beside the top-right clock. */
+    boolean drawStatus(Canvas canvas, float x, float y, float alpha01) {
+        Bitmap b = duoIcon(currentStatusIconName());
+        if (b == null || b.isRecycled()) return false;
+        float clampedAlpha = Math.max(0f, Math.min(1f, alpha01));
+        duoIconPaint.setStyle(Paint.Style.FILL);
+        duoIconPaint.setColor(Color.WHITE);
+        duoIconPaint.setAlpha(Math.round(255f * clampedAlpha));
+        duoIconBounds.set(x - 28f, y - 28f, x + 28f, y + 28f);
+        canvas.drawBitmap(b, null, duoIconBounds, duoIconPaint);
+        int progress = host.phone == null ? -1 : host.phone.receivePercent();
+        if (progress >= 0) {
+            float radius = 31.7f * 0.7f;
+            float cy = y - 0.9f * 0.7f;
+            duoIconPaint.setStyle(Paint.Style.STROKE);
+            duoIconPaint.setStrokeWidth(3.5f);
+            duoIconPaint.setStrokeCap(Paint.Cap.ROUND);
+            int track = "limited".equals(statusNetworkIcon)
+                    ? DesignTokens.DUO_PROGRESS_LIMITED
+                    : DesignTokens.DUO_PROGRESS_TRACK;
+            duoIconPaint.setColor(withAlpha(track, clampedAlpha));
+            canvas.drawArc(x - radius, cy - radius, x + radius, cy + radius, 150f, 240f, false, duoIconPaint);
+            duoIconPaint.setColor(withAlpha(DesignTokens.DUO_PROGRESS_FILL, clampedAlpha));
+            canvas.drawArc(x - radius, cy - radius, x + radius, cy + radius, 150f, 240f * progress / 100f, false, duoIconPaint);
+            duoIconPaint.setColor(Color.WHITE);
+            duoIconPaint.setStyle(Paint.Style.FILL);
+        }
+        duoIconPaint.setAlpha(255);
+        return true;
     }
 
     private void sampleLiveStatus(boolean resetTraffic) {

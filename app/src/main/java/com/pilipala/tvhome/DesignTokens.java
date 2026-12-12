@@ -127,6 +127,9 @@ final class DesignTokens {
     static final int SUCCESS_BG = 0x2234C759;
     static final int SUCCESS_STROKE = 0x6634C759;
     static final int ONLINE_DOT = 0xFF9FE0C4;
+    static final int DUO_PROGRESS_LIMITED = 0xFFFFC078;
+    static final int DUO_PROGRESS_TRACK = 0xFF8DE0BA;
+    static final int DUO_PROGRESS_FILL = 0xFFABCFFF;
 
     // Neutral badge & sidebar selection stroke
     static final int BADGE_NEUTRAL_BG = 0x227D8CA3;
@@ -146,9 +149,6 @@ final class DesignTokens {
     static final int GLASS_PILL_EXPANDED = 0x36FFFFFF;
     static final int GLASS_PILL_EXPANDED_STROKE = 0x4CFFFFFF;
     static final int GLASS_PILL_DARK = 0x22141A24;
-    static final int GLASS_BRAND_PILL_FILL = 0xAD141D29;
-    static final int GLASS_BRAND_PILL_FILL_BRIGHT = 0xC4141D29;
-    static final int GLASS_BRAND_PILL_STROKE_BRIGHT = 0x38141A24;
     static final int GLASS_SHELF_STROKE_LIGHT = 0x4EFFFFFF;
     static final int GLASS_SHELF_STROKE_DARK = 0x42141A24;
     static final int GLASS_BRAND_DARK_STROKE = 0x44141A24;

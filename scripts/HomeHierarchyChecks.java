@@ -79,24 +79,24 @@ public final class HomeHierarchyChecks {
                         && !HomeHierarchyPolicy.isAlwaysShowLabelPresetActive(0)
                         && !HomeHierarchyPolicy.isAlwaysShowLabelPresetActive(54));
 
-        float[] pill = HomeHierarchyPolicy.collapsedBrandPill(112f, 280f);
-        check("collapsed_brand_pill_geometry_has_4px_padding_and_capsule_shape",
-                pill.length == 5
-                        && pill[0] == 100f
-                        && pill[1] == 91f
-                        && pill[2] == 284f
-                        && pill[3] == 135f
-                        && pill[4] == 22f
-                        && (HomeHierarchyPolicy.BRAND_CONTENT_TOP - pill[1]) == 4f
-                        && (pill[3] - HomeHierarchyPolicy.BRAND_CONTENT_BOTTOM) == 4f
-                        && (pill[2] - 280f) == 4f
-                        && pill[0] >= 88f && pill[1] > 72f && pill[3] < 154f);
+        check("collapsed_brand_header_stays_transparent_until_expanded",
+                !HomeHierarchyPolicy.shouldDrawHeaderContainer(0f)
+                        && !HomeHierarchyPolicy.shouldDrawHeaderContainer(0.004f)
+                        && HomeHierarchyPolicy.shouldDrawHeaderContainer(0.01f)
+                        && HomeHierarchyPolicy.shouldDrawHeaderContainer(1f));
 
-        check("brand_pill_glass_tokens_defined_for_dark_and_bright_wallpapers",
-                ((DesignTokens.GLASS_BRAND_PILL_FILL >>> 24) & 0xFF) >= 0xA0
-                        && ((DesignTokens.GLASS_BRAND_PILL_FILL_BRIGHT >>> 24) & 0xFF)
-                        > ((DesignTokens.GLASS_BRAND_PILL_FILL >>> 24) & 0xFF)
-                        && DesignTokens.GLASS_BRAND_PILL_STROKE_BRIGHT != 0);
+        check("collapsed_brand_ink_adapts_on_bright_wallpapers_and_resets_when_expanded",
+                HomeHierarchyPolicy.collapsedBrandDarkInkWeight(false, 0f) == 0f
+                        && HomeHierarchyPolicy.collapsedBrandDarkInkWeight(false, 0.5f) == 0f
+                        && HomeHierarchyPolicy.collapsedBrandDarkInkWeight(true, 0f) == 1f
+                        && Math.abs(HomeHierarchyPolicy.collapsedBrandDarkInkWeight(true, 0.4f) - 0.6f) < 0.0001f
+                        && HomeHierarchyPolicy.collapsedBrandDarkInkWeight(true, 1f) == 0f);
+
+        check("header_focus_pill_uses_subtle_adaptive_highlight_only_when_focused",
+                HomeHierarchyPolicy.headerFocusPillColor(false, false) == DesignTokens.GLASS_PILL_LIGHT
+                        && HomeHierarchyPolicy.headerFocusPillColor(false, true) == DesignTokens.GLASS_PILL_DARK
+                        && HomeHierarchyPolicy.headerFocusPillColor(true, false) == DesignTokens.GLASS_PILL_EXPANDED
+                        && HomeHierarchyPolicy.headerFocusPillColor(true, true) == DesignTokens.GLASS_PILL_EXPANDED);
 
         System.out.println("OK " + passed + " home hierarchy checks");
     }

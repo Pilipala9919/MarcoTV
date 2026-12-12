@@ -384,6 +384,7 @@ public final class MainActivity extends Activity {
         syncLiveWallpaper();
         armFirstFrameWatchdog();
         if(network!=null)network.resume();
+        if(controlCenter!=null)controlCenter.resumeStatus();
         if(cast!=null)cast.resume();
         if(playback!=null)playback.refresh();
         if(home!=null&&!home.rows.isEmpty())sortCurrentApps();
@@ -452,6 +453,7 @@ public final class MainActivity extends Activity {
         if(phone!=null)phone.clearPreview();
         if(updates!=null)updates.pause();
         if(network!=null)network.pause();
+        if(controlCenter!=null)controlCenter.pauseStatus();
         foreground = false;
         desktopSessionActive = true;
         cancelFirstFrameWatchdog();

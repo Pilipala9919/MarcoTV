@@ -424,7 +424,6 @@ final class HomeView extends View {
     private float headerCollapsedRight=304f;
     private float headerDividerX=318f;
     private float headerTotalRight=1160f;
-    private float brandPillLeft=100f,brandPillTop=91f,brandPillRight=284f,brandPillBottom=135f,brandPillRadius=22f;
     private void measureHeader(){
         // Slot 0: Collapsible MarcoTV brand trigger
         headerContentLeft[0]=Math.round(HEADER_START_X);
@@ -436,12 +435,6 @@ final class HomeView extends View {
         headerChevronX=Math.round(headerTextX[0]+brandWidth+15f);
         headerContentRight[0]=Math.round(headerChevronX+8f);
         headerCollapsedRight=headerContentRight[0]+HEADER_PILL_PAD_X;
-        float[] collapsedPill=HomeHierarchyPolicy.collapsedBrandPill(headerContentLeft[0],headerContentRight[0]);
-        brandPillLeft=collapsedPill[0];
-        brandPillTop=collapsedPill[1];
-        brandPillRight=collapsedPill[2];
-        brandPillBottom=collapsedPill[3];
-        brandPillRadius=collapsedPill[4];
         headerDividerX=Math.round(headerCollapsedRight+14f);
 
         // Slots 1..4: 桌面设置, Marco 互联, Magic Desktop, 应用管理
@@ -984,54 +977,40 @@ final class HomeView extends View {
             int muted = alphaColor(brightTopRight ? DesignTokens.HOME_HEADER_MUTED_DARK : DesignTokens.HOME_HEADER_MUTED_LIGHT, chromeAlpha);
             float expand = clamp01(headerMenuExpand.value);
             float fit = headerFit();
-            float bgLeft = brandPillLeft + (HEADER_ANCHOR_X - brandPillLeft) * expand;
-            float bgTop = brandPillTop + (72f - brandPillTop) * expand;
-            float bgRight = brandPillRight + (headerTotalRight - brandPillRight) * expand;
-            float bgBottom = brandPillBottom + (154f - brandPillBottom) * expand;
-            float bgRadius = brandPillRadius + (26f - brandPillRadius) * expand;
-            int collapsedFill = brightHeader ? DesignTokens.GLASS_BRAND_PILL_FILL_BRIGHT : DesignTokens.GLASS_BRAND_PILL_FILL;
-            int collapsedStroke = brightHeader ? DesignTokens.GLASS_BRAND_PILL_STROKE_BRIGHT : DesignTokens.GLASS_STROKE;
-            int bgFill = blendColor(collapsedFill, DesignTokens.GLASS_FILL, expand);
-            int bgStroke = blendColor(collapsedStroke, DesignTokens.GLASS_STROKE, expand);
-            int bgSave = canvas.save();
-            canvas.translate(HEADER_ANCHOR_X * (1 - fit), 0);
-            canvas.scale(fit, 1);
-            rect.set(bgLeft, bgTop, bgRight, bgBottom);
-            paint.setShader(null);
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(alphaColor(bgFill, chromeAlpha));
-            canvas.drawRoundRect(rect, bgRadius, bgRadius, paint);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(1.5f);
-            paint.setColor(alphaColor(bgStroke, chromeAlpha));
-            canvas.drawRoundRect(rect, bgRadius, bgRadius, paint);
-            paint.setStyle(Paint.Style.FILL);
-            canvas.restoreToCount(bgSave);
+            float barRight = headerCollapsedRight + (headerTotalRight - headerCollapsedRight) * expand;
+            if (HomeHierarchyPolicy.shouldDrawHeaderContainer(expand)) {
+                int bgSave = canvas.save();
+                canvas.translate(HEADER_ANCHOR_X * (1 - fit), 0);
+                canvas.scale(fit, 1);
+                rect.set(HEADER_ANCHOR_X, 72, barRight, 154);
+                paint.setShader(null);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(alphaColor(DesignTokens.GLASS_FILL, chromeAlpha * expand));
+                canvas.drawRoundRect(rect, 26, 26, paint);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(1.5f);
+                paint.setColor(alphaColor(DesignTokens.GLASS_STROKE, chromeAlpha * expand));
+                canvas.drawRoundRect(rect, 26, 26, paint);
+                paint.setStyle(Paint.Style.FILL);
+                canvas.restoreToCount(bgSave);
+            }
             if (headerAlpha.value > .001f) {
-                boolean insideBrandCapsule = headerMenu.selected() < HomeHeaderMenu.SLOT_WIFI;
-                int pillColor = insideBrandCapsule ? DesignTokens.GLASS_PILL_EXPANDED
-                        : (brightTopRight ? DesignTokens.GLASS_PILL_DARK : DesignTokens.GLASS_PILL_LIGHT);
+                boolean inExpandedBar = expand > .2f && headerMenu.selected() < HomeHeaderMenu.SLOT_WIFI;
+                boolean brightFocusedSlot = !inExpandedBar
+                        && ((headerMenu.selected() < HomeHeaderMenu.SLOT_WIFI && brightHeader)
+                        || (headerMenu.selected() == HomeHeaderMenu.SLOT_WIFI && brightTopRight));
+                int pillColor = HomeHierarchyPolicy.headerFocusPillColor(inExpandedBar, brightFocusedSlot);
                 paint.setShader(null);
                 paint.setStyle(Paint.Style.FILL);
                 paint.setColor(alphaColor(pillColor, chromeAlpha * headerAlpha.value));
-                if (insideBrandCapsule) {
-                    float cLeft = headerPosition(brandPillLeft);
-                    float cRight = headerPosition(brandPillRight);
-                    float fLeft = cLeft + (headerLeft.value - cLeft) * expand;
-                    float fTop = brandPillTop + (76f - brandPillTop) * expand;
-                    float fRight = cRight + (headerRight.value - cRight) * expand;
-                    float fBottom = brandPillBottom + (150f - brandPillBottom) * expand;
-                    float fRadius = brandPillRadius + (DesignTokens.RADIUS_M - brandPillRadius) * expand;
-                    rect.set(fLeft, fTop, fRight, fBottom);
-                    canvas.drawRoundRect(rect, fRadius, fRadius, paint);
+                rect.set(headerLeft.value, 76, headerRight.value, 150);
+                canvas.drawRoundRect(rect, DesignTokens.RADIUS_M, DesignTokens.RADIUS_M, paint);
+                if (inExpandedBar) {
                     paint.setStyle(Paint.Style.STROKE);
                     paint.setStrokeWidth(1.2f);
-                    paint.setColor(alphaColor(DesignTokens.GLASS_PILL_EXPANDED_STROKE, chromeAlpha * headerAlpha.value));
-                    canvas.drawRoundRect(rect, fRadius, fRadius, paint);
-                    paint.setStyle(Paint.Style.FILL);
-                } else {
-                    rect.set(headerLeft.value, 76, headerRight.value, 150);
+                    paint.setColor(alphaColor(DesignTokens.GLASS_PILL_EXPANDED_STROKE, chromeAlpha * headerAlpha.value * expand));
                     canvas.drawRoundRect(rect, DesignTokens.RADIUS_M, DesignTokens.RADIUS_M, paint);
+                    paint.setStyle(Paint.Style.FILL);
                 }
             }
             int headerSave = canvas.save();
@@ -1040,7 +1019,8 @@ final class HomeView extends View {
             paint.setTypeface(normal);
             paint.setTextSize(DesignTokens.TEXT_CAPTION);
             float labelBaseline = 113f - (paint.ascent() + paint.descent()) / 2f;
-            int brandRgb = DesignTokens.TEXT_WHITE & DesignTokens.RGB_MASK;
+            float darkBrandWeight = HomeHierarchyPolicy.collapsedBrandDarkInkWeight(brightHeader, expand);
+            int brandRgb = blendColor(DesignTokens.TEXT_WHITE, DesktopContrast.INK_COLOR, darkBrandWeight) & DesignTokens.RGB_MASK;
             float brandFocus = clamp01(headerFocus[0].value);
             int brandColor = alphaColor((Math.round(218 + 37 * brandFocus) << 24) | brandRgb, chromeAlpha);
             brandIcon(canvas, headerIconX[0], 113, brandColor, brandFocus);
@@ -1055,8 +1035,8 @@ final class HomeView extends View {
                 float itemAlpha = chromeAlpha * clamp01((expand - 0.10f) / 0.90f);
                 int clipSave = canvas.save();
                 headerClipPath.reset();
-                rect.set(bgLeft, bgTop, bgRight, bgBottom);
-                headerClipPath.addRoundRect(rect, bgRadius, bgRadius, Path.Direction.CW);
+                rect.set(HEADER_ANCHOR_X, 72, barRight, 154);
+                headerClipPath.addRoundRect(rect, 26, 26, Path.Direction.CW);
                 canvas.clipPath(headerClipPath);
                 canvas.translate(-22f * (1f - expand), 0);
                 paint.setShader(null);
@@ -1089,7 +1069,7 @@ final class HomeView extends View {
             }
             canvas.restoreToCount(headerSave);
             int topRightActive = alphaColor(brightTopRight ? DesktopContrast.INK_COLOR : Color.WHITE, chromeAlpha);
-            wifiIcon(canvas, Math.round(wifiX), 113, row == -1 && headerMenu.selected() == HomeHeaderMenu.SLOT_WIFI ? topRightActive : muted);
+            wifiIcon(canvas, Math.round(wifiX), 113, row == -1 && headerMenu.selected() == HomeHeaderMenu.SLOT_WIFI ? topRightActive : muted, chromeAlpha);
             if (mover.active()) {
                 if (mover.isMergeReady()) {
                     String rawTarget = mover.mergeTargetLabel();
@@ -1461,7 +1441,8 @@ final class HomeView extends View {
         }
         canvas.restore();
     }
-    private void wifiIcon(Canvas canvas,float x,float y,int color){
+    private void wifiIcon(Canvas canvas,float x,float y,int color,float alpha){
+        if(host.controlCenter!=null&&host.controlCenter.drawStatus(canvas,x,y,alpha))return;
         canvas.save();
         canvas.translate(Math.round(x),Math.round(y));
         paint.setShader(null);

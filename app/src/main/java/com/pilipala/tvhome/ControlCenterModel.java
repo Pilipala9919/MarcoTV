@@ -537,4 +537,26 @@ final class ControlCenterModel {
         }
         return String.format(Locale.ROOT, "可用 %d MB", Math.round(availMb));
     }
+
+    static final String[] DUO_STATUS_ASSETS = {
+            "auth", "cast", "fail", "lan-recv", "limited", "off", "pair",
+            "pending", "recv", "saved", "update", "wifi", "wired-auth", "wired-pair", "wired"
+    };
+
+    /** Resolves which assets/duo/<name>.png status badge renders next to the top-right clock. */
+    static String resolveStatusIconName(String networkIcon, int receivePercent, boolean receiveFailed,
+                                        boolean awaitingConfirmation, boolean recentlySaved,
+                                        boolean castPlaying, boolean updateReady, boolean paired) {
+        if ("off".equals(networkIcon)) return "off";
+        if (receivePercent >= 0) return "limited".equals(networkIcon) ? "lan-recv" : "recv";
+        if (receiveFailed) return "fail";
+        if ("limited".equals(networkIcon)) return "limited";
+        boolean wired = "wired".equals(networkIcon);
+        if (awaitingConfirmation) return wired ? "wired-pair" : "pair";
+        if (!wired && recentlySaved) return "saved";
+        if (!wired && castPlaying) return "cast";
+        if (!wired && updateReady) return "update";
+        if (paired) return wired ? "wired-auth" : "auth";
+        return (networkIcon == null || networkIcon.isEmpty()) ? "pending" : networkIcon;
+    }
 }

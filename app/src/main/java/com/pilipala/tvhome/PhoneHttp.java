@@ -68,6 +68,12 @@ final class PhoneHttp implements AutoCloseable {
     static final int MAX_PER_IP=8;
     static final long MAX_UPLOAD_BYTES=50L*1024*1024;
     static final long MAX_VIDEO_UPLOAD_BYTES=80L*1024*1024;
+    volatile int receivePercent=-1;
+    private volatile long lastFileFailure;
+    boolean recentFileFailure(){
+        long failure=lastFileFailure;
+        return failure!=0 && System.nanoTime()-failure<5_000_000_000L;
+    }
     private final ServerSocket server;
     private final File folder;
     private final Handler handler;
@@ -137,6 +143,7 @@ final class PhoneHttp implements AutoCloseable {
     private void serve(Socket socket,String ip){
         Request request=null;
         Response result=null;
+        boolean trackingUpload=false;
         try(Socket s=socket){
             InputStream in=new BufferedInputStream(s.getInputStream());
             try{
@@ -145,12 +152,20 @@ final class PhoneHttp implements AutoCloseable {
                 result=handler.check(request);
                 if(result==null){
                     s.setSoTimeout(12000);
+                    boolean isUpload=request.path.equals("/upload")||request.path.equals("/upload-cover")
+                            ||request.path.equals("/upload-video")||request.path.equals("/restore")
+                            ||request.path.equals("/cast");
                     long max=(request.path.equals("/restore")||request.path.equals("/cast"))?128L*1024*1024
                             :request.path.equals("/upload-video")?MAX_VIDEO_UPLOAD_BYTES
                             :(request.path.equals("/upload")||request.path.equals("/upload-cover"))?MAX_UPLOAD_BYTES:65536;
                     if(request.length>max)result=Response.text(413,"文件过大");
                     else{
                         if(request.length>0){
+                            if(isUpload){
+                                trackingUpload=true;
+                                receivePercent=0;
+                                lastFileFailure=0;
+                            }
                             if(folder.getUsableSpace()<request.length+16L*1024*1024)throw new IOException("space");
                             request.body=File.createTempFile("phone-",".part",folder);
                             long end=System.currentTimeMillis()+120000,remaining=request.length;
@@ -162,6 +177,7 @@ final class PhoneHttp implements AutoCloseable {
                                     if(n<0)throw new EOFException();
                                     out.write(block,0,n);
                                     remaining-=n;
+                                    if(trackingUpload)receivePercent=(int)(100L*(request.length-remaining)/request.length);
                                 }
                             }
                         }
@@ -186,6 +202,10 @@ final class PhoneHttp implements AutoCloseable {
             }
             out.flush();
         }catch(IOException ignored){}finally{
+            if(trackingUpload){
+                if(result==null||result.code>=400)lastFileFailure=System.nanoTime();
+                receivePercent=-1;
+            }
             sockets.remove(socket);
             releaseIp(ip);
             if(request!=null&&request.body!=null)request.body.delete();

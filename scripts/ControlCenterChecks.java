@@ -308,6 +308,24 @@ public final class ControlCenterChecks {
                 && ccItem.hint.contains("长按菜单键")
                 && ccItem.hint.contains("单击菜单键"));
 
+        // 7. iPhoneDuo-style top-right dynamic status icon resolution
+        check("duo_status_icon_priority_matches_all_states",
+                "off".equals(ControlCenterModel.resolveStatusIconName("off", 50, true, true, true, true, true, true))
+                && "recv".equals(ControlCenterModel.resolveStatusIconName("wifi", 42, true, true, true, true, true, true))
+                && "lan-recv".equals(ControlCenterModel.resolveStatusIconName("limited", 0, false, false, false, false, false, false))
+                && "fail".equals(ControlCenterModel.resolveStatusIconName("wifi", -1, true, true, true, true, true, true))
+                && "limited".equals(ControlCenterModel.resolveStatusIconName("limited", -1, false, true, true, true, true, true))
+                && "pair".equals(ControlCenterModel.resolveStatusIconName("wifi", -1, false, true, true, true, true, true))
+                && "wired-pair".equals(ControlCenterModel.resolveStatusIconName("wired", -1, false, true, true, true, true, true))
+                && "saved".equals(ControlCenterModel.resolveStatusIconName("wifi", -1, false, false, true, true, true, true))
+                && "cast".equals(ControlCenterModel.resolveStatusIconName("wifi", -1, false, false, false, true, true, true))
+                && "update".equals(ControlCenterModel.resolveStatusIconName("wifi", -1, false, false, false, false, true, true))
+                && "auth".equals(ControlCenterModel.resolveStatusIconName("wifi", -1, false, false, false, false, false, true))
+                && "wired-auth".equals(ControlCenterModel.resolveStatusIconName("wired", -1, false, false, true, true, true, true))
+                && "wifi".equals(ControlCenterModel.resolveStatusIconName("wifi", -1, false, false, false, false, false, false))
+                && "wired".equals(ControlCenterModel.resolveStatusIconName("wired", -1, false, false, false, false, false, false))
+                && "pending".equals(ControlCenterModel.resolveStatusIconName("", -1, false, false, false, false, false, false)));
+
         System.out.println("OK " + passed + " control center checks");
     }
 }

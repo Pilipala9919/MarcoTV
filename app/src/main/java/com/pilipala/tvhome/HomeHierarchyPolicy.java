@@ -23,11 +23,7 @@ final class HomeHierarchyPolicy {
     static final float FOCUS_TILE_LABEL_SIZE = DesignTokens.TEXT_TILE_LABEL;
     static final int LABEL_DEFAULT_OPACITY = 0;
     static final int LABEL_ALWAYS_SHOW_PRESET = 55;
-
-    static final float BRAND_PILL_PADDING = 4f;
-    static final float BRAND_CONTENT_TOP = 95f;
-    static final float BRAND_CONTENT_BOTTOM = 131f;
-    static final float BRAND_PILL_LEFT_EXTRA = 8f;
+    static final float HEADER_CONTAINER_EXPAND_THRESHOLD = 0.005f;
 
     /**
      * Returns true when a one-time v0.23.0 migration should update clock_size to DEFAULT_CLOCK_SIZE:
@@ -68,15 +64,25 @@ final class HomeHierarchyPolicy {
     }
 
     /**
-     * Computes {left, top, right, bottom, radius} for the collapsed top-bar brand glass capsule
-     * with 4px outer padding around the brand badge content bounds.
+     * The top-left brand button stays transparent when collapsed and unfocused;
+     * the frosted dark container bar only renders while expanding or expanded.
      */
-    static float[] collapsedBrandPill(float contentLeft, float contentRight) {
-        float left = contentLeft - BRAND_PILL_LEFT_EXTRA - BRAND_PILL_PADDING;
-        float top = BRAND_CONTENT_TOP - BRAND_PILL_PADDING;
-        float right = contentRight + BRAND_PILL_PADDING;
-        float bottom = BRAND_CONTENT_BOTTOM + BRAND_PILL_PADDING;
-        float radius = (bottom - top) * 0.5f;
-        return new float[]{left, top, right, bottom, radius};
+    static boolean shouldDrawHeaderContainer(float expand) {
+        return expand > HEADER_CONTAINER_EXPAND_THRESHOLD;
+    }
+
+    /**
+     * On bright wallpapers, collapsed transparent brand text adapts to dark ink
+     * and smoothly blends back to white as the frosted glass bar expands.
+     */
+    static float collapsedBrandDarkInkWeight(boolean brightHeader, float expand) {
+        if (!brightHeader) return 0f;
+        return Math.max(0f, Math.min(1f, 1f - expand));
+    }
+
+    /** Focus highlight fill shown ONLY while the top header bar actually holds focus. */
+    static int headerFocusPillColor(boolean inExpandedBar, boolean brightFocusedSlot) {
+        if (inExpandedBar) return DesignTokens.GLASS_PILL_EXPANDED;
+        return brightFocusedSlot ? DesignTokens.GLASS_PILL_DARK : DesignTokens.GLASS_PILL_LIGHT;
     }
 }
