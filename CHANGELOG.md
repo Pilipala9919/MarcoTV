@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **0.25.1 代码审查修复（8 项 P1 + 8 项 P2）**：
+  - **AOT 后台预编译门控**：`AotCompiler`（含 `UpdateManager` 路径）仅在 `home-setup` 目录已有密钥且曾成功授权本机 ADB 时静默触发，`LocalAdbWire.connectSilent()` 在签名被拒时直接失败且绝不发送公钥弹窗；仅在真正执行 `compile` 命令时写入已尝试标记，空输出判失败、45 秒超时记为「未确认」。
+  - **开机直达与备份校验**：`boot_pending` 增加开机 120 秒时效窗口，普通按 Home 回桌绝不误触发；`EXTRA_BOOT_LAUNCH` 路径先校验 `CONSUMED_BOOT_ROUND` 防止 `recreate()` 重复触发；`KIND_INPUT` 信号源直达目标排除出跨设备备份并在恢复时校验目标存在。
+  - **启动转场与性能档位**：已派发启动转场在 `onPause` 保留、改由 `onStop`/`onResume` 复原（失败即刻复原不变），目标匹配改为「行 + 索引」避免多行同应用联动；升级安装自动档默认为「效果优先」，仅全新安装按硬件降档且 GL 渲染器探测推迟至首帧之后。
+  - **照片屏保与必应每日一图**：照片轮播解码改用独立执行器 `Marco-slideshow`（不再与 `wallpaperReads` 共用队列）并在任务丢弃时重置加载索引；`HomeView` 与 `MarcoDreamService` 遇坏图自动跳过并指数退避，切图淡入淡出改用上一张真实末帧变换消除 `1.04` 倍跳变；必应每日一图仅在网络可用并真正建立连接发出请求后才计入「今日已尝试」。
+  - **控制中心与按键状态**：控制中心放行 `VOLUME_UP`/`DOWN`/`MUTE` 与 `MEDIA_*` 键交给系统，1 秒轮询同步回读外部音量变化；屏保长按 `MENU` 唤醒与打开控制中心时清理 `wakingKey`/`longPressed`/`menu` 标志避免首次 `OK` 被吞；首页首行按住上键自动重复时不误开控制中心（仅 `repeatCount == 0`）。
+  - **移动卡片、首页文件夹与全部应用缓存**：移动卡片恢复按方向键立即换位，停留 600ms 无其他按键才进入两段式合并预备并显示明显进度提示，`onPause()` 自动 `mover.reset()`；`FolderOverlay` 导航音改为在格子 `OnFocusChange` 回调中播放；文件夹读写以 `FolderModel.FOLDER_LOCK` 串行化，可见成员少于 2 个不显示为文件夹并自动清理已卸载成员；全部应用页改为直接复用 `ArtworkCache`/`TileComposer` 共享缓存，不再为每个 `Entry` 或 `TileCellView` 持有独立位图副本。
+  - **首页底部渐隐、冷启动看门狗与离线测试稳定性**：首页底部渐隐移除 `saveLayer` + `DST_OUT`，改为按行 y 坐标直接计算透明衰减（渐隐带收窄至 `1050–1080`，下一行预览露出约 `96px`、透明度 `45%`，消除 `y=1020` 阴影硬切）；冷启动 5 秒首帧看门狗在 `PowerManager.isInteractive()` 为 `false` 时不计时、不 `recreate()`；修复 `HomeKeyServiceChecks` 异步 `TaskBridgeClient.worker` 竞态并通过连续 3 轮全量 `test_offline.py` 与 6 路并发 60 次压测。
 - **通知监听快速复活评估文档与实验开关（C3）**：
   - 新增评估文档 `docs/通知监听快速复活评估.md`，结合源码盘点 `PlaybackListenerService` 既有 1500ms 待机强杀路径、`RecoveryService` 与 `SystemIntegration.respectExternalHomeServiceOff()` 的竞态边界、零新增权限与安全限制，明确当前不作为默认行为并列出待实测验收清单。
   - 新增 `NotificationRevivePolicy` 并在「设置 → 系统与关于 → 诊断与高级恢复」提供默认关闭的「通知监听快速复活（实验）」开关（存储于设备本地 `system_integration`，不跨设备备份，零新增权限，不触碰其他应用服务）；仅在用户手动开启且满足全部门控（含 `HomeSetup.serviceEnabled && !HomeKeyService.connected` 与 15 秒冷却）时，借 `PlaybackListenerService.onListenerConnected()` 在 500ms 后触发既有 `SystemIntegration.startRecovery()`，并新增离线测试 `test_notification_revive.py`。
