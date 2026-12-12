@@ -14,6 +14,8 @@ final class FolderModel {
     static final String KEY_PREFIX = "folder:";
     static final String DEFAULT_TITLE = "文件夹";
     static final long MERGE_HOLD_MS = 600L;
+    static final long MERGE_CONFIRM_MS = 800L;
+    static final long MERGE_TOTAL_MS = MERGE_HOLD_MS + MERGE_CONFIRM_MS;
     static final int MAX_FOLDERS = 40;
     static final int MAX_ITEMS_PER_FOLDER = 36;
 
@@ -170,7 +172,12 @@ final class FolderModel {
         return !movingId.equals(targetId);
     }
 
-    /** Deterministic 600ms dwell state machine for folder creation while moving a tile. */
+    /**
+     * Deterministic two-stage dwell state machine for folder creation while moving a tile:
+     * 1. After an immediate swap, dwells silently for MERGE_HOLD_MS (600ms) with no merge visual.
+     * 2. If still stationary with no other key at 600ms, enters merge-ready and runs a clear
+     *    progress countdown for MERGE_CONFIRM_MS (800ms) before triggering the merge.
+     */
     static final class HoverMergeState {
         private boolean active;
         private int targetIndex = -1;
@@ -206,14 +213,34 @@ final class FolderModel {
             this.consumed = false;
         }
 
+        boolean isDwelling(long nowMs) {
+            return active && !consumed && Math.max(0L, nowMs - startedAtMs) < MERGE_HOLD_MS;
+        }
+
+        boolean isMergeReady(long nowMs) {
+            return active && !consumed && Math.max(0L, nowMs - startedAtMs) >= MERGE_HOLD_MS;
+        }
+
+        long msUntilMergeReady(long nowMs) {
+            if (!active || consumed) return 0L;
+            return Math.max(0L, MERGE_HOLD_MS - Math.max(0L, nowMs - startedAtMs));
+        }
+
+        long msUntilMerge(long nowMs) {
+            if (!active || consumed) return 0L;
+            return Math.max(0L, MERGE_TOTAL_MS - Math.max(0L, nowMs - startedAtMs));
+        }
+
+        /** Merge-ready confirmation progress in [0, 1]; stays 0 during the initial 600ms silent dwell. */
         float progress(long nowMs) {
-            if (!active) return 0f;
+            if (!active || consumed) return 0f;
             long elapsed = Math.max(0L, nowMs - startedAtMs);
-            return Math.min(1f, elapsed / (float) MERGE_HOLD_MS);
+            if (elapsed < MERGE_HOLD_MS) return 0f;
+            return Math.min(1f, (elapsed - MERGE_HOLD_MS) / (float) MERGE_CONFIRM_MS);
         }
 
         boolean isReadyToMerge(long nowMs) {
-            return active && !consumed && (nowMs - startedAtMs) >= MERGE_HOLD_MS;
+            return active && !consumed && Math.max(0L, nowMs - startedAtMs) >= MERGE_TOTAL_MS;
         }
 
         boolean consumeMerge(long nowMs) {

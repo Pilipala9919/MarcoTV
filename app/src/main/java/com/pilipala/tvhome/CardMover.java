@@ -9,8 +9,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 
 /**
- * Reorders one home shelf with the remote and supports F4 folder creation by hovering
- * a moving tile over another tile for 600ms.
+ * Reorders one home shelf with the remote: direction keys swap tiles immediately, and remaining
+ * stationary for 600ms without other keys enters merge-ready with a visible progress countdown.
  */
 final class CardMover {
     private final MainActivity host;
@@ -21,6 +21,7 @@ final class CardMover {
     private boolean swallowMoveKey;
     private final FolderModel.HoverMergeState hoverMerge = new FolderModel.HoverMergeState();
     private boolean hoverTickScheduled;
+    private final Runnable enterMergeReadyTask = this::onDwellElapsed;
     private final Runnable mergeTimeout = this::checkHoverMerge;
     private final Choreographer.FrameCallback hoverFrame = this::tickHoverFrame;
 
@@ -33,12 +34,16 @@ final class CardMover {
         return movingRow != null;
     }
 
+    boolean isMergeReady() {
+        return active() && hoverMerge.isMergeReady(SystemClock.uptimeMillis());
+    }
+
     boolean isHovering() {
-        return active() && hoverMerge.isActive();
+        return isMergeReady();
     }
 
     int hoverTargetIndex() {
-        return hoverMerge.isActive() ? hoverMerge.targetIndex() : -1;
+        return isMergeReady() ? hoverMerge.targetIndex() : -1;
     }
 
     int movingIndex() {
@@ -46,7 +51,7 @@ final class CardMover {
     }
 
     float hoverProgress() {
-        return hoverMerge.isActive() ? hoverMerge.progress(SystemClock.uptimeMillis()) : 0f;
+        return isMergeReady() ? hoverMerge.progress(SystemClock.uptimeMillis()) : 0f;
     }
 
     void begin() {
@@ -59,23 +64,14 @@ final class CardMover {
         boolean canFolderHere = !"order_favorites".equals(movingRow.orderKey)
                 && !movingRow.tiles.get(movingRow.selected).isFolder();
         host.toast(canFolderHere
-                ? "左右移动 · 停留 0.6 秒合并文件夹 · 确定放下 · 返回取消"
+                ? "左右立即换位 · 停留 0.6 秒合并文件夹 · 确定放下 · 返回取消"
                 : "左右移动 · 确定放下 · 返回取消");
         view.invalidate();
     }
 
     void finish(boolean save) {
         if (movingRow == null) return;
-        if (save && hoverMerge.isActive()) {
-            int target = hoverMerge.targetIndex();
-            cancelHover();
-            if (target >= 0 && target < movingRow.tiles.size() && target != movingRow.selected) {
-                Collections.swap(movingRow.tiles, movingRow.selected, target);
-                movingRow.selected = target;
-            }
-        } else {
-            cancelHover();
-        }
+        cancelHover();
         if (save) {
             persistRowOrder(movingRow);
         } else {
@@ -105,14 +101,25 @@ final class CardMover {
 
     /** Cancels an unfinished move and forgets a pending key release. */
     void reset() {
+        cancelHover();
         finish(false);
         swallowMoveKey = false;
     }
 
-    private void startHover(int targetIndex, int direction) {
+    private void startDwell(int targetIndex, int direction) {
         cancelHover();
         hoverMerge.start(targetIndex, direction, SystemClock.uptimeMillis());
-        host.handler.postDelayed(mergeTimeout, FolderModel.MERGE_HOLD_MS);
+        host.handler.postDelayed(enterMergeReadyTask, FolderModel.MERGE_HOLD_MS);
+    }
+
+    private void onDwellElapsed() {
+        if (!active() || !hoverMerge.isActive()) return;
+        long now = SystemClock.uptimeMillis();
+        if (!hoverMerge.isMergeReady(now)) {
+            host.handler.postDelayed(enterMergeReadyTask, Math.max(16L, hoverMerge.msUntilMergeReady(now)));
+            return;
+        }
+        host.handler.postDelayed(mergeTimeout, Math.max(16L, hoverMerge.msUntilMerge(now)));
         if (!hoverTickScheduled && view.isAttachedToWindow()) {
             hoverTickScheduled = true;
             Choreographer.getInstance().postFrameCallback(hoverFrame);
@@ -123,6 +130,7 @@ final class CardMover {
 
     private void cancelHover() {
         hoverMerge.cancel();
+        host.handler.removeCallbacks(enterMergeReadyTask);
         host.handler.removeCallbacks(mergeTimeout);
         if (hoverTickScheduled) {
             Choreographer.getInstance().removeFrameCallback(hoverFrame);
@@ -135,8 +143,9 @@ final class CardMover {
             hoverTickScheduled = false;
             return;
         }
+        long now = SystemClock.uptimeMillis();
         view.invalidate();
-        if (hoverMerge.isReadyToMerge(SystemClock.uptimeMillis())) {
+        if (hoverMerge.isReadyToMerge(now)) {
             hoverTickScheduled = false;
             checkHoverMerge();
             return;
@@ -146,16 +155,17 @@ final class CardMover {
 
     private void checkHoverMerge() {
         if (!active() || !hoverMerge.isActive()) return;
+        long now = SystemClock.uptimeMillis();
         int targetIndex = hoverMerge.targetIndex();
-        if (!hoverMerge.consumeMerge(SystemClock.uptimeMillis())) {
-            long remaining = Math.max(16L, FolderModel.MERGE_HOLD_MS - Math.round(hoverMerge.progress(SystemClock.uptimeMillis()) * FolderModel.MERGE_HOLD_MS));
-            host.handler.postDelayed(mergeTimeout, remaining);
+        if (!hoverMerge.consumeMerge(now)) {
+            host.handler.postDelayed(mergeTimeout, Math.max(16L, hoverMerge.msUntilMerge(now)));
             return;
         }
         if (hoverTickScheduled) {
             Choreographer.getInstance().removeFrameCallback(hoverFrame);
             hoverTickScheduled = false;
         }
+        host.handler.removeCallbacks(enterMergeReadyTask);
         host.handler.removeCallbacks(mergeTimeout);
         Row rowRef = movingRow;
         int from = rowRef.selected;
@@ -229,38 +239,29 @@ final class CardMover {
         } else if (HomeView.isConfirmKey(code)) {
             finish(true);
         } else if (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            cancelHover();
             int dir = code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1;
-            if (hoverMerge.isActive()) {
-                int target = hoverMerge.targetIndex();
-                int hoverDir = hoverMerge.direction();
-                cancelHover();
-                if (dir == hoverDir && target >= 0 && target < movingRow.tiles.size()) {
-                    Collections.swap(movingRow.tiles, movingRow.selected, target);
-                    movingRow.selected = target;
+            int from = movingRow.selected;
+            int to = from + dir;
+            if (to >= 0 && to < movingRow.tiles.size()) {
+                Tile moving = movingRow.tiles.get(from);
+                Tile target = movingRow.tiles.get(to);
+                if (moving.pinned != target.pinned) {
+                    host.toast("置顶卡片优先，请先调整置顶状态");
+                } else {
+                    Collections.swap(movingRow.tiles, from, to);
+                    movingRow.selected = to;
+                    if (FolderModel.canMerge(moving.id, moving.isFolder(), moving.pinned,
+                            target.id, target.isFolder(), target.pinned, movingRow.orderKey)) {
+                        startDwell(from, dir);
+                    }
                     view.ensureVisible();
                     view.animateFocus();
-                }
-                view.describeFocus();
-            } else {
-                int from = movingRow.selected;
-                int to = from + dir;
-                if (to >= 0 && to < movingRow.tiles.size()) {
-                    Tile moving = movingRow.tiles.get(from);
-                    Tile target = movingRow.tiles.get(to);
-                    if (moving.pinned != target.pinned) {
-                        host.toast("置顶卡片优先，请先调整置顶状态");
-                    } else if (FolderModel.canMerge(moving.id, moving.isFolder(), moving.pinned,
-                            target.id, target.isFolder(), target.pinned, movingRow.orderKey)) {
-                        startHover(to, dir);
-                    } else {
-                        Collections.swap(movingRow.tiles, from, to);
-                        movingRow.selected = to;
-                        view.ensureVisible();
-                        view.animateFocus();
-                        view.describeFocus();
-                    }
+                    view.describeFocus();
                 }
             }
+        } else {
+            cancelHover();
         }
         view.invalidate();
         return true;

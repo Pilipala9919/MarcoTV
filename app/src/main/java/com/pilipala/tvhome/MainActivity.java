@@ -464,6 +464,7 @@ public final class MainActivity extends Activity {
         if(folderOverlay!=null)folderOverlay.closeImmediate();
         if(controlCenter!=null)controlCenter.closeImmediate();
         if (home != null) {
+            home.mover.reset();
             home.stopMotion(true);
             if (home.fade != null) home.fade.cancel();
             if(home.previewFade!=null)home.previewFade.cancel();

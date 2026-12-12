@@ -26,12 +26,22 @@ result = subprocess.run(
 print(result.stdout, end='')
 
 mover_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/CardMover.java').read_text(encoding='utf-8')
-assert 'FolderModel.MERGE_HOLD_MS' in mover_src, 'CardMover must use 600ms FolderModel.MERGE_HOLD_MS'
+assert 'FolderModel.MERGE_HOLD_MS' in mover_src, 'CardMover must use 600ms FolderModel.MERGE_HOLD_MS dwell before merge-ready'
 assert 'createFolder(' in mover_src and 'addToFolder(' in mover_src, 'CardMover must persist merged folders into CardStore'
+key_down_block = mover_src[mover_src.index('boolean keyDown('):mover_src.index('boolean swallowKeyUp(')]
+swap_pos = key_down_block.index('Collections.swap(movingRow.tiles, from, to)')
+dwell_pos = key_down_block.index('startDwell(from, dir)')
+assert swap_pos < dwell_pos, 'CardMover.keyDown must immediately swap tiles before starting 600ms dwell timer'
+assert 'cancelHover();' in key_down_block, 'CardMover.keyDown must cancel dwell/merge-ready on subsequent keys'
+
+main_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/MainActivity.java').read_text(encoding='utf-8')
+pause_block = main_src[main_src.index('protected void onPause()'):main_src.index('protected void onStop()')]
+assert 'home.mover.reset()' in pause_block, 'MainActivity.onPause must call mover.reset() to cancel pending move/merge timers'
 
 home_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/HomeView.java').read_text(encoding='utf-8')
 assert 'drawFolderTileContent(' in home_src, 'HomeView must draw 2x2 thumbnail grid for folder tiles'
 assert 'focusedTileScreenRect()' in home_src, 'HomeView must provide anchor rect for in-place folder overlay'
+assert 'mover.isMergeReady()' in home_src, 'HomeView must show merge progress UI only after entering merge-ready'
 
 backup_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/BackupStore.java').read_text(encoding='utf-8')
 assert 'validFolderMembers' in backup_src and 'validFolderId' in backup_src, 'BackupStore must validate folder backup payloads'

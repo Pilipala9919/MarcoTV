@@ -83,7 +83,7 @@ final class HomeView extends View {
     }
     boolean idleMode;
     private boolean wakingKey, longPressed, menuLongPressed, menuDownTracking;
-    private final CardMover mover;
+    final CardMover mover;
     boolean isMoving(){
         return mover.active();
     }
@@ -666,10 +666,10 @@ final class HomeView extends View {
         }
         if(mover.active()){
             String movingLabel = mover.movingRow.tiles.get(mover.movingRow.selected).label;
-            if (mover.isHovering() && mover.hoverTargetIndex() >= 0 && mover.hoverTargetIndex() < mover.movingRow.tiles.size()) {
-                setContentDescription("即将与" + mover.movingRow.tiles.get(mover.hoverTargetIndex()).label + "合并为文件夹，停留 0.6 秒确认，再按方向键跳过，返回取消");
+            if (mover.isMergeReady() && mover.hoverTargetIndex() >= 0 && mover.hoverTargetIndex() < mover.movingRow.tiles.size()) {
+                setContentDescription("合并预备：即将与" + mover.movingRow.tiles.get(mover.hoverTargetIndex()).label + "合并为文件夹，按确定仅换位，按方向键取消合并");
             } else {
-                setContentDescription("移动卡片，" + movingLabel + "，左右移动，停留 0.6 秒合并文件夹，确定保存，返回取消");
+                setContentDescription("移动卡片，" + movingLabel + "，左右立即换位，停留 0.6 秒进入合并预备，确定保存，返回取消");
             }
         }
         else if(edgeOpen)setContentDescription("分类操作栏，"+edgeItems[edgeSelected]);
@@ -1069,10 +1069,38 @@ final class HomeView extends View {
             int topRightActive = alphaColor(brightTopRight ? DesktopContrast.INK_COLOR : Color.WHITE, chromeAlpha);
             wifiIcon(canvas, Math.round(wifiX), 113, row == -1 && headerMenu.selected() == HomeHeaderMenu.SLOT_WIFI ? topRightActive : muted);
             if (mover.active()) {
-                String moveHint = mover.isHovering()
-                        ? "停留 0.6 秒合并为文件夹  ·  再按方向键跳过  ·  确定仅换位  ·  返回取消"
-                        : "左右移动  ·  停留 0.6 秒合并文件夹  ·  确定放下  ·  返回取消";
-                shadowText(canvas, moveHint, 960, 960, 26, bold, desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE, Paint.Align.CENTER, 1f);
+                if (mover.isMergeReady()) {
+                    float mp = clamp01(mover.hoverProgress());
+                    int pct = Math.round(mp * 100f);
+                    String targetName = "";
+                    int tIdx = mover.hoverTargetIndex();
+                    if (mover.movingRow != null && tIdx >= 0 && tIdx < mover.movingRow.tiles.size()) {
+                        targetName = "「" + mover.movingRow.tiles.get(tIdx).label + "」";
+                    }
+                    String moveHint = "正在与" + targetName + "合并文件夹（" + pct + "%） · 确定仅换位 · 方向键取消";
+                    rect.set(450f, 922f, 1470f, 996f);
+                    paint.setShader(null);
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(DesignTokens.GLASS_FILL);
+                    canvas.drawRoundRect(rect, 37f, 37f, paint);
+                    paint.setStyle(Paint.Style.STROKE);
+                    paint.setStrokeWidth(2f);
+                    paint.setColor(DesignTokens.FOLDER_HOVER_RING);
+                    canvas.drawRoundRect(rect, 37f, 37f, paint);
+                    paint.setStyle(Paint.Style.FILL);
+                    shadowText(canvas, moveHint, 960f, 959f, 24f, bold, DesignTokens.TEXT_WHITE, Paint.Align.CENTER, 1f);
+                    rect.set(520f, 974f, 1400f, 984f);
+                    paint.setColor(DesignTokens.FOLDER_HOVER_RING_TRACK);
+                    canvas.drawRoundRect(rect, 5f, 5f, paint);
+                    if (mp > 0.005f) {
+                        rect.set(520f, 974f, 520f + 880f * mp, 984f);
+                        paint.setColor(DesignTokens.FOLDER_HOVER_RING);
+                        canvas.drawRoundRect(rect, 5f, 5f, paint);
+                    }
+                } else {
+                    String moveHint = "左右立即换位  ·  停留 0.6 秒进入合并  ·  确定放下  ·  返回取消";
+                    shadowText(canvas, moveHint, 960, 960, 26, bold, desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE, Paint.Align.CENTER, 1f);
+                }
             }
             if(host.playback!=null&&host.playback.item!=null)drawPlayback(canvas,chromeAlpha);
             if (rows.isEmpty()) shadowText(canvas, host.allTiles.isEmpty() ? "正在读取应用…" : "没有可见卡片，按菜单键恢复", 112, 480, DesignTokens.TEXT_HEADLINE, normal, alphaColor(desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE,
@@ -1685,7 +1713,7 @@ final class HomeView extends View {
         int shelfInk = desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE;
         shadowText(canvas, r.title, 166, y - rowMaxH/2 - titleLift + 11f, HomeHierarchyPolicy.ROW_TITLE_SIZE, medium, alphaColor(shelfInk, rowTitleOpacity), Paint.Align.LEFT, rowTitleOpacity);
         if(r.tiles.isEmpty())shadowText(canvas,"暂无应用，按左键展开菜单添加",112,y,DesignTokens.TEXT_BODY,normal,alphaColor(desktopBrightShelf?DesignTokens.HOME_EMPTY_DARK:DesignTokens.HOME_EMPTY_LIGHT,opacity*launchOther),Paint.Align.LEFT,opacity*launchOther);
-        boolean rowHovering = mover.isHovering() && mover.movingRow == r;
+        boolean rowHovering = mover.isMergeReady() && mover.movingRow == r;
         int hoverTargetIdx = rowHovering ? mover.hoverTargetIndex() : -1;
         int hoverMovingIdx = rowHovering ? mover.movingIndex() : -1;
         float hoverProg = rowHovering ? mover.hoverProgress() : 0f;
@@ -1716,7 +1744,7 @@ final class HomeView extends View {
         if (raised >= 0) {
             float drawX = raisedX;
             if (rowHovering && raised == hoverMovingIdx && hoverTargetIdx >= 0) {
-                drawX = raisedX + (hoverTargetX - raisedX) * (0.48f + 0.16f * hoverProg);
+                drawX = raisedX + (hoverTargetX - raisedX) * (0.18f + 0.24f * hoverProg);
             }
             drawTile(canvas, rowIndex, raised, r.tiles.get(raised), drawX, y, opacity, labelScale, false, 0f);
         }
@@ -1872,6 +1900,8 @@ final class HomeView extends View {
             paint.setColor(alphaColor(DesignTokens.FOLDER_HOVER_RING, opacity));
             canvas.drawArc(iconBounds, -90f, 360f * clamp01(hoverProgress), false, paint);
             paint.setStyle(Paint.Style.FILL);
+            text(canvas, "合并", ringCx, ringCy + 7f * contentZoom, 18f * contentZoom, bold,
+                    alphaColor(DesignTokens.TEXT_WHITE, opacity), Paint.Align.CENTER);
         }
         if (labelScale > 0.005f && (emphasis > .005f || labelOpacity > 0)) {
             float labelMax = Math.max(120f, baseWidth - 20f);
