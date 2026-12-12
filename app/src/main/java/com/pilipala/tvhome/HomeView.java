@@ -137,6 +137,7 @@ final class HomeView extends View {
     final FocusParallax focusParallax=new FocusParallax();
     final LaunchTransitionModel launchTransition=new LaunchTransitionModel();
     private Runnable pendingLaunchAction;
+    private final Runnable launchDispatchWatchdog = this::onLaunchDispatchWatchdogTimeout;
     final HomeAppearanceCache appearanceCache = new HomeAppearanceCache();
     private WallpaperLayerView wallpaperLayer;
     void attachWallpaperLayer(WallpaperLayerView layer) {
@@ -796,7 +797,28 @@ final class HomeView extends View {
         return true;
     }
 
+    private void cancelLaunchDispatchWatchdog() {
+        host.handler.removeCallbacks(launchDispatchWatchdog);
+    }
+
+    private void armLaunchDispatchWatchdog() {
+        cancelLaunchDispatchWatchdog();
+        if (launchTransition.shouldArmDispatchWatchdog()) {
+            host.handler.postDelayed(launchDispatchWatchdog, LaunchTransitionModel.DISPATCH_WATCHDOG_TIMEOUT_MS);
+        }
+    }
+
+    private void onLaunchDispatchWatchdogTimeout() {
+        if (launchTransition.expireDispatchWatchdogIfDue(android.os.SystemClock.uptimeMillis())) {
+            pendingLaunchAction = null;
+            Diagnostics.event("LAUNCH_TRANSITION_TIMEOUT");
+            animateFocus();
+            invalidate();
+        }
+    }
+
     void cancelLaunchTransition() {
+        cancelLaunchDispatchWatchdog();
         pendingLaunchAction = null;
         if (launchTransition.isActive()) {
             launchTransition.cancel();
@@ -805,6 +827,7 @@ final class HomeView extends View {
     }
 
     void onActivityPauseLaunchTransition() {
+        cancelLaunchDispatchWatchdog();
         if (launchTransition.onActivityPause()) {
             pendingLaunchAction = null;
             invalidate();
@@ -838,7 +861,8 @@ final class HomeView extends View {
             }
         }
         invalidate();
-        if (!launchMoving && launchTransition.consumeReady()) {
+        if (!launchMoving && launchTransition.consumeReady(android.os.SystemClock.uptimeMillis())) {
+            armLaunchDispatchWatchdog();
             Runnable action = pendingLaunchAction;
             pendingLaunchAction = null;
             if (action != null) action.run();
@@ -2100,6 +2124,11 @@ final class HomeView extends View {
     }
     @Override public boolean onKeyDown(int code, KeyEvent event) {
         if(host.recents.visible)return host.recents.key(code,event);
+        if (launchTransition.expireDispatchWatchdogIfDue(android.os.SystemClock.uptimeMillis())) {
+            cancelLaunchDispatchWatchdog();
+            pendingLaunchAction = null;
+            invalidate();
+        }
         if (launchTransition.isActive()) {
             if (code == KeyEvent.KEYCODE_BACK && event.getRepeatCount() == 0 && !launchTransition.isDispatched()) {
                 cancelLaunchTransition();
@@ -2291,6 +2320,11 @@ final class HomeView extends View {
 
     @Override public boolean onKeyUp(int code, KeyEvent event) {
         if(host.recents.visible)return host.recents.key(code,event);
+        if (launchTransition.expireDispatchWatchdogIfDue(android.os.SystemClock.uptimeMillis())) {
+            cancelLaunchDispatchWatchdog();
+            pendingLaunchAction = null;
+            invalidate();
+        }
         if (launchTransition.isActive()) return true;
         if(mover.swallowKeyUp())return true;
         if (keyWake.consumeWakingKeyUp(code)) {

@@ -10,6 +10,7 @@ package com.pilipala.tvhome;
 final class LaunchTransitionModel {
     static final String PREF_KEY = "launch_transition_enabled";
     static final long DURATION_MS = 180L;
+    static final long DISPATCH_WATCHDOG_TIMEOUT_MS = 3000L;
     static final float DURATION_SECONDS = 0.18f;
     static final float SELECTED_SCALE_END = 1.15f;
     static final float OTHER_CONTENT_FADE = 0.30f;
@@ -22,6 +23,8 @@ final class LaunchTransitionModel {
     private int targetIndex = -1;
     private float elapsedSeconds;
     private boolean readyDispatched;
+    private long dispatchedAtMs = -1L;
+    private boolean pauseObserved;
 
     boolean isActive() {
         return active;
@@ -29,6 +32,10 @@ final class LaunchTransitionModel {
 
     boolean isDispatched() {
         return active && readyDispatched;
+    }
+
+    boolean isPauseObserved() {
+        return pauseObserved;
     }
 
     int targetRow() {
@@ -50,6 +57,8 @@ final class LaunchTransitionModel {
         targetIndex = tileIndex;
         elapsedSeconds = 0f;
         readyDispatched = false;
+        dispatchedAtMs = -1L;
+        pauseObserved = false;
         spring.snap(0f);
         spring.target(1f);
         return true;
@@ -71,12 +80,37 @@ final class LaunchTransitionModel {
 
     /** Returns true exactly once when the 180ms transition has completed and startActivity should fire. */
     boolean consumeReady() {
+        return consumeReady(0L);
+    }
+
+    /** Records dispatch timestamp so the 3s watchdog can recover if neither onPause nor onStop arrives. */
+    boolean consumeReady(long nowMs) {
         if (!active || readyDispatched) return false;
         if (elapsedSeconds >= DURATION_SECONDS || spring.value >= 0.996f) {
             readyDispatched = true;
+            dispatchedAtMs = Math.max(0L, nowMs);
+            pauseObserved = false;
             return true;
         }
         return false;
+    }
+
+    /** True while dispatched and awaiting either onPause/onStop or the 3s recovery watchdog. */
+    boolean shouldArmDispatchWatchdog() {
+        return active && readyDispatched && !pauseObserved;
+    }
+
+    /** True if >= 3s elapsed since launch dispatch with neither onPause nor onStop observed. */
+    boolean isDispatchWatchdogExpired(long nowMs) {
+        if (!active || !readyDispatched || pauseObserved || dispatchedAtMs < 0L) return false;
+        return Math.max(0L, nowMs - dispatchedAtMs) >= DISPATCH_WATCHDOG_TIMEOUT_MS;
+    }
+
+    /** Restores idle state and key responsiveness if the 3s dispatch watchdog has expired. */
+    boolean expireDispatchWatchdogIfDue(long nowMs) {
+        if (!isDispatchWatchdogExpired(nowMs)) return false;
+        cancel();
+        return true;
     }
 
     /**
@@ -87,9 +121,13 @@ final class LaunchTransitionModel {
      * @return true if the transition was cancelled.
      */
     boolean onActivityPause() {
-        if (!active || readyDispatched) return false;
-        cancel();
-        return true;
+        if (!active) return false;
+        if (!readyDispatched) {
+            cancel();
+            return true;
+        }
+        pauseObserved = true;
+        return false;
     }
 
     void onActivityStop() {
@@ -100,13 +138,15 @@ final class LaunchTransitionModel {
         cancel();
     }
 
-    /** Immediately restores idle state (used on launch failure fallback or onStop/onResume). */
+    /** Immediately restores idle state (used on launch failure fallback, 3s timeout, or onStop/onResume). */
     void cancel() {
         active = false;
         targetRow = -1;
         targetIndex = -1;
         elapsedSeconds = 0f;
         readyDispatched = false;
+        dispatchedAtMs = -1L;
+        pauseObserved = false;
         spring.snap(0f);
     }
 

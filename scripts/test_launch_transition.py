@@ -41,4 +41,8 @@ home_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/HomeView.java').read_t
 assert 'entrance.snap(0);' in home_src and 'entrance.target(1);' in home_src, 'HomeView return entrance animation must remain intact'
 assert 'launchTransition.isTarget(rowIndex, tileIndex)' in home_src and 'launchTransition.isTarget(tile.id)' not in home_src, \
     'HomeView must match launch transition target by (rowIndex, tileIndex) rather than tile.id'
+assert 'LaunchTransitionModel.DISPATCH_WATCHDOG_TIMEOUT_MS' in home_src and 'armLaunchDispatchWatchdog()' in home_src, \
+    'HomeView must arm 3s dispatch watchdog after launch transition dispatch'
+assert 'launchTransition.expireDispatchWatchdogIfDue(' in home_src, \
+    'HomeView must auto-restore dispatched launch transition after 3s timeout so keys never stay stuck'
 print('PASS launch_transition_source_wiring')

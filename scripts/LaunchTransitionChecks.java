@@ -105,14 +105,53 @@ public final class LaunchTransitionChecks {
         // 5. Launch failure fallback immediately restores tile & content to 1.0 even after dispatch
         model.start(0, 2);
         for (int i = 0; i < 12; i++) model.step(dt);
-        model.consumeReady();
+        model.consumeReady(5000L);
         model.cancel();
         check("failure_cancel_restores_original_state_immediately",
                 !model.isActive()
                         && !model.isDispatched()
+                        && !model.shouldArmDispatchWatchdog()
                         && model.selectedScaleMultiplier(0, 2) == 1f
                         && model.selectedAlphaMultiplier(0, 2) == 1f
                         && model.otherContentAlphaMultiplier() == 1f);
+
+        // 5b. 3s dispatch watchdog auto-restores if neither onPause nor onStop arrives after dispatch
+        model.start(0, 2);
+        for (int i = 0; i < 12; i++) model.step(dt);
+        boolean dispatchedWithClock = model.consumeReady(10_000L);
+        boolean armedBeforeTimeout = model.shouldArmDispatchWatchdog()
+                && !model.isDispatchWatchdogExpired(12_999L)
+                && !model.expireDispatchWatchdogIfDue(12_999L)
+                && model.isActive();
+        boolean recoveredAt3s = model.isDispatchWatchdogExpired(13_000L)
+                && model.expireDispatchWatchdogIfDue(13_000L)
+                && !model.isActive()
+                && !model.isDispatched()
+                && !model.shouldArmDispatchWatchdog()
+                && model.selectedScaleMultiplier(0, 2) == 1f
+                && model.selectedAlphaMultiplier(0, 2) == 1f
+                && model.otherContentAlphaMultiplier() == 1f;
+        check("dispatch_watchdog_auto_restores_after_3s_without_pause_or_stop",
+                LaunchTransitionModel.DISPATCH_WATCHDOG_TIMEOUT_MS == 3000L
+                        && dispatchedWithClock
+                        && armedBeforeTimeout
+                        && recoveredAt3s);
+
+        // 5c. Once onPause is observed after dispatch, 3s watchdog disarms (normal app switch stays smooth until onStop/onResume)
+        model.start(0, 1);
+        for (int i = 0; i < 12; i++) model.step(dt);
+        model.consumeReady(20_000L);
+        model.onActivityPause();
+        check("onPause_after_dispatch_disarms_3s_watchdog_until_stop_or_resume",
+                model.isActive()
+                        && model.isDispatched()
+                        && model.isPauseObserved()
+                        && !model.shouldArmDispatchWatchdog()
+                        && !model.isDispatchWatchdogExpired(30_000L)
+                        && !model.expireDispatchWatchdogIfDue(30_000L));
+        model.onActivityStop();
+        check("onStop_clears_pause_observed_and_restores_cleanly",
+                !model.isActive() && !model.isPauseObserved() && model.otherContentAlphaMultiplier() == 1f);
 
         // 5. Persistence allowlist + PreviewPreferences / HomeAppearanceCache + SettingsTaxonomy sync
         check("launch_transition_enabled_in_backup_allowlist",
