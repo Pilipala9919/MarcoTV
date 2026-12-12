@@ -44,10 +44,14 @@ assert 'Marco-bing' in bing_store and 'void shutdown()' in bing_store, \
     'BingWallpaperStore must use its own dedicated Marco-bing worker thread'
 assert 'part.delete()' in bing_store, 'BingWallpaperStore must clean only .part on failure and preserve previous image'
 assert 'isNetworkAvailable()' in bing_store and 'BingWallpaperPolicy.shouldRecordDailyAttempt' in bing_store, \
-    'BingWallpaperStore must check network availability and record attempt only after request is dispatched'
+    'BingWallpaperStore must check network availability and record attempt when initiated'
+assert 'BingWallpaperPolicy.consecutiveFailuresForDay(' in bing_store, \
+    'BingWallpaperStore must reset consecutive failure count across calendar day rollovers'
+assert 'BingWallpaperPolicy.isInBackoff(lastAttemptDay, today,' in bing_store, \
+    'BingWallpaperStore must clear yesterday backoff across calendar day rollovers'
 open_https = bing_store[bing_store.index('private static HttpURLConnection openValidatedHttps('):]
-assert open_https.index('conn.connect();') < open_https.index('onRequestDispatched.run();'), \
-    'BingWallpaperStore must record daily attempt only after conn.connect() succeeds'
+assert open_https.index('onAttemptInitiated.run();') < open_https.index('conn.connect();'), \
+    'BingWallpaperStore must record daily attempt before conn.connect() so DNS failures and connect timeouts count toward 3/day cap'
 
 privacy = (ROOT / 'docs/隐私说明.md').read_text(encoding='utf-8')
 for token in ['必应每日一图', 'bing.com', 'HTTPS', '每天最多', '保留上一张']:

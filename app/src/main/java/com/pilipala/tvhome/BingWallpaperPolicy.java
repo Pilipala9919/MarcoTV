@@ -125,6 +125,13 @@ final class BingWallpaperPolicy {
         return Math.max(0, storedCount);
     }
 
+    /** Returns consecutive failure count for todayKey (resets to 0 when crossing to a new calendar day). */
+    static int consecutiveFailuresForDay(String lastAttemptDay, int storedFailures, String todayKey) {
+        if (todayKey == null || todayKey.trim().isEmpty()) return Math.max(0, storedFailures);
+        if (!todayKey.equals(lastAttemptDay)) return 0;
+        return Math.max(0, storedFailures);
+    }
+
     /** Backoff schedule for consecutive failures: 5 min, 15 min, 60 min (capped at 60 min). */
     static long backoffDelayMs(int consecutiveFailures) {
         if (consecutiveFailures <= 0) return 0L;
@@ -140,6 +147,14 @@ final class BingWallpaperPolicy {
         return remaining <= MAX_BACKOFF_MS;
     }
 
+    /** Day-aware backoff check: crossing into a new calendar day clears yesterday's failure backoff. */
+    static boolean isInBackoff(String lastAttemptDay, String todayKey, long nowMs, long nextRetryAtMs) {
+        if (todayKey != null && !todayKey.trim().isEmpty() && !todayKey.equals(lastAttemptDay)) {
+            return false;
+        }
+        return isInBackoff(nowMs, nextRetryAtMs);
+    }
+
     /**
      * Allows fetching today only when today's image has not yet succeeded and fewer than
      * {@link #MAX_DAILY_ATTEMPTS} (3) attempts have been made today.
@@ -150,16 +165,66 @@ final class BingWallpaperPolicy {
         return attemptsForDay(lastAttemptDay, storedAttempts, todayKey) < MAX_DAILY_ATTEMPTS;
     }
 
-    /** Combines daily success/3-attempt cap with the 5/15/60 minute consecutive-failure backoff gate. */
+    /** Combines daily success/3-attempt cap with the day-scoped 5/15/60 minute consecutive-failure backoff gate. */
     static boolean canFetchNow(String lastImageDay, String lastAttemptDay, int storedAttempts,
                                long nextRetryAtMs, String todayKey, long nowMs) {
         return shouldFetchToday(lastImageDay, lastAttemptDay, storedAttempts, todayKey)
-                && !isInBackoff(nowMs, nextRetryAtMs);
+                && !isInBackoff(lastAttemptDay, todayKey, nowMs, nextRetryAtMs);
     }
 
-    /** Only marks a daily attempt after network availability is confirmed and an HTTPS request is dispatched. */
-    static boolean shouldRecordDailyAttempt(boolean networkAvailable, boolean requestDispatched) {
-        return networkAvailable && requestDispatched;
+    /**
+     * Marks a daily attempt as soon as network availability is confirmed and a real HTTPS
+     * connection attempt is initiated (before connect() returns), so DNS failures and connect
+     * timeouts count toward the 3/day cap while offline startup never burns quota.
+     */
+    static boolean shouldRecordDailyAttempt(boolean networkAvailable, boolean attemptInitiated) {
+        return networkAvailable && attemptInitiated;
+    }
+
+    /** Pure daily quota and failure-backoff state mirror used for deterministic offline verification. */
+    static final class DailyState {
+        String lastImageDay = "";
+        String lastAttemptDay = "";
+        int dailyAttempts;
+        int consecutiveFailures;
+        long nextRetryAtMs;
+
+        void resetIfNewDay(String todayKey) {
+            if (todayKey == null || todayKey.trim().isEmpty()) return;
+            if (!todayKey.equals(lastAttemptDay)) {
+                dailyAttempts = 0;
+                consecutiveFailures = 0;
+                nextRetryAtMs = 0L;
+            }
+        }
+
+        boolean canFetchNow(String todayKey, long nowMs) {
+            return BingWallpaperPolicy.canFetchNow(
+                    lastImageDay, lastAttemptDay, dailyAttempts, nextRetryAtMs, todayKey, nowMs);
+        }
+
+        boolean beginAttempt(boolean networkAvailable, String todayKey) {
+            if (!shouldRecordDailyAttempt(networkAvailable, true)) return false;
+            resetIfNewDay(todayKey);
+            dailyAttempts = attemptsForDay(lastAttemptDay, dailyAttempts, todayKey) + 1;
+            lastAttemptDay = todayKey;
+            return true;
+        }
+
+        void recordSuccess(String todayKey) {
+            lastImageDay = todayKey;
+            consecutiveFailures = 0;
+            nextRetryAtMs = 0L;
+        }
+
+        long recordFailure(String todayKey, long nowMs) {
+            int baseFailures = consecutiveFailuresForDay(lastAttemptDay, consecutiveFailures, todayKey);
+            consecutiveFailures = baseFailures + 1;
+            lastAttemptDay = todayKey;
+            long delay = backoffDelayMs(consecutiveFailures);
+            nextRetryAtMs = nowMs + delay;
+            return delay;
+        }
     }
 
     /** Parses Bing HPImageArchive JSON payload into a validated HTTPS Entry. */

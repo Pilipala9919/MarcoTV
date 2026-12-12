@@ -197,6 +197,52 @@ public final class PhotoAndBingChecks {
                         && !BingWallpaperPolicy.shouldRecordDailyAttempt(true, false)
                         && BingWallpaperPolicy.shouldRecordDailyAttempt(true, true));
 
+        // 4d. Every genuine attempt (DNS failure / connect timeout) counts toward the 3/day cap;
+        // crossing into the next calendar day resets consecutive failure count and yesterday's backoff.
+        BingWallpaperPolicy.DailyState daily = new BingWallpaperPolicy.DailyState();
+        // Offline boot must not burn quota or increment consecutive failures
+        boolean offlineBurned = daily.beginAttempt(false, day1);
+        check("bing_offline_boot_does_not_burn_quota_or_failures",
+                !offlineBurned && daily.dailyAttempts == 0 && daily.consecutiveFailures == 0);
+
+        // Online DNS failure #1 -> recorded as attempt 1, 5m backoff
+        long t1 = tDay1 + 23 * 3600_000L; // 23:00 on day 1
+        boolean a1 = daily.canFetchNow(day1, t1) && daily.beginAttempt(true, day1);
+        long delay1 = daily.recordFailure(day1, t1);
+        // Online connect timeout #2 after 5m -> recorded as attempt 2, 15m backoff
+        long t2 = t1 + min5;
+        boolean a2 = daily.canFetchNow(day1, t2) && daily.beginAttempt(true, day1);
+        long delay2 = daily.recordFailure(day1, t2);
+        // Online DNS failure #3 after 15m (23:20 on day 1) -> recorded as attempt 3, 60m backoff (until 00:20 day 2)
+        long t3 = t2 + min15;
+        boolean a3 = daily.canFetchNow(day1, t3) && daily.beginAttempt(true, day1);
+        long delay3 = daily.recordFailure(day1, t3);
+        // 4th attempt on day 1 (even after 60m if still day 1) is blocked by 3/day cap
+        boolean blocked4thSameDay = !daily.canFetchNow(day1, t3 + min60);
+        check("bing_dns_and_timeout_attempts_all_count_toward_3_per_day_cap",
+                a1 && delay1 == min5
+                        && a2 && delay2 == min15
+                        && a3 && delay3 == min60
+                        && daily.dailyAttempts == 3
+                        && daily.consecutiveFailures == 3
+                        && blocked4thSameDay);
+
+        // Crossing midnight into day 2 (00:05 on day 2, even though day 1's 60m backoff ran to 00:20):
+        // consecutiveFailures resets to 0, dailyAttempts resets to 0, yesterday's backoff clears,
+        // and a failure on day 2 starts back at consecutiveFailures == 1 with 5m backoff (NOT 60m).
+        long tDay2Early = tDay1 + 24 * 3600_000L + 5 * 60_000L; // 00:05 on day 2
+        boolean resetOnNewDay = BingWallpaperPolicy.consecutiveFailuresForDay(day1, daily.consecutiveFailures, day2) == 0
+                && !BingWallpaperPolicy.isInBackoff(day1, day2, tDay2Early, daily.nextRetryAtMs)
+                && daily.canFetchNow(day2, tDay2Early);
+        boolean day2Attempt1 = daily.beginAttempt(true, day2);
+        long day2Backoff1 = daily.recordFailure(day2, tDay2Early);
+        check("bing_day_rollover_resets_consecutive_failures_and_starts_at_5m_backoff",
+                resetOnNewDay
+                        && day2Attempt1
+                        && daily.dailyAttempts == 1
+                        && daily.consecutiveFailures == 1
+                        && day2Backoff1 == min5);
+
         // 5. Bing archive JSON parsing & HTTP URL rejection
         String sampleJson = "{\"images\":[{\"startdate\":\"20261212\",\"url\":\"/th?id=OHR.SnowPeak_ZH-CN1234_1920x1080.jpg\",\"title\":\"雪峰晨曦\",\"copyright\":\"雪峰晨曦 (© Sample)\"}]}";
         BingWallpaperPolicy.Entry parsed = BingWallpaperPolicy.parseArchiveJson(sampleJson);
