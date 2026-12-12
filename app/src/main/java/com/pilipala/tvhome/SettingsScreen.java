@@ -694,6 +694,7 @@ final class SettingsScreen extends LinearLayout {
         switch (key) {
             case "control_center_enabled": return host.preferences.getBoolean("control_center_enabled", true);
             case "launch_transition_enabled": return host.preferences.getBoolean(LaunchTransitionModel.PREF_KEY, true);
+            case "key_sound_enabled": return host.preferences.getBoolean(KeySoundPolicy.PREF_KEY, KeySoundPolicy.DEFAULT_ENABLED);
             case "ambient_enabled": return host.preferences.getBoolean("ambient_enabled", true);
             case "ambient_pure_wallpaper": return host.preferences.getBoolean("ambient_pure_wallpaper", false);
             case "now_playing": return host.playback.enabled();
@@ -1000,6 +1001,14 @@ final class SettingsScreen extends LinearLayout {
             case "sound":
                 host.navigator.soundSettings();
                 break;
+            case "key_sound_enabled": {
+                boolean next = !host.preferences.getBoolean(KeySoundPolicy.PREF_KEY, KeySoundPolicy.DEFAULT_ENABLED);
+                host.preferences.edit().putBoolean(KeySoundPolicy.PREF_KEY, next).apply();
+                if (host.home != null) host.home.refreshAppearance();
+                if (next) KeySoundPolicy.playClick(this, true);
+                refreshCategory(SettingsTaxonomy.NETWORK);
+                break;
+            }
             case "updates":
                 host.updates.show();
                 break;

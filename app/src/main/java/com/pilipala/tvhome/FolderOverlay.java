@@ -74,6 +74,7 @@ final class FolderOverlay extends FrameLayout {
         renameBtn = buildHeaderPill("重命名", v -> {
             Tile folder = activeFolder;
             if (folder == null) return;
+            KeySoundPolicy.playClick(this, keySoundEnabled());
             closeImmediate();
             host.navigator.renameCard(folder);
         });
@@ -84,6 +85,7 @@ final class FolderOverlay extends FrameLayout {
         dissolveBtn = buildHeaderPill("解散", v -> {
             Tile folder = activeFolder;
             if (folder == null) return;
+            KeySoundPolicy.playClick(this, keySoundEnabled());
             closeImmediate();
             host.cards.dissolveFolder(folder.id);
             host.loadApplications();
@@ -261,6 +263,7 @@ final class FolderOverlay extends FrameLayout {
             cell.setNextFocusDownId(down >= 0 ? ids[down] : ids[i]);
 
             cell.setOnClickListener(v -> {
+                KeySoundPolicy.playClick(this, keySoundEnabled());
                 closeImmediate();
                 host.launch(child);
             });
@@ -315,6 +318,7 @@ final class FolderOverlay extends FrameLayout {
         btn.setFocusable(true);
         btn.setFocusableInTouchMode(true);
         btn.setClickable(true);
+        btn.setSoundEffectsEnabled(false);
         GradientDrawable bg = TvDialog.background(DesignTokens.DRAWER_CHIP_BG, dp(10));
         bg.setStroke(dp(1), DesignTokens.DRAWER_CHIP_STROKE);
         btn.setBackground(bg);
@@ -331,13 +335,22 @@ final class FolderOverlay extends FrameLayout {
         return btn;
     }
 
+    private boolean keySoundEnabled() {
+        return host.home != null && host.home.appearanceCache.keySoundEnabled;
+    }
+
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         if (!open) return super.dispatchKeyEvent(event);
         if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
             if (event.getAction() == KeyEvent.ACTION_UP) close();
             return true;
         }
-        return super.dispatchKeyEvent(event);
+        View before = event.getAction() == KeyEvent.ACTION_DOWN ? findFocus() : null;
+        boolean handled = super.dispatchKeyEvent(event);
+        if (event.getAction() == KeyEvent.ACTION_DOWN && findFocus() != before) {
+            KeySoundPolicy.playNavigation(this, keySoundEnabled(), event.getKeyCode());
+        }
+        return handled;
     }
 
     private final class FolderTileView extends View {
@@ -362,6 +375,7 @@ final class FolderOverlay extends FrameLayout {
             setFocusableInTouchMode(true);
             setClickable(true);
             setLongClickable(true);
+            setSoundEffectsEnabled(false);
             focusMotion = new UiMotion(this, 0f, 24f, v -> {
                 emphasis = Math.max(0f, Math.min(1f, v));
                 float scale = 1f + 0.06f * emphasis;

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **遥控器按键音（F6）**：
+  - 新增 `KeySoundPolicy` 并在「设置 → 网络、互联与声音 → 声音」增加可选开关「遥控器按键音」（`key_sound_enabled`，默认关闭，纳入 `SettingsCatalog` / `BackupStore` 白名单、`HomeAppearanceCache` 与 `SettingsTaxonomy`）。
+  - 在首页（`HomeView`）、控制中心（`ControlCenter`）与文件夹浮层（`FolderOverlay`）焦点移动时调用 `View.playSoundEffect(SoundEffectConstants.NAVIGATION_*)`，确认操作时调用 `SoundEffectConstants.CLICK`，并同时遵循系统 `Settings.System.SOUND_EFFECTS_ENABLED` 触摸音设置；新增离线测试 `test_key_sound.py`。
 - **照片轮播屏保与必应每日一图（F5）**：
   - 新增 `PhotoSlideshowPolicy` 与屏保来源选项「照片轮播（Ken Burns 推拉）」（`ambient_source`，纳入 `SettingsCatalog` / `BackupStore` 白名单、`HomeAppearanceCache` 与 `SettingsTaxonomy`）：在桌面闲置屏保（`HomeView` + `WallpaperLayerView`）与系统屏保（`MarcoDreamService`）中轮播「我的壁纸」静态图片，每张 12 秒、缩放严格限定在 `1.0–1.08` 并配合防露边平移与平滑淡入淡出。
   - 新增 `BingWallpaperPolicy`、`BingWallpaperStore` 并在「我的壁纸」新增「必应每日一图」壁纸源：通过 `network_security_config`（`bing.com` / `bing.net`）与应用侧手动重定向校验强制仅走 HTTPS，按自然日每天最多拉取一次，下载或校验失败时仅清理临时 `.part` 文件并完整保留上一张缓存壁纸；同步更新 `docs/隐私说明.md` 并新增离线测试 `test_photo_bing.py`。

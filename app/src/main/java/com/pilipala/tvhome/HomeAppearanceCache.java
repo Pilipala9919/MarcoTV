@@ -24,7 +24,7 @@ final class HomeAppearanceCache {
             "clock_shadow", "weather_precip_mode", "weather_size"
     };
     private static final String[] BOOL_KEYS = {
-            "auto_compose_tiles", "launch_transition_enabled", "ambient_pure_wallpaper", "ambient_weather", "weather_enabled",
+            "auto_compose_tiles", "launch_transition_enabled", "key_sound_enabled", "ambient_pure_wallpaper", "ambient_weather", "weather_enabled",
             "weather_show_icon", "weather_show_current", "weather_show_range",
             "weather_show_city", "weather_icon_colorful"
     };
@@ -44,6 +44,7 @@ final class HomeAppearanceCache {
     int ambientDim = 72;
     boolean ambientPureWallpaper = false;
     boolean launchTransitionEnabled = true;
+    boolean keySoundEnabled = false;
     int ambientTransitionSeconds = 3;
     int ambientSource = 0;
     int performanceAutoTier = 0;
@@ -104,6 +105,7 @@ final class HomeAppearanceCache {
         ambientDim = Math.max(0, Math.min(100, appearance.getInt("ambient_dim", 72)));
         ambientPureWallpaper = readBool(appearance, "ambient_pure_wallpaper", false);
         launchTransitionEnabled = readBool(appearance, "launch_transition_enabled", true);
+        keySoundEnabled = readBool(appearance, "key_sound_enabled", false);
         ambientTransitionSeconds = Math.max(1, Math.min(30, appearance.getInt("ambient_transition", 3)));
         ambientSource = appearance.getInt("ambient_source", 0) == 1 ? 1 : 0;
         performanceTierOverride = Math.max(0, Math.min(3, appearance.getInt("performance_tier_override", 0)));

@@ -423,6 +423,10 @@ final class ControlCenter extends View {
         }
     }
 
+    private boolean keySoundEnabled() {
+        return host.home != null && host.home.appearanceCache.keySoundEnabled;
+    }
+
     @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (!showing || closing) return false;
         host.armIdle();
@@ -433,14 +437,18 @@ final class ControlCenter extends View {
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
             stopVolumeHold();
-            model.onUp();
+            if (model.onUp() == ControlCenterModel.NavResult.MOVED) {
+                KeySoundPolicy.playNavigation(this, keySoundEnabled(), keyCode);
+            }
             describeCurrentFocus();
             invalidate();
             return true;
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
             stopVolumeHold();
-            model.onDown();
+            if (model.onDown() == ControlCenterModel.NavResult.MOVED) {
+                KeySoundPolicy.playNavigation(this, keySoundEnabled(), keyCode);
+            }
             describeCurrentFocus();
             invalidate();
             return true;
@@ -449,6 +457,7 @@ final class ControlCenter extends View {
             boolean right = keyCode == KeyEvent.KEYCODE_DPAD_RIGHT;
             if (model.focusedRowType() == ControlCenterModel.ROW_VOLUME) {
                 if (event.getRepeatCount() == 0) {
+                    KeySoundPolicy.playNavigation(this, keySoundEnabled(), keyCode);
                     model.stepVolume(right ? 1 : -1);
                     int evCode = right ? VolumeRepeatEngine.KEY_VOLUMEUP : VolumeRepeatEngine.KEY_VOLUMEDOWN;
                     if (heldVolumeKey != 0 && heldVolumeKey != evCode) stopVolumeHold();
@@ -463,6 +472,9 @@ final class ControlCenter extends View {
             if (res == ControlCenterModel.NavResult.CLOSE) {
                 close(true);
             } else {
+                if (res == ControlCenterModel.NavResult.MOVED || res == ControlCenterModel.NavResult.ADJUSTED) {
+                    KeySoundPolicy.playNavigation(this, keySoundEnabled(), keyCode);
+                }
                 describeCurrentFocus();
                 invalidate();
             }
@@ -470,6 +482,7 @@ final class ControlCenter extends View {
         }
         if (HomeView.isConfirmKey(keyCode)) {
             if (event.getRepeatCount() == 0 && model.onConfirm() == ControlCenterModel.NavResult.ACTIVATE) {
+                KeySoundPolicy.playClick(this, keySoundEnabled());
                 executeFocusedAction();
             }
             return true;

@@ -2037,12 +2037,20 @@ final class HomeView extends View {
         host.armIdle();
         if(mover.active())return mover.keyDown(code);
         if(edgeOpen){
-            if(code==KeyEvent.KEYCODE_DPAD_RIGHT||code==KeyEvent.KEYCODE_BACK)edge(false);
+            int prevEdge = edgeSelected;
+            boolean closedByRight = false;
+            if(code==KeyEvent.KEYCODE_DPAD_RIGHT||code==KeyEvent.KEYCODE_BACK){
+                closedByRight = code == KeyEvent.KEYCODE_DPAD_RIGHT;
+                edge(false);
+            }
             else if(code==KeyEvent.KEYCODE_DPAD_UP)edgeSelected=Math.max(0,edgeSelected-1);
             else if(code==KeyEvent.KEYCODE_DPAD_DOWN)edgeSelected=Math.min(edgeItems.length-1,edgeSelected+1);
             else if(code==KeyEvent.KEYCODE_MENU){
                 edge(false);
                 host.settings();
+            }
+            if (closedByRight || edgeSelected != prevEdge) {
+                KeySoundPolicy.playNavigation(this, appearanceCache.keySoundEnabled, code);
             }
             if(edgeOpen)setContentDescription("分类操作栏，"+edgeItems[edgeSelected]);
             else describeFocus();
@@ -2100,17 +2108,21 @@ final class HomeView extends View {
         if (row == -1) {
             if (code == KeyEvent.KEYCODE_DPAD_UP
                     && ControlCenterModel.shouldOpenFromTopBarUp(host.controlCenterEnabled(), row)) {
+                KeySoundPolicy.playNavigation(this, appearanceCache.keySoundEnabled, code);
                 host.openControlCenter();
                 return true;
             }
+            boolean moved = false;
             if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
                 headerMenu.onLeaveTopRow();
                 if (!rows.isEmpty() || host.playback.item != null) {
                     row = host.playback.item == null ? 0 : -2;
+                    moved = true;
                 }
             }
-            else if (code == KeyEvent.KEYCODE_DPAD_LEFT) headerMenu.onLeft();
-            else if (code == KeyEvent.KEYCODE_DPAD_RIGHT) headerMenu.onRight();
+            else if (code == KeyEvent.KEYCODE_DPAD_LEFT) moved = headerMenu.onLeft();
+            else if (code == KeyEvent.KEYCODE_DPAD_RIGHT) moved = headerMenu.onRight();
+            if (moved) KeySoundPolicy.playNavigation(this, appearanceCache.keySoundEnabled, code);
             ensureVisible();
             animateFocus();
             describeFocus();
@@ -2120,6 +2132,7 @@ final class HomeView extends View {
         if (rows.isEmpty()) {
             if (code == KeyEvent.KEYCODE_DPAD_UP) {
                 row = -1;
+                KeySoundPolicy.playNavigation(this, appearanceCache.keySoundEnabled, code);
                 animateFocus();
                 describeFocus();
                 invalidate();
@@ -2127,8 +2140,10 @@ final class HomeView extends View {
             return true;
         }
         if (row == -2) {
+            int prevRow = row;
             if(code==KeyEvent.KEYCODE_DPAD_UP)row=-1;
             else if(code==KeyEvent.KEYCODE_DPAD_DOWN)row=0;
+            if (row != prevRow) KeySoundPolicy.playNavigation(this, appearanceCache.keySoundEnabled, code);
             describeFocus();
             ensureVisible();
             animateFocus();
@@ -2142,6 +2157,7 @@ final class HomeView extends View {
             if(r.selected==0&&event.getRepeatCount()==0){
                 edgeSelected=0;
                 edge(true);
+                KeySoundPolicy.playNavigation(this, appearanceCache.keySoundEnabled, code);
                 setContentDescription("分类操作栏，"+edgeItems[0]);
                 return true;
             }
@@ -2159,6 +2175,9 @@ final class HomeView extends View {
         else if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
             row = Math.min(rows.size() - 1, row + 1);
             if (row != prevRow && appearanceCache.parallaxEnabled) focusParallax.impulse(0, 1);
+        }
+        if (row != prevRow || (row >= 0 && r.selected != prevSelected)) {
+            KeySoundPolicy.playNavigation(this, appearanceCache.keySoundEnabled, code);
         }
         ensureVisible();
         animateFocus();
@@ -2206,6 +2225,7 @@ final class HomeView extends View {
             return true;
         }
         if(edgeOpen&&isConfirmKey(code)){
+            KeySoundPolicy.playClick(this, appearanceCache.keySoundEnabled);
             edgeAction();
             return true;
         }
@@ -2215,13 +2235,20 @@ final class HomeView extends View {
                 longPressed = false;
                 return true;
             }
-            if (row == -2) host.playback.controls();
+            if (row == -2) {
+                KeySoundPolicy.playClick(this, appearanceCache.keySoundEnabled);
+                host.playback.controls();
+            }
             else if (row == -1) {
+                KeySoundPolicy.playClick(this, appearanceCache.keySoundEnabled);
                 executeHeaderAction(headerMenu.onConfirm());
             }
             else if (!rows.isEmpty()) {
                 Row r = rows.get(row);
-                if (!r.tiles.isEmpty()) host.launch(r.tiles.get(r.selected));
+                if (!r.tiles.isEmpty()) {
+                    KeySoundPolicy.playClick(this, appearanceCache.keySoundEnabled);
+                    host.launch(r.tiles.get(r.selected));
+                }
             }
             return true;
         }
