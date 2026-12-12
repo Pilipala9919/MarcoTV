@@ -19,10 +19,18 @@ final class MotionScrollView extends ScrollView {
     private int fadeHeight;
     private int fadeColor = 0xFF171B23;
     private LinearGradient topFade,bottomFade;
+    private Runnable scrollListener;
     MotionScrollView(Context context){
         super(context);
         setSmoothScrollingEnabled(false);
         motion=new UiMotion(this,0,28,v->scrollTo(0,Math.round(v)));
+    }
+    void setScrollListener(Runnable listener){
+        scrollListener=listener;
+    }
+    @Override protected void onScrollChanged(int l,int t,int oldl,int oldt){
+        super.onScrollChanged(l,t,oldl,oldt);
+        if(scrollListener!=null&&t!=oldt)scrollListener.run();
     }
     void setFadeColor(int color){
         if(fadeColor!=color){

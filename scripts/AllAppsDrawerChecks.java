@@ -65,6 +65,37 @@ public final class AllAppsDrawerChecks {
                         && AllAppsDrawerModel.downNeighbor(0, 10) == 6
                         && AllAppsDrawerModel.downNeighbor(4, 10) == -1);
 
+        // Low-memory cache budget (by tile slot count): >= 1 full screen + 1 row above + 1 row below
+        int rows1080p = AllAppsDrawerModel.visibleRowCount(900, 230); // ceil(900/230) = 4 visible rows
+        int slots1080p = AllAppsDrawerModel.lowMemoryTileCacheCapacity(900, 230); // (4 + 2) * 6 = 36 tiles
+        int slots720p = AllAppsDrawerModel.lowMemoryTileCacheCapacity(560, 190);  // ceil(560/190)=3 -> (3 + 2) * 6 = 30 tiles
+        int slotsDefault = AllAppsDrawerModel.lowMemoryTileCacheCapacity(0, 0);   // (4 + 2) * 6 = 36 tiles
+        check("low_memory_tile_cache_capacity_covers_screen_plus_prev_and_next_row_by_slots",
+                rows1080p == 4
+                        && slots1080p == (rows1080p + 2) * AllAppsDrawerModel.COLUMNS
+                        && slots1080p == 36
+                        && slots720p == 30
+                        && slotsDefault == (AllAppsDrawerModel.DEFAULT_VISIBLE_ROWS + 2) * AllAppsDrawerModel.COLUMNS);
+
+        // Scroll viewport visibility check: only cells intersecting [scrollY, scrollY + viewportH) request artwork
+        check("cell_visibility_filters_offscreen_tiles_during_scrolling",
+                AllAppsDrawerModel.isCellVisibleInViewport(0, 200, 0, 800)
+                        && AllAppsDrawerModel.isCellVisibleInViewport(750, 950, 0, 800)
+                        && !AllAppsDrawerModel.isCellVisibleInViewport(800, 1000, 0, 800)
+                        && !AllAppsDrawerModel.isCellVisibleInViewport(0, 200, 200, 800)
+                        && AllAppsDrawerModel.isCellVisibleInViewport(180, 380, 200, 800)
+                        && !AllAppsDrawerModel.isCellVisibleInViewport(1200, 1400, 200, 800)
+                        && !AllAppsDrawerModel.isCellVisibleInViewport(0, 200, 0, 0));
+
+        // Concurrency gate limits simultaneous artwork load/compose jobs
+        check("artwork_request_concurrency_cap_enforced",
+                AllAppsDrawerModel.MAX_CONCURRENT_ARTWORK_REQUESTS >= 2
+                        && AllAppsDrawerModel.canDispatchArtworkRequest(0)
+                        && AllAppsDrawerModel.canDispatchArtworkRequest(AllAppsDrawerModel.MAX_CONCURRENT_ARTWORK_REQUESTS - 1)
+                        && !AllAppsDrawerModel.canDispatchArtworkRequest(AllAppsDrawerModel.MAX_CONCURRENT_ARTWORK_REQUESTS)
+                        && !AllAppsDrawerModel.canDispatchArtworkRequest(AllAppsDrawerModel.MAX_CONCURRENT_ARTWORK_REQUESTS + 5)
+                        && !AllAppsDrawerModel.canDispatchArtworkRequest(-1));
+
         System.out.println("OK " + passed + " all apps drawer checks");
     }
 }

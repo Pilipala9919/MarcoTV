@@ -36,6 +36,20 @@ cell_block = drawer_src[drawer_src.index('final class TileCellView'):]
 assert 'BitmapShader' not in cell_block and 'shaderBitmap' not in cell_block, \
     'TileCellView must not retain strong BitmapShader/Bitmap copies per cell'
 assert 'ArtworkCache.get(' in drawer_src, 'AllAppsDrawer must reuse shared ArtworkCache'
+assert 'AllAppsDrawerModel.lowMemoryTileCacheCapacity(' in drawer_src, \
+    'AllAppsDrawer must size low-memory cache by tile slot count (>= 1 screen + prev/next row)'
+assert '4 * 1024 * 1024' not in drawer_src, 'AllAppsDrawer must not use fixed 4MB byte cap for low-RAM fallback'
+assert 'AllAppsDrawerModel.isCellVisibleInViewport(' in drawer_src and 'AllAppsDrawerModel.canDispatchArtworkRequest(' in drawer_src, \
+    'AllAppsDrawer must gate scrolling artwork requests to visible cells with bounded concurrency'
+assert 'scrollView.setScrollListener(this::scheduleVisibleArtworkLoads)' in drawer_src, \
+    'AllAppsDrawer must schedule visible artwork loads on scroll'
+# Verify artworkKey is NEVER assigned inside background host.loader.execute lambdas
+loader_block = drawer_src[drawer_src.index('host.loader.execute(() -> {', drawer_src.index('void requestArtworkIfNeeded(')):
+                          drawer_src.index('private void rebuildGrid(')]
+# Only main-thread applyEntryKeysOnMainThread inside host.handler.post may write e.artworkKey
+assert 'e.artworkKey =' not in loader_block, 'AllAppsDrawer must never write e.artworkKey on background loader thread'
+scan_block = drawer_src[drawer_src.index('private void prepareEntryScanMetadata('):drawer_src.index('private void resolveEntryArtworkKeysOnMainThread(')]
+assert 'e.artworkKey =' not in scan_block, 'AllAppsDrawer initial background scan must not write e.artworkKey off main thread'
 print('PASS all_apps_drawer_source_wiring')
 
 checks_src = (ROOT / 'scripts/DrawerHomeChecks.java').read_text(encoding='utf-8')

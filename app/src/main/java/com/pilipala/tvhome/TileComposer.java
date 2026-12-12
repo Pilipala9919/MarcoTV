@@ -98,23 +98,26 @@ final class TileComposer {
                              boolean lean, Callback callback) {
         if (iconBitmap == null || callback == null) return;
         WORKER.execute(() -> {
+            Bitmap hit = null;
             try {
-                if (iconBitmap.isRecycled()) return;
-                Bitmap hit = ArtworkCache.get(key);
-                if (hit == null) hit = ArtworkCache.getDisk(packageName, key);
-                if (hit == null) {
-                    hit = composeFromIcon(iconBitmap, label, lean);
+                if (!iconBitmap.isRecycled()) {
+                    hit = ArtworkCache.get(key);
+                    if (hit == null) hit = ArtworkCache.getDisk(packageName, key);
+                    if (hit == null) {
+                        hit = composeFromIcon(iconBitmap, label, lean);
+                        if (hit != null) {
+                            ArtworkCache.putDisk(packageName, key, hit);
+                        }
+                    }
                     if (hit != null) {
-                        ArtworkCache.putDisk(packageName, key, hit);
+                        ArtworkCache.put(key, hit);
                     }
                 }
-                if (hit != null) {
-                    ArtworkCache.put(key, hit);
-                    callback.onComposed(hit);
-                }
             } catch (Exception | OutOfMemoryError ignored) {
+                hit = null;
                 Diagnostics.event("TILE_COMPOSE_FAILED");
             }
+            callback.onComposed(hit);
         });
     }
 

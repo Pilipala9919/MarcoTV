@@ -16,6 +16,12 @@ final class AllAppsDrawerModel {
     static final float ASPECT_W = 16f;
     static final float ASPECT_H = 9f;
     static final int BACKDROP_DIM_PERCENT = 60;
+    /** Low-memory tile cache keeps at least one full screen plus 1 buffer row above and 1 below. */
+    static final int CACHE_BUFFER_ROWS_EACH_SIDE = 1;
+    /** Default visible row estimate before initial viewport measurement. */
+    static final int DEFAULT_VISIBLE_ROWS = 4;
+    /** Upper bound on concurrent artwork load/compose jobs triggered by drawer scrolling. */
+    static final int MAX_CONCURRENT_ARTWORK_REQUESTS = 4;
 
     static final int FILTER_ALL = 0;
     static final int FILTER_TV = 1;
@@ -93,5 +99,32 @@ final class AllAppsDrawerModel {
 
     static int downNeighbor(int index, int total) {
         return index >= 0 && index + COLUMNS < total ? index + COLUMNS : -1;
+    }
+
+    /** Number of 6-column rows intersecting the viewport height (ceiling, minimum 1). */
+    static int visibleRowCount(int viewportHeightPx, int rowHeightPx) {
+        if (viewportHeightPx <= 0 || rowHeightPx <= 0) return DEFAULT_VISIBLE_ROWS;
+        return Math.max(1, (viewportHeightPx + rowHeightPx - 1) / rowHeightPx);
+    }
+
+    /**
+     * Low-memory drawer cache capacity in tile slots: at least one full visible screen plus one
+     * row above and one row below so visible cells never thrash each other out of cache.
+     */
+    static int lowMemoryTileCacheCapacity(int viewportHeightPx, int rowHeightPx) {
+        int visibleRows = visibleRowCount(viewportHeightPx, rowHeightPx);
+        int totalRows = visibleRows + CACHE_BUFFER_ROWS_EACH_SIDE * 2;
+        return totalRows * COLUMNS;
+    }
+
+    /** True iff a grid cell vertical span [cellTopPx, cellBottomPx) intersects [scrollYPx, scrollYPx + viewportHeightPx). */
+    static boolean isCellVisibleInViewport(int cellTopPx, int cellBottomPx, int scrollYPx, int viewportHeightPx) {
+        if (viewportHeightPx <= 0 || cellBottomPx <= cellTopPx) return false;
+        return cellBottomPx > scrollYPx && cellTopPx < scrollYPx + viewportHeightPx;
+    }
+
+    /** Enforces the upper bound on simultaneous in-flight artwork/compose requests while scrolling. */
+    static boolean canDispatchArtworkRequest(int inFlightCount) {
+        return inFlightCount >= 0 && inFlightCount < MAX_CONCURRENT_ARTWORK_REQUESTS;
     }
 }
