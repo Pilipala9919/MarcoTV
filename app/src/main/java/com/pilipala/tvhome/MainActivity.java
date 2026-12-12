@@ -48,7 +48,19 @@ public final class MainActivity extends Activity {
         return preferences!=null&&preferences.getBoolean("control_center_enabled",true);
     }
     boolean launchTransitionEnabled(){
-        return preferences!=null&&preferences.getBoolean(LaunchTransitionModel.PREF_KEY,true);
+        return preferences!=null
+                &&preferences.getBoolean(LaunchTransitionModel.PREF_KEY,true)
+                &&PerformanceTier.featuresFor(effectivePerformanceTier()).launchTransitionAllowed;
+    }
+    private int detectedPerformanceTier=PerformanceTier.TIER_QUALITY;
+    SharedPreferences performanceAutoPrefs(){
+        return PerformanceTier.autoPrefs(this);
+    }
+    int performanceAutoTier(){
+        return detectedPerformanceTier;
+    }
+    int effectivePerformanceTier(){
+        return PerformanceTier.resolveFromPreferences(preferences,performanceAutoPrefs());
     }
     void openControlCenter(){
         if(!controlCenterEnabled()||controlCenter==null||home==null||dialogs.open())return;
@@ -217,6 +229,19 @@ public final class MainActivity extends Activity {
         if (state != null) cover.pendingId = state.getString("pending_cover");
         fullscreen();
         wallpaperLibrary = new WallpaperLibrary(this);
+        detectedPerformanceTier = PerformanceTier.readCachedOrImmediateFallback(this);
+        if (PerformanceTier.shouldRunFirstLaunchDetection(performanceAutoPrefs())) {
+            loader.execute(() -> {
+                String renderer = PerformanceTier.probeGlesRenderer();
+                int detected = PerformanceTier.detectAndPersistFirstLaunch(MainActivity.this, renderer);
+                handler.post(() -> {
+                    detectedPerformanceTier = detected;
+                    if (!isDestroyed() && home != null) {
+                        home.onPreferencesChanged();
+                    }
+                });
+            });
+        }
         home = new HomeView(this);
         home.setFirstFrameListener(this::onHomeFirstFrameDrawn);
         stage = new DesktopStage(this, home);

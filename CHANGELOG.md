@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **性能档位（M3）**：
+  - 新增 `PerformanceTier`：首次启动在后台按 `ActivityManager.isLowRamDevice()`、`memoryClass`、屏幕分辨率与 GLES 渲染器字符串（`Mali-4xx` / `Mali-T7xx` 记为低档）自动判定「效果优先 / 均衡 / 流畅优先」并落盘至本机 `performance_tier_auto`（不纳入跨机备份）。
+  - 效果优先全开；均衡关闭掠光且高斯阴影仅保留一层（按需分配）；流畅优先关闭阴影位图、3D 厚度层、焦点视差与启动转场，焦点缩放直接跳到目标并释放阴影缓存。
+  - 在「设置 → 通用与桌面 → 性能档位」支持手动覆盖（用户设置优先于自动判定），`SettingsCatalog` 与 `BackupStore` 仅备份用户的手动覆盖（`performance_tier_override`），不备份自动判定结果；新增离线测试 `test_performance_tier.py`。
 - **竞品已知坑预防性检查（C2）**：
   - 新增 `StabilityGuards` 冷启动首帧 5 秒看门狗：`MainActivity` 在首帧未于 5 秒内绘制完成时写入诊断事件 `COLD_START_FIRST_FRAME_TIMEOUT`，并在每轮开机内最多自动 `recreate()` 一次（按启动轮次记录于本机 `stability_guards`，不纳入跨机备份）。
   - 加固视频壁纸进出 App 过渡与绿条防护：切出应用前及返回未就绪时由 `HomeView.coverWithPosterImmediately()` 即刻覆盖静态海报（`posterOverlayAlpha = 1f`），确认解码器首帧后再淡出；`LiveWallpaperPolicy.evenAlignedSurfaceSize` 与 `LiveWallpaperView` 对 `SurfaceView` 按视频宽高比执行偶数尺寸对齐。

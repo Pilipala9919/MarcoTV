@@ -729,7 +729,11 @@ final class AllAppsDrawer {
                 invalidate();
             });
             setOnFocusChangeListener((v, focused) -> {
-                focusMotion.to(focused ? 1f : 0f);
+                if (host.home.appearanceCache.snapFocusScale) {
+                    focusMotion.snap(focused ? 1f : 0f);
+                } else {
+                    focusMotion.to(focused ? 1f : 0f);
+                }
                 if (focused) {
                     v.requestRectangleOnScreen(new Rect(0, 0, v.getWidth(), v.getHeight()));
                 }
@@ -771,13 +775,15 @@ final class AllAppsDrawer {
             cardRect.set(padX, padTop, padX + artW, padTop + artH);
             float rad = Math.min(cornerRadius, Math.min(artW, artH) * 0.45f);
 
-            // Soft floating elevation shadow (deeper on focus)
+            // Soft floating elevation shadow (skipped on Smooth-first performance tier)
             paint.setShader(null);
             paint.setStyle(Paint.Style.FILL);
-            float shadowDy = dp(3) + dp(5) * emphasis;
-            rimRect.set(cardRect.left + dp(2), cardRect.top + shadowDy, cardRect.right - dp(2), cardRect.bottom + shadowDy);
-            paint.setColor(withAlpha(DesignTokens.TILE_SHADOW_AMBIENT, 0.35f + 0.45f * emphasis));
-            canvas.drawRoundRect(rimRect, rad, rad, paint);
+            if (host.home.appearanceCache.shadowLayers > 0) {
+                float shadowDy = dp(3) + dp(5) * emphasis;
+                rimRect.set(cardRect.left + dp(2), cardRect.top + shadowDy, cardRect.right - dp(2), cardRect.bottom + shadowDy);
+                paint.setColor(withAlpha(DesignTokens.TILE_SHADOW_AMBIENT, 0.35f + 0.45f * emphasis));
+                canvas.drawRoundRect(rimRect, rad, rad, paint);
+            }
 
             // Base fill
             int baseColor = entry.tint != 0 ? entry.tint : (entry.banner ? Color.BLACK : DesignTokens.DRAWER_TILE_BG);
@@ -821,7 +827,7 @@ final class AllAppsDrawer {
                 surfacePaint.setAlpha(Math.round(255f * surfaceStrength));
                 canvas.drawRoundRect(cardRect, rad, rad, surfacePaint);
 
-                if (emphasis > 0.01f) {
+                if (host.home.appearanceCache.sheenEnabled && emphasis > 0.01f) {
                     sheenGradient.setLocalMatrix(surfaceMatrix);
                     surfacePaint.setShader(sheenGradient);
                     surfacePaint.setAlpha(Math.round(255f * surfaceStrength * emphasis));

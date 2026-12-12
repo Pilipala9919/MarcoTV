@@ -26,6 +26,8 @@ final class BackupStore {
         for(String group:GROUPS){
             JSONObject values=new JSONObject();
             for(Map.Entry<String,?> entry:c.getSharedPreferences(group,0).getAll().entrySet())if(allowed(group,entry.getKey())){
+                if("home".equals(group)&&PerformanceTier.PREF_OVERRIDE.equals(entry.getKey())
+                        &&Integer.valueOf(PerformanceTier.OVERRIDE_AUTO).equals(entry.getValue()))continue;
                 Object value=entry.getValue();
                 String type=value instanceof Boolean?"b":value instanceof Integer?"i":value instanceof Long?"l":value instanceof Set?"set":"s";
                 if(!images&&entry.getKey().startsWith("cover:")&&"image".equals(value))value="original";

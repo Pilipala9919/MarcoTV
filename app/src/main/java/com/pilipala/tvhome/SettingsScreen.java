@@ -723,6 +723,8 @@ final class SettingsScreen extends LinearLayout {
                 }
                 return "已开启";
             }
+            case "performance_tier":
+                return PerformanceTier.settingsSummary(host.preferences, host.performanceAutoPrefs());
             case "ambient_sleep":
                 return SettingsNavigator.sleepLabel(host.preferences.getInt("ambient_sleep_minutes", IdleController.DEFAULT_SLEEP_MINUTES));
             case "ambient_preview":
@@ -858,6 +860,9 @@ final class SettingsScreen extends LinearLayout {
                 refreshCategory(SettingsTaxonomy.GENERAL);
                 break;
             }
+            case "performance_tier":
+                host.navigator.performanceTierSettings();
+                break;
             case "ambient_enabled": {
                 boolean next = !host.preferences.getBoolean("ambient_enabled", true);
                 host.preferences.edit().putBoolean("ambient_enabled", next).apply();

@@ -818,6 +818,31 @@ final class SettingsNavigator {
         personalization("cards");
     }
 
+    void performanceTierSettings() {
+        int autoTier = host.performanceAutoTier();
+        int currentOverride = PerformanceTier.readManualOverride(host.preferences);
+        String msg = "本机自动判定：" + PerformanceTier.tierLabel(autoTier)
+                + "\n• 效果优先：阴影、3D 厚度层、掠光、视差与启动转场全开"
+                + "\n• 均衡：关闭掠光，高斯阴影仅保留一层"
+                + "\n• 流畅优先：关闭阴影位图、3D 厚度层、视差与启动转场，焦点缩放直接跳到目标"
+                + "\n\n手动覆盖优先于自动判定；仅用户手动覆盖会随备份保存，自动判定结果不跨设备备份。";
+        host.showDialog(new TvDialog.Builder(host)
+                .setPageId("performance_tier")
+                .setTitle("性能档位")
+                .setMessage(msg)
+                .setSingleChoiceItems(PerformanceTier.OVERRIDE_LABELS, currentOverride, (d, which) -> {
+                    PerformanceTier.setManualOverride(host.preferences, which);
+                    if (host.home != null) {
+                        host.home.refreshAppearance();
+                        host.home.invalidate();
+                    }
+                    host.toast("性能档位：" + PerformanceTier.settingsSummary(host.preferences, host.performanceAutoPrefs()));
+                    performanceTierSettings();
+                })
+                .setNegativeButton("返回", null)
+                .create());
+    }
+
     void systemPanel(){
         final int epoch=host.menuEpoch;
         SystemIntegration.show(host,d->{

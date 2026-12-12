@@ -425,6 +425,7 @@ final class HomeView extends View {
     }
 
     void loadAppearance() {
+        appearanceCache.setPerformanceAutoTier(host.performanceAutoTier());
         appearanceCache.reload(host.appearance(), host.preferences);
         radius = appearanceCache.cardRadius;
         focusScale = appearanceCache.focusScale;
@@ -432,6 +433,9 @@ final class HomeView extends View {
         surfaceStrength = appearanceCache.surfaceStrength;
         motionSpeed = appearanceCache.motionSpeed;
         focusDampingRatio = appearanceCache.focusDampingRatio;
+        if (appearanceCache.shadowLayers <= 0) recycleShadows();
+        if (!appearanceCache.parallaxEnabled) focusParallax.reset();
+        if (!appearanceCache.effectiveLaunchTransitionEnabled()) cancelLaunchTransition();
         applyFocusDamping();
         syncWallpaperLayer();
     }
@@ -530,8 +534,13 @@ final class HomeView extends View {
             Row r = rows.get(i);
             for (int j = 0; j < r.tiles.size(); j++) {
                 Tile t = r.tiles.get(j);
-                t.emphasis.setDampingRatio(focusDampingRatio);
-                t.emphasis.target(i == row && j == r.selected ? 1 : 0);
+                float target = i == row && j == r.selected ? 1 : 0;
+                if (appearanceCache.snapFocusScale) {
+                    t.emphasis.snap(target);
+                } else {
+                    t.emphasis.setDampingRatio(focusDampingRatio);
+                    t.emphasis.target(target);
+                }
             }
         }
         if (!motionScheduled && host.foreground && isAttachedToWindow()) {
@@ -561,7 +570,7 @@ final class HomeView extends View {
 
     boolean beginLaunchTransition(Tile tile, Runnable onReady) {
         if (tile == null || tile.id == null || onReady == null) return false;
-        if (!host.foreground || !isAttachedToWindow() || !appearanceCache.launchTransitionEnabled) return false;
+        if (!host.foreground || !isAttachedToWindow() || !appearanceCache.effectiveLaunchTransitionEnabled()) return false;
         if (!launchTransition.start(tile.id)) return false;
         pendingLaunchAction = onReady;
         if (!motionScheduled) {
@@ -1460,10 +1469,10 @@ final class HomeView extends View {
         float rawEmphasis = Math.max(-0.08f, Math.min(1.15f, tile.emphasis.value));
         float press = Math.max(0, Math.min(1, tile.press.value));
         float zoom = (1 + focusScale * rawEmphasis) * (1 - .035f * press) * tileLaunchScale;
-        float bgPx = focusParallax.backgroundOffsetX(emphasis);
-        float bgPy = focusParallax.backgroundOffsetY(emphasis);
-        float relContentPx = focusParallax.relativeContentOffsetX(emphasis);
-        float relContentPy = focusParallax.relativeContentOffsetY(emphasis);
+        float bgPx = appearanceCache.parallaxEnabled ? focusParallax.backgroundOffsetX(emphasis) : 0f;
+        float bgPy = appearanceCache.parallaxEnabled ? focusParallax.backgroundOffsetY(emphasis) : 0f;
+        float relContentPx = appearanceCache.parallaxEnabled ? focusParallax.relativeContentOffsetX(emphasis) : 0f;
+        float relContentPy = appearanceCache.parallaxEnabled ? focusParallax.relativeContentOffsetY(emphasis) : 0f;
         float cardCenterX = x + bgPx;
         float y = shelfY - 16 * rawEmphasis + bgPy;
         float contentZoom = zoom * Math.min(1f, Math.min(baseWidth / 320f, baseHeight / 180f));
@@ -1479,15 +1488,18 @@ final class HomeView extends View {
         }
         float baseRad = tileRadius(tile);
         float cardRadius = Math.min(baseRad * zoom, Math.min(w, h) * 0.5f);
-        float depth = tileDepth(tile);
-        float thickness = 18f * depth * zoom;
-        if (surfaceStrength > 0 || depth > 0.005f) {
+        float depth = appearanceCache.depthLayerEnabled ? tileDepth(tile) : 0f;
+        float thickness = appearanceCache.depthLayerEnabled ? 18f * depth * zoom : 0f;
+        int shadowLayers = appearanceCache.shadowLayers;
+        if (shadowLayers > 0 && (surfaceStrength > 0 || depth > 0.005f)) {
             // Smooth Gaussian-blurred tvOS floating elevation shadow (cached at 0.5x to avoid banding and per-frame blur cost).
             float sBase = opacity * Math.max(surfaceStrength, depth * 0.85f);
-            Bitmap[] shadows = ensureShadows(baseWidth, baseHeight, baseRad);
+            Bitmap[] shadows = ensureShadows(baseWidth, baseHeight, baseRad, shadowLayers);
             float pad = SHADOW_PAD * zoom;
             drawShadowBitmap(canvas, shadows[0], pad, (7f + 15f * emphasis + 14f * depth) * zoom + thickness * 0.65f, sBase * (0.18f + 0.62f * emphasis));
-            drawShadowBitmap(canvas, shadows[1], pad, (3f + 4.5f * emphasis) * zoom + thickness, sBase * (0.38f + 0.32f * emphasis));
+            if (shadowLayers >= 2) {
+                drawShadowBitmap(canvas, shadows[1], pad, (3f + 4.5f * emphasis) * zoom + thickness, sBase * (0.38f + 0.32f * emphasis));
+            }
         }
         if (thickness > 0.5f) {
             surfaceBounds.set(rect.left, rect.top + thickness, rect.right, rect.bottom + thickness);
@@ -1551,7 +1563,7 @@ final class HomeView extends View {
             surfacePaint.setShader(surfaceGradient);
             surfacePaint.setAlpha(Math.round(255 * opacity * surfaceStrength));
             canvas.drawRoundRect(rect, cardRadius, cardRadius, surfacePaint);
-            if (emphasis > 0.01f) {
+            if (appearanceCache.sheenEnabled && emphasis > 0.01f) {
                 sheenGradient.setLocalMatrix(surfaceMatrix);
                 surfacePaint.setShader(sheenGradient);
                 surfacePaint.setAlpha(Math.round(255 * opacity * surfaceStrength * emphasis));
@@ -1584,20 +1596,26 @@ final class HomeView extends View {
         }
     }
 
-    private Bitmap[] ensureShadows(float baseWidth, float baseHeight, float baseRadius) {
+    private Bitmap[] ensureShadows(float baseWidth, float baseHeight, float baseRadius, int layers) {
         int bw = Math.max(60, Math.round(baseWidth));
         int bh = Math.max(40, Math.round(baseHeight));
         int br = Math.max(0, Math.round(Math.min(baseRadius, Math.min(bw, bh) * 0.5f)));
         long key = (((long) bw) << 32) | (((long) bh) << 16) | (br & 0xFFFFL);
         Bitmap[] cached = shadowCache.get(key);
+        boolean needSecond = layers >= 2;
         if (cached != null && cached[0] != null && !cached[0].isRecycled()
-                && cached[1] != null && !cached[1].isRecycled()) {
+                && (!needSecond || (cached[1] != null && !cached[1].isRecycled()))) {
             return cached;
         }
-        Bitmap[] pair = new Bitmap[]{
-                renderShadowBitmap(bw, bh, br, 30f, 8f, 6f, DesignTokens.TILE_SHADOW_AMBIENT),
-                renderShadowBitmap(bw, bh, br, 11f, 2f, 2f, DesignTokens.TILE_SHADOW_CONTACT)
-        };
+        Bitmap first = (cached != null && cached[0] != null && !cached[0].isRecycled())
+                ? cached[0]
+                : renderShadowBitmap(bw, bh, br, 30f, 8f, 6f, DesignTokens.TILE_SHADOW_AMBIENT);
+        Bitmap second = needSecond
+                ? ((cached != null && cached[1] != null && !cached[1].isRecycled())
+                    ? cached[1]
+                    : renderShadowBitmap(bw, bh, br, 11f, 2f, 2f, DesignTokens.TILE_SHADOW_CONTACT))
+                : (cached != null ? cached[1] : null);
+        Bitmap[] pair = new Bitmap[]{first, second};
         shadowCache.put(key, pair);
         return pair;
     }
@@ -1848,19 +1866,19 @@ final class HomeView extends View {
                 return true;
             }
             r.selected=Math.max(0,r.selected-1);
-            if (r.selected != prevSelected) focusParallax.impulse(-1, 0);
+            if (r.selected != prevSelected && appearanceCache.parallaxEnabled) focusParallax.impulse(-1, 0);
         }
         else if (code == KeyEvent.KEYCODE_DPAD_RIGHT) {
             r.selected = Math.max(0,Math.min(r.tiles.size() - 1, r.selected + 1));
-            if (r.selected != prevSelected) focusParallax.impulse(1, 0);
+            if (r.selected != prevSelected && appearanceCache.parallaxEnabled) focusParallax.impulse(1, 0);
         }
         else if (code == KeyEvent.KEYCODE_DPAD_UP) {
             row=row==0&&host.playback.item!=null?-2:row-1;
-            if (row >= 0 && row != prevRow) focusParallax.impulse(0, -1);
+            if (row >= 0 && row != prevRow && appearanceCache.parallaxEnabled) focusParallax.impulse(0, -1);
         }
         else if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
             row = Math.min(rows.size() - 1, row + 1);
-            if (row != prevRow) focusParallax.impulse(0, 1);
+            if (row != prevRow && appearanceCache.parallaxEnabled) focusParallax.impulse(0, 1);
         }
         ensureVisible();
         animateFocus();

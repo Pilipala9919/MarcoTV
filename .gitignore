@@ -126,3 +126,5 @@ CLAUDE.md
 !scripts/test_compat_matrix.py
 !scripts/StabilityGuardsChecks.java
 !scripts/test_stability_guards.py
+!scripts/PerformanceTierChecks.java
+!scripts/test_performance_tier.py

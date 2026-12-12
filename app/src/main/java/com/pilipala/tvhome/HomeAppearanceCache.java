@@ -17,7 +17,7 @@ import java.util.Set;
 final class HomeAppearanceCache {
     private static final String[] INT_KEYS = {
             "card_radius", "focus_scale", "label_opacity", "label_mode", "card_surface",
-            "motion_duration", "focus_damping_mode", "card_width", "card_height", "card_depth", "card_row_position",
+            "motion_duration", "focus_damping_mode", "performance_tier_override", "card_width", "card_height", "card_depth", "card_row_position",
             "wallpaper_dim", "ambient_dim", "ambient_transition",
             "clock_size", "ambient_clock_size", "ambient_clock_brightness",
             "clock_style", "clock_tilt", "clock_color_mode", "clock_hue", "clock_lightness",
@@ -45,6 +45,15 @@ final class HomeAppearanceCache {
     boolean ambientPureWallpaper = false;
     boolean launchTransitionEnabled = true;
     int ambientTransitionSeconds = 3;
+    int performanceAutoTier = 0;
+    int performanceTierOverride = 0;
+    int effectivePerformanceTier = 0;
+    int shadowLayers = 2;
+    boolean sheenEnabled = true;
+    boolean depthLayerEnabled = true;
+    boolean parallaxEnabled = true;
+    boolean tierAllowsLaunchTransition = true;
+    boolean snapFocusScale = false;
 
     private final SnapshotPreferences snapshot = new SnapshotPreferences();
     private SharedPreferences lastSource;
@@ -53,6 +62,18 @@ final class HomeAppearanceCache {
 
     void invalidate() {
         dirty = true;
+    }
+
+    void setPerformanceAutoTier(int tier) {
+        int clamped = Math.max(0, Math.min(2, tier));
+        if (performanceAutoTier != clamped) {
+            performanceAutoTier = clamped;
+            dirty = true;
+        }
+    }
+
+    boolean effectiveLaunchTransitionEnabled() {
+        return launchTransitionEnabled && tierAllowsLaunchTransition;
     }
 
     boolean isDirty() {
@@ -83,6 +104,16 @@ final class HomeAppearanceCache {
         ambientPureWallpaper = readBool(appearance, "ambient_pure_wallpaper", false);
         launchTransitionEnabled = readBool(appearance, "launch_transition_enabled", true);
         ambientTransitionSeconds = Math.max(1, Math.min(30, appearance.getInt("ambient_transition", 3)));
+        performanceTierOverride = Math.max(0, Math.min(3, appearance.getInt("performance_tier_override", 0)));
+        effectivePerformanceTier = performanceTierOverride >= 1
+                ? performanceTierOverride - 1
+                : Math.max(0, Math.min(2, performanceAutoTier));
+        shadowLayers = effectivePerformanceTier == 0 ? 2 : (effectivePerformanceTier == 1 ? 1 : 0);
+        sheenEnabled = effectivePerformanceTier == 0;
+        depthLayerEnabled = effectivePerformanceTier != 2;
+        parallaxEnabled = effectivePerformanceTier != 2;
+        tierAllowsLaunchTransition = effectivePerformanceTier != 2;
+        snapFocusScale = effectivePerformanceTier == 2;
 
         snapshot.capture(appearance);
         lastSource = appearance;
