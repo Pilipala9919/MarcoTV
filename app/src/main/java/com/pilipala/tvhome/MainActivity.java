@@ -469,12 +469,16 @@ public final class MainActivity extends Activity {
         if(folderOverlay!=null)folderOverlay.closeImmediate();
         if(controlCenter!=null)controlCenter.closeImmediate();
         if (home != null) {
-            home.cancelLaunchTransition();
-            home.stopMotion();
+            home.stopMotion(true);
             if (home.fade != null) home.fade.cancel();
             if(home.previewFade!=null)home.previewFade.cancel();
         }
         super.onPause();
+    }
+
+    @Override protected void onStop() {
+        if (home != null) home.cancelLaunchTransition();
+        super.onStop();
     }
 
     @Override public void onLowMemory() {
@@ -791,7 +795,7 @@ public final class MainActivity extends Activity {
                 && !dialogs.open()
                 && (recents == null || !recents.visible)
                 && (controlCenter == null || !controlCenter.isOpen())
-                && home.containsTile(tile.id);
+                && home.isFocusedHomeTile(tile);
         if (animateFromHome && home.beginLaunchTransition(tile, () -> startTileActivity(tile, true))) {
             return;
         }

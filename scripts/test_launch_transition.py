@@ -33,7 +33,12 @@ print(result.stdout, end='')
 main_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/MainActivity.java').read_text(encoding='utf-8')
 assert 'overridePendingTransition(0, 0)' in main_src, 'MainActivity must call overridePendingTransition(0, 0) on launch transition'
 assert 'home.cancelLaunchTransition()' in main_src, 'MainActivity must restore state immediately on launch failure / lifecycle change'
+assert 'protected void onStop()' in main_src and 'home.stopMotion(true);' in main_src, \
+    'MainActivity must preserve dispatched launch transition in onPause and restore in onStop/onResume'
+assert 'home.isFocusedHomeTile(tile)' in main_src, 'MainActivity must gate launch transition on exact focused home tile'
 assert '暂时无法打开「' in main_src, 'MainActivity must retain existing launch failure error toast'
 home_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/HomeView.java').read_text(encoding='utf-8')
 assert 'entrance.snap(0);' in home_src and 'entrance.target(1);' in home_src, 'HomeView return entrance animation must remain intact'
+assert 'launchTransition.isTarget(rowIndex, tileIndex)' in home_src and 'launchTransition.isTarget(tile.id)' not in home_src, \
+    'HomeView must match launch transition target by (rowIndex, tileIndex) rather than tile.id'
 print('PASS launch_transition_source_wiring')

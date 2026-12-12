@@ -692,20 +692,19 @@ final class HomeView extends View {
         animateFocus();
     }
 
-    boolean containsTile(String tileId) {
-        if (tileId == null || tileId.isEmpty()) return false;
-        for (Row r : rows) {
-            for (Tile t : r.tiles) {
-                if (tileId.equals(t.id)) return true;
-            }
-        }
-        return false;
+    boolean isFocusedHomeTile(Tile tile) {
+        if (tile == null || row < 0 || row >= rows.size()) return false;
+        Row r = rows.get(row);
+        return r.selected >= 0 && r.selected < r.tiles.size() && r.tiles.get(r.selected) == tile;
     }
 
     boolean beginLaunchTransition(Tile tile, Runnable onReady) {
-        if (tile == null || tile.id == null || onReady == null) return false;
+        if (tile == null || onReady == null) return false;
         if (!host.foreground || !isAttachedToWindow() || !appearanceCache.effectiveLaunchTransitionEnabled()) return false;
-        if (!launchTransition.start(tile.id)) return false;
+        if (!isFocusedHomeTile(tile)) return false;
+        int targetRow = row;
+        int targetIndex = rows.get(targetRow).selected;
+        if (!launchTransition.start(targetRow, targetIndex)) return false;
         pendingLaunchAction = onReady;
         if (!motionScheduled) {
             motionScheduled = true;
@@ -720,6 +719,13 @@ final class HomeView extends View {
         pendingLaunchAction = null;
         if (launchTransition.isActive()) {
             launchTransition.cancel();
+            invalidate();
+        }
+    }
+
+    void onActivityPauseLaunchTransition() {
+        if (launchTransition.onActivityPause()) {
+            pendingLaunchAction = null;
             invalidate();
         }
     }
@@ -764,9 +770,14 @@ final class HomeView extends View {
     }
 
     void stopMotion() {
+        stopMotion(false);
+    }
+
+    void stopMotion(boolean keepDispatchedLaunchTransition) {
         stopPhotoSlideshow(true);
         focusParallax.reset();
-        cancelLaunchTransition();
+        if (keepDispatchedLaunchTransition) onActivityPauseLaunchTransition();
+        else cancelLaunchTransition();
         for(Row r:rows)for(Tile t:r.tiles)t.press.snap(0);
         Choreographer.getInstance().removeFrameCallback(motionFrame);
         motionScheduled = false;
@@ -1573,12 +1584,12 @@ final class HomeView extends View {
             if (opacity <= HomeShelfScrollPolicy.MIN_VISIBLE_OPACITY) continue;
             canvas.save();
             canvas.translate(edge.value * 390, 0);
-            drawRow(canvas, r, rowY, opacity, distance);
+            drawRow(canvas, i, r, rowY, opacity, distance);
             canvas.restore();
         }
     }
 
-    private void drawRow(Canvas canvas, Row r, float y, float opacity, float distance) {
+    private void drawRow(Canvas canvas, int rowIndex, Row r, float y, float opacity, float distance) {
         float arrival=Math.max(0,Math.min(1,entrance.value));
         y+=30*(1-arrival);
         opacity*=.65f+.35f*arrival;
@@ -1597,7 +1608,7 @@ final class HomeView extends View {
         float hoverProg = rowHovering ? mover.hoverProgress() : 0f;
         int raised = -1;
         for (int i = 0; i < r.tiles.size(); i++) {
-            if (launchTransition.isTarget(r.tiles.get(i).id)) {
+            if (launchTransition.isTarget(rowIndex, i)) {
                 raised = i;
                 break;
             }
@@ -1617,26 +1628,22 @@ final class HomeView extends View {
             cursor += tw + CARD_GAP;
             if (i == hoverTargetIdx) hoverTargetX = cx;
             if (i == raised) raisedX = cx;
-            else drawTile(canvas, tile, cx, y, opacity, labelScale, rowHovering && i == hoverTargetIdx, hoverProg);
+            else drawTile(canvas, rowIndex, i, tile, cx, y, opacity, labelScale, rowHovering && i == hoverTargetIdx, hoverProg);
         }
         if (raised >= 0) {
             float drawX = raisedX;
             if (rowHovering && raised == hoverMovingIdx && hoverTargetIdx >= 0) {
                 drawX = raisedX + (hoverTargetX - raisedX) * (0.48f + 0.16f * hoverProg);
             }
-            drawTile(canvas, r.tiles.get(raised), drawX, y, opacity, labelScale, false, 0f);
+            drawTile(canvas, rowIndex, raised, r.tiles.get(raised), drawX, y, opacity, labelScale, false, 0f);
         }
     }
 
-    private void drawTile(Canvas canvas, Tile tile, float x, float shelfY, float opacity, float labelScale) {
-        drawTile(canvas, tile, x, shelfY, opacity, labelScale, false, 0f);
-    }
-
-    private void drawTile(Canvas canvas, Tile tile, float x, float shelfY, float opacity, float labelScale,
+    private void drawTile(Canvas canvas, int rowIndex, int tileIndex, Tile tile, float x, float shelfY, float opacity, float labelScale,
                           boolean isFolderHoverTarget, float hoverProgress) {
-        boolean isLaunchTarget = launchTransition.isTarget(tile.id);
-        float tileLaunchScale = isLaunchTarget ? launchTransition.selectedScaleMultiplier(tile.id) : 1f;
-        opacity *= isLaunchTarget ? launchTransition.selectedAlphaMultiplier(tile.id) : launchTransition.otherContentAlphaMultiplier();
+        boolean isLaunchTarget = launchTransition.isTarget(rowIndex, tileIndex);
+        float tileLaunchScale = isLaunchTarget ? launchTransition.selectedScaleMultiplier(rowIndex, tileIndex) : 1f;
+        opacity *= isLaunchTarget ? launchTransition.selectedAlphaMultiplier(rowIndex, tileIndex) : launchTransition.otherContentAlphaMultiplier();
         if (opacity <= 0.002f) return;
         float baseWidth = tileWidth(tile);
         float baseHeight = tileHeight(tile);
@@ -2021,7 +2028,9 @@ final class HomeView extends View {
     @Override public boolean onKeyDown(int code, KeyEvent event) {
         if(host.recents.visible)return host.recents.key(code,event);
         if (launchTransition.isActive()) {
-            if (code == KeyEvent.KEYCODE_BACK && event.getRepeatCount() == 0) cancelLaunchTransition();
+            if (code == KeyEvent.KEYCODE_BACK && event.getRepeatCount() == 0 && !launchTransition.isDispatched()) {
+                cancelLaunchTransition();
+            }
             return true;
         }
         boolean navigation = code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT

@@ -18,7 +18,8 @@ final class LaunchTransitionModel {
 
     final MotionSpring spring = new MotionSpring(0f, SPRING_FREQUENCY, SPRING_TOLERANCE);
     private boolean active;
-    private String targetId;
+    private int targetRow = -1;
+    private int targetIndex = -1;
     private float elapsedSeconds;
     private boolean readyDispatched;
 
@@ -26,18 +27,27 @@ final class LaunchTransitionModel {
         return active;
     }
 
-    String targetId() {
-        return targetId;
+    boolean isDispatched() {
+        return active && readyDispatched;
     }
 
-    boolean isTarget(String tileId) {
-        return active && targetId != null && targetId.equals(tileId);
+    int targetRow() {
+        return targetRow;
     }
 
-    boolean start(String tileId) {
-        if (active || tileId == null || tileId.isEmpty()) return false;
+    int targetIndex() {
+        return targetIndex;
+    }
+
+    boolean isTarget(int rowIndex, int tileIndex) {
+        return active && targetRow == rowIndex && targetIndex == tileIndex;
+    }
+
+    boolean start(int rowIndex, int tileIndex) {
+        if (active || rowIndex < 0 || tileIndex < 0) return false;
         active = true;
-        targetId = tileId;
+        targetRow = rowIndex;
+        targetIndex = tileIndex;
         elapsedSeconds = 0f;
         readyDispatched = false;
         spring.snap(0f);
@@ -69,10 +79,32 @@ final class LaunchTransitionModel {
         return false;
     }
 
-    /** Immediately restores idle state (used on launch failure fallback or lifecycle pause/return). */
+    /**
+     * Activity onPause handler: cancels an unfinished transition before launch dispatch,
+     * but preserves an already-dispatched transition until onStop/onResume so the tile does
+     * not snap back visibly while the launched app window is appearing.
+     *
+     * @return true if the transition was cancelled.
+     */
+    boolean onActivityPause() {
+        if (!active || readyDispatched) return false;
+        cancel();
+        return true;
+    }
+
+    void onActivityStop() {
+        cancel();
+    }
+
+    void onActivityResume() {
+        cancel();
+    }
+
+    /** Immediately restores idle state (used on launch failure fallback or onStop/onResume). */
     void cancel() {
         active = false;
-        targetId = null;
+        targetRow = -1;
+        targetIndex = -1;
         elapsedSeconds = 0f;
         readyDispatched = false;
         spring.snap(0f);
@@ -82,13 +114,13 @@ final class LaunchTransitionModel {
         return active ? clamp01(spring.value) : 0f;
     }
 
-    float selectedScaleMultiplier(String tileId) {
-        if (!isTarget(tileId)) return 1f;
+    float selectedScaleMultiplier(int rowIndex, int tileIndex) {
+        if (!isTarget(rowIndex, tileIndex)) return 1f;
         return 1f + (SELECTED_SCALE_END - 1f) * progress();
     }
 
-    float selectedAlphaMultiplier(String tileId) {
-        if (!isTarget(tileId)) return 1f;
+    float selectedAlphaMultiplier(int rowIndex, int tileIndex) {
+        if (!isTarget(rowIndex, tileIndex)) return 1f;
         return 1f - progress();
     }
 

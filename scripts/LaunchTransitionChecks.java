@@ -20,13 +20,17 @@ public final class LaunchTransitionChecks {
         // 1. Idle state has unit scale & alpha
         check("idle_state_is_neutral",
                 !model.isActive()
-                        && model.selectedScaleMultiplier("com.demo.app") == 1f
-                        && model.selectedAlphaMultiplier("com.demo.app") == 1f
+                        && !model.isDispatched()
+                        && model.selectedScaleMultiplier(0, 2) == 1f
+                        && model.selectedAlphaMultiplier(0, 2) == 1f
                         && model.otherContentAlphaMultiplier() == 1f);
 
-        // 2. Start & reject duplicate starts while active
-        check("start_activates_transition", model.start("com.demo.app") && model.isActive());
-        check("duplicate_start_rejected_while_active", !model.start("com.other.app") && model.isTarget("com.demo.app"));
+        // 2. Start & reject duplicate or invalid starts while active
+        check("invalid_row_or_index_rejected", !model.start(-1, 0) && !model.start(0, -1) && !model.isActive());
+        check("start_activates_transition_by_row_and_index",
+                model.start(0, 2) && model.isActive() && model.targetRow() == 0 && model.targetIndex() == 2);
+        check("duplicate_start_rejected_while_active",
+                !model.start(1, 0) && model.isTarget(0, 2) && !model.isTarget(1, 0));
 
         // 3. Step at 60Hz through 180ms: scales smoothly to 1.15, fades out to 0, other content fades 30% (to 0.70)
         float dt = 1f / 60f;
@@ -38,8 +42,8 @@ public final class LaunchTransitionChecks {
         while (frames < 30) {
             frames++;
             boolean moving = model.step(dt);
-            float scale = model.selectedScaleMultiplier("com.demo.app");
-            float alpha = model.selectedAlphaMultiplier("com.demo.app");
+            float scale = model.selectedScaleMultiplier(0, 2);
+            float alpha = model.selectedAlphaMultiplier(0, 2);
             float other = model.otherContentAlphaMultiplier();
             monotonicScale &= scale >= prevScale - 0.0001f && scale <= 1.1501f;
             monotonicFade &= other <= prevOther + 0.0001f && other >= 0.6999f && alpha >= -0.0001f && alpha <= 1.0001f;
@@ -50,20 +54,64 @@ public final class LaunchTransitionChecks {
         check("completes_within_180ms", frames > 0 && frames <= 11);
         check("selected_tile_reaches_1_15_and_fades_out",
                 monotonicScale
-                        && Math.abs(model.selectedScaleMultiplier("com.demo.app") - 1.15f) < 0.001f
-                        && Math.abs(model.selectedAlphaMultiplier("com.demo.app")) < 0.001f);
-        check("other_content_fades_30_percent",
+                        && Math.abs(model.selectedScaleMultiplier(0, 2) - 1.15f) < 0.001f
+                        && Math.abs(model.selectedAlphaMultiplier(0, 2)) < 0.001f);
+        // Same app duplicated in another row (e.g. Favorites row 1, index 2 or 0) MUST NOT scale/fade as target!
+        check("same_app_in_other_row_or_index_does_not_animate_as_target",
                 monotonicFade
                         && Math.abs(model.otherContentAlphaMultiplier() - 0.70f) < 0.001f
-                        && model.selectedScaleMultiplier("com.other.app") == 1f);
-        check("ready_callback_consumed_once", model.consumeReady() && !model.consumeReady());
+                        && !model.isTarget(1, 2)
+                        && !model.isTarget(1, 0)
+                        && !model.isTarget(0, 1)
+                        && model.selectedScaleMultiplier(1, 2) == 1f
+                        && model.selectedAlphaMultiplier(1, 2) == 1f
+                        && model.selectedScaleMultiplier(0, 1) == 1f);
+        check("ready_callback_consumed_once", model.consumeReady() && !model.consumeReady() && model.isDispatched());
 
-        // 4. Failure fallback immediately restores tile & content to 1.0
+        // 4. Dispatched transition MUST NOT cancel on onPause; restores on onStop / onResume
+        check("dispatched_transition_preserved_across_onPause",
+                !model.onActivityPause()
+                        && model.isActive()
+                        && model.isDispatched()
+                        && Math.abs(model.selectedScaleMultiplier(0, 2) - 1.15f) < 0.001f
+                        && Math.abs(model.selectedAlphaMultiplier(0, 2)) < 0.001f);
+        model.onActivityStop();
+        check("onStop_restores_dispatched_transition",
+                !model.isActive()
+                        && !model.isDispatched()
+                        && model.selectedScaleMultiplier(0, 2) == 1f
+                        && model.selectedAlphaMultiplier(0, 2) == 1f
+                        && model.otherContentAlphaMultiplier() == 1f);
+
+        // Also verify onResume restores a dispatched transition (e.g. translucent/dialog activity where onStop didn't fire)
+        model.start(0, 1);
+        for (int i = 0; i < 12; i++) model.step(dt);
+        model.consumeReady();
+        model.onActivityPause();
+        boolean stillActiveAfterPause = model.isActive() && model.isDispatched();
+        model.onActivityResume();
+        check("onResume_restores_dispatched_transition",
+                stillActiveAfterPause && !model.isActive() && model.otherContentAlphaMultiplier() == 1f);
+
+        // Unfinished (pre-dispatch) transition DOES cancel on onPause
+        model.start(0, 0);
+        model.step(dt);
+        check("pre_dispatch_transition_cancels_on_onPause",
+                !model.isDispatched()
+                        && model.onActivityPause()
+                        && !model.isActive()
+                        && model.otherContentAlphaMultiplier() == 1f);
+
+        // 5. Launch failure fallback immediately restores tile & content to 1.0 even after dispatch
+        model.start(0, 2);
+        for (int i = 0; i < 12; i++) model.step(dt);
+        model.consumeReady();
         model.cancel();
         check("failure_cancel_restores_original_state_immediately",
                 !model.isActive()
-                        && model.selectedScaleMultiplier("com.demo.app") == 1f
-                        && model.selectedAlphaMultiplier("com.demo.app") == 1f
+                        && !model.isDispatched()
+                        && model.selectedScaleMultiplier(0, 2) == 1f
+                        && model.selectedAlphaMultiplier(0, 2) == 1f
                         && model.otherContentAlphaMultiplier() == 1f);
 
         // 5. Persistence allowlist + PreviewPreferences / HomeAppearanceCache + SettingsTaxonomy sync
