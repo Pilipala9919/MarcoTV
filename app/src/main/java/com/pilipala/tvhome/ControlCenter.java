@@ -333,6 +333,8 @@ final class ControlCenter extends View {
     private void sampleLiveStatus(boolean resetTraffic) {
         nowDate.setTime(System.currentTimeMillis());
         timeText = clockFormat.format(nowDate);
+        model.syncVolumeFromBackend();
+        if (model.isBrightnessVisible()) model.syncBrightnessFromBackend();
         sampleNetwork();
         sampleTraffic(resetTraffic);
         sampleMemory();
@@ -430,6 +432,9 @@ final class ControlCenter extends View {
     @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (!showing || closing) return false;
         host.armIdle();
+        if (ControlCenterModel.shouldPassThroughToSystem(keyCode)) {
+            return false;
+        }
 
         if (keyCode == KeyEvent.KEYCODE_BACK) {
             if (event.getRepeatCount() == 0) close(true);
@@ -497,6 +502,9 @@ final class ControlCenter extends View {
     @Override public boolean onKeyUp(int keyCode, KeyEvent event) {
         if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
             stopVolumeHold();
+        }
+        if (ControlCenterModel.shouldPassThroughToSystem(keyCode)) {
+            return false;
         }
         if (!showing && !closing) return super.onKeyUp(keyCode, event);
         return true;

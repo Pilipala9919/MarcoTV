@@ -191,6 +191,33 @@ public final class ControlCenterChecks {
                 && !model.isVolumeReadbackUnchanged()
                 && model.volumePercent() == 100);
 
+        // External volume change reflected by polling syncVolumeFromBackend (and clears stale refusal flag)
+        vol.ignoreWrite = true;
+        vol.ignoreAdjust = true;
+        vol.cur = 7;
+        model.syncVolumeFromBackend();
+        model.onRight(); // triggers volumeReadbackUnchanged = true
+        vol.cur = 11;    // external system volume change (hardware remote or another app)
+        model.syncVolumeFromBackend();
+        check("external_volume_change_refreshes_slider_and_clears_refusal_flag",
+                model.volume() == 11
+                && model.volumePercent() == 73
+                && !model.isVolumeReadbackUnchanged());
+
+        // Hardware volume/mute and MEDIA_* keys pass through to system; D-pad/Back/Confirm/Menu stay handled
+        int[] passKeys = {24, 25, 164, 91, 85, 86, 87, 88, 89, 90, 126, 127, 128, 129, 130, 222, 226, 272, 273, 274, 275};
+        boolean allPass = true;
+        for (int k : passKeys) {
+            if (!ControlCenterModel.shouldPassThroughToSystem(k)) allPass = false;
+        }
+        int[] handledKeys = {4, 19, 20, 21, 22, 23, 66, 82}; // BACK, DPAD_*, CENTER, ENTER, MENU
+        boolean nonePass = true;
+        for (int k : handledKeys) {
+            if (ControlCenterModel.shouldPassThroughToSystem(k)) nonePass = false;
+        }
+        check("volume_mute_and_media_keys_pass_through_to_system",
+                allPass && nonePass);
+
         // 5. Trigger rules & formatters
         check("invocation_rules_respect_toggle",
                 ControlCenterModel.shouldOpenFromTopBarUp(true, -1)

@@ -106,6 +106,39 @@ final class ControlCenterModel {
         return controlCenterEnabled && currentRow == -1 && headerSlot == HomeHeaderMenu.SLOT_WIFI;
     }
 
+    /**
+     * Hardware volume/mute and media transport keys must pass through to Android's system handler
+     * instead of being swallowed by ControlCenter's catch-all key handler.
+     */
+    static boolean shouldPassThroughToSystem(int keyCode) {
+        switch (keyCode) {
+            case 24:  // KEYCODE_VOLUME_UP
+            case 25:  // KEYCODE_VOLUME_DOWN
+            case 164: // KEYCODE_VOLUME_MUTE
+            case 91:  // KEYCODE_MUTE
+            case 85:  // KEYCODE_MEDIA_PLAY_PAUSE
+            case 86:  // KEYCODE_MEDIA_STOP
+            case 87:  // KEYCODE_MEDIA_NEXT
+            case 88:  // KEYCODE_MEDIA_PREVIOUS
+            case 89:  // KEYCODE_MEDIA_REWIND
+            case 90:  // KEYCODE_MEDIA_FAST_FORWARD
+            case 126: // KEYCODE_MEDIA_PLAY
+            case 127: // KEYCODE_MEDIA_PAUSE
+            case 128: // KEYCODE_MEDIA_CLOSE
+            case 129: // KEYCODE_MEDIA_EJECT
+            case 130: // KEYCODE_MEDIA_RECORD
+            case 222: // KEYCODE_MEDIA_AUDIO_TRACK
+            case 226: // KEYCODE_MEDIA_TOP_MENU
+            case 272: // KEYCODE_MEDIA_SKIP_FORWARD
+            case 273: // KEYCODE_MEDIA_SKIP_BACKWARD
+            case 274: // KEYCODE_MEDIA_STEP_FORWARD
+            case 275: // KEYCODE_MEDIA_STEP_BACKWARD
+                return true;
+            default:
+                return false;
+        }
+    }
+
     void open(FocusSnapshot previousFocus, boolean brightnessWritable, String availableUpdateVersion) {
         this.savedFocus = previousFocus;
         this.brightnessWritable = brightnessWritable;
@@ -293,10 +326,13 @@ final class ControlCenterModel {
         if (volumeBackend == null) return;
         int min = Math.max(0, volumeBackend.readMinVolume());
         int max = Math.max(min + 1, volumeBackend.readMaxVolume());
-        int cur = volumeBackend.readVolume();
+        int cur = Math.max(min, Math.min(max, volumeBackend.readVolume()));
+        if (cur != this.volume) {
+            this.volumeReadbackUnchanged = false;
+        }
         this.minVolume = min;
         this.maxVolume = max;
-        this.volume = Math.max(min, Math.min(max, cur));
+        this.volume = cur;
     }
 
     /**
@@ -367,8 +403,11 @@ final class ControlCenterModel {
 
     void syncBrightnessFromBackend() {
         if (!brightnessWritable || brightnessBackend == null) return;
-        int cur = brightnessBackend.readBrightness();
-        this.brightness = Math.max(0, Math.min(BRIGHTNESS_MAX, cur));
+        int cur = Math.max(0, Math.min(BRIGHTNESS_MAX, brightnessBackend.readBrightness()));
+        if (cur != this.brightness) {
+            this.brightnessReadbackUnchanged = false;
+        }
+        this.brightness = cur;
     }
 
     int stepBrightness(int delta) {

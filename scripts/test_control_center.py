@@ -23,3 +23,15 @@ result = subprocess.run(
 )
 (folder / 'result.txt').write_text(result.stdout, encoding='utf-8')
 print(result.stdout, end='')
+
+cc_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/ControlCenter.java').read_text(encoding='utf-8')
+key_down = cc_src[cc_src.index('public boolean onKeyDown('):cc_src.index('public boolean onKeyUp(')]
+key_up = cc_src[cc_src.index('public boolean onKeyUp('):cc_src.index('public boolean onTouchEvent(')]
+assert 'ControlCenterModel.shouldPassThroughToSystem(keyCode)' in key_down and 'return false;' in key_down, \
+    'ControlCenter.onKeyDown must return false for volume/mute/media keys'
+assert 'ControlCenterModel.shouldPassThroughToSystem(keyCode)' in key_up and 'return false;' in key_up, \
+    'ControlCenter.onKeyUp must return false for volume/mute/media keys'
+poll_fn = cc_src[cc_src.index('private void sampleLiveStatus('):cc_src.index('private void sampleNetwork(')]
+assert 'model.syncVolumeFromBackend();' in poll_fn, \
+    'ControlCenter.sampleLiveStatus must sync volume from backend during polling'
+print('PASS control_center_source_wiring')
