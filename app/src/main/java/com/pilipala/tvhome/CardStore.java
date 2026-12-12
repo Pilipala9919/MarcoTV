@@ -16,9 +16,11 @@ final class CardStore {
     private static final java.util.concurrent.ConcurrentHashMap<String, String> FILE_NAMES = new java.util.concurrent.ConcurrentHashMap<>();
     private final Context context;
     private final SharedPreferences prefs;
+    private final SharedPreferences missingPrefs;
     CardStore(Context context) {
         this.context = context;
         prefs = context.getSharedPreferences("cards", Context.MODE_PRIVATE);
+        missingPrefs = context.getSharedPreferences(FolderModel.MISSING_STATE_PREFS, Context.MODE_PRIVATE);
     }
     String name(String id, String fallback) {
         return prefs.getString("name:" + id, fallback);
@@ -182,12 +184,17 @@ final class CardStore {
     void sanitizeFolders() {
         FolderModel.migrateAndSanitize(prefs);
     }
-    boolean pruneUninstalledFolderMembers(Set<String> existingMemberIds) {
-        return FolderModel.pruneMissingMembers(prefs, existingMemberIds);
+    boolean pruneUninstalledFolderMembers(Set<String> existingMemberIds,
+                                          boolean externalStorageMounted,
+                                          boolean appDiscoverySucceeded,
+                                          boolean tvInputListNonEmpty) {
+        return FolderModel.pruneMissingMembers(prefs, missingPrefs, existingMemberIds,
+                externalStorageMounted, appDiscoverySucceeded, tvInputListNonEmpty);
     }
     void removeUninstalledMember(String memberId) {
         if (memberId == null || memberId.isEmpty()) return;
         synchronized (FolderModel.FOLDER_LOCK) {
+            FolderModel.clearMissingCount(missingPrefs, memberId);
             stripMemberFromFolders(memberId);
         }
     }

@@ -333,6 +333,7 @@ final class BackupStore {
         CardStore.pruneOrphanCovers(c);
         sanitizeRestoredAutoLaunch(c);
         FolderModel.migrateAndSanitize(c.getSharedPreferences("cards",Context.MODE_PRIVATE));
+        FolderModel.clearMissingCounts(c.getSharedPreferences(FolderModel.MISSING_STATE_PREFS,Context.MODE_PRIVATE));
         MenuMigration.apply(c);
         ArtworkCache.clear();
     }

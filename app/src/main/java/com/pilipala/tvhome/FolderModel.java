@@ -17,6 +17,11 @@ final class FolderModel {
     static final int MAX_FOLDERS = 40;
     static final int MAX_ITEMS_PER_FOLDER = 36;
     static final int MIN_VISIBLE_MEMBERS = 2;
+    /** Device-local preferences storing consecutive missing-member counts (excluded from BackupStore). */
+    static final String MISSING_STATE_PREFS = "folder_missing_state";
+    static final String MISSING_COUNT_PREFIX = "miss:";
+    static final int MISSING_PRUNE_THRESHOLD = 3;
+    static final String MEDIA_MOUNTED = "mounted";
     /** Shared monitor serializing all folder reads/writes across AppCatalog, CardMover, CardStore, and BackupStore. */
     static final Object FOLDER_LOCK = new Object();
 
@@ -24,6 +29,39 @@ final class FolderModel {
 
     static boolean shouldDisplayAsFolder(int visibleMemberCount) {
         return visibleMemberCount >= MIN_VISIBLE_MEMBERS;
+    }
+
+    static boolean isExternalStorageMounted(String externalStorageState) {
+        return MEDIA_MOUNTED.equals(externalStorageState);
+    }
+
+    /** Returns true for TV input source IDs (TvInputInfo IDs with '/' or oem_input: IDs with ':'). */
+    static boolean isInputMemberId(String memberId) {
+        return memberId != null && (memberId.indexOf('/') >= 0 || memberId.indexOf(':') >= 0);
+    }
+
+    static int missingCount(SharedPreferences missingPrefs, String memberId) {
+        if (missingPrefs == null || memberId == null || memberId.isEmpty()) return 0;
+        return Math.max(0, missingPrefs.getInt(MISSING_COUNT_PREFIX + memberId, 0));
+    }
+
+    static void clearMissingCount(SharedPreferences missingPrefs, String memberId) {
+        if (missingPrefs == null || memberId == null || memberId.isEmpty()) return;
+        synchronized (FOLDER_LOCK) {
+            String key = MISSING_COUNT_PREFIX + memberId;
+            if (missingPrefs.contains(key)) {
+                missingPrefs.edit().remove(key).apply();
+            }
+        }
+    }
+
+    static void clearMissingCounts(SharedPreferences missingPrefs) {
+        if (missingPrefs == null) return;
+        synchronized (FOLDER_LOCK) {
+            if (!missingPrefs.getAll().isEmpty()) {
+                missingPrefs.edit().clear().apply();
+            }
+        }
     }
 
     static boolean isFolderId(String id) {
@@ -83,17 +121,103 @@ final class FolderModel {
     }
 
     /**
-     * Removes folder members that are no longer present in {@code existingMemberIds} (e.g. uninstalled apps),
-     * dissolving any folder left with fewer than {@link #MIN_VISIBLE_MEMBERS} members.
+     * Guards folder member pruning against transient boot/storage/input glitches:
+     * <ul>
+     *   <li>Skips the entire pruning round when external storage (SD card) is not {@code mounted}.</li>
+     *   <li>Counts an app member as missing only when {@code appDiscoverySucceeded} is true.</li>
+     *   <li>Counts an input source member as missing only when {@code tvInputListNonEmpty} is true.</li>
+     *   <li>Deletes a member only after {@link #MISSING_PRUNE_THRESHOLD} (3) consecutive missing loads,
+     *       storing counts in device-local {@code missingPrefs} (excluded from backup); temporarily
+     *       missing members remain stored intact and reset to 0 as soon as they reappear.</li>
+     * </ul>
      */
-    static boolean pruneMissingMembers(SharedPreferences cardsPrefs, Set<String> existingMemberIds) {
-        if (cardsPrefs == null || existingMemberIds == null || existingMemberIds.isEmpty()) return false;
+    static boolean pruneMissingMembers(SharedPreferences cardsPrefs,
+                                       SharedPreferences missingPrefs,
+                                       Set<String> existingMemberIds,
+                                       boolean externalStorageMounted,
+                                       boolean appDiscoverySucceeded,
+                                       boolean tvInputListNonEmpty) {
+        if (cardsPrefs == null) return false;
         synchronized (FOLDER_LOCK) {
-            return sanitizeLocked(cardsPrefs, existingMemberIds);
+            boolean repaired = sanitizeLocked(cardsPrefs, null);
+            if (!externalStorageMounted) {
+                return repaired;
+            }
+            Map<String, ?> allCards = cardsPrefs.getAll();
+            LinkedHashSet<String> trackedMembers = new LinkedHashSet<>();
+            Object rawFolders = allCards.get(PREF_FOLDERS);
+            if (rawFolders instanceof Set) {
+                for (Object item : (Set<?>) rawFolders) {
+                    if (item instanceof String && isFolderId((String) item)) {
+                        Object rawVal = allCards.get(item);
+                        if (rawVal instanceof String) {
+                            trackedMembers.addAll(decodeMembers((String) rawVal));
+                        }
+                    }
+                }
+            }
+            if (trackedMembers.isEmpty()) {
+                clearMissingCounts(missingPrefs);
+                return repaired;
+            }
+
+            Set<String> present = existingMemberIds == null ? Collections.emptySet() : existingMemberIds;
+            HashSet<String> toPrune = new HashSet<>();
+            SharedPreferences.Editor missEdit = missingPrefs == null ? null : missingPrefs.edit();
+            boolean missChanged = false;
+
+            if (missingPrefs != null && missEdit != null) {
+                for (String key : missingPrefs.getAll().keySet()) {
+                    if (key != null && key.startsWith(MISSING_COUNT_PREFIX)) {
+                        String id = key.substring(MISSING_COUNT_PREFIX.length());
+                        if (!trackedMembers.contains(id)) {
+                            missEdit.remove(key);
+                            missChanged = true;
+                        }
+                    }
+                }
+            }
+
+            for (String memberId : trackedMembers) {
+                String missKey = MISSING_COUNT_PREFIX + memberId;
+                int prevCount = missingPrefs == null ? 0 : Math.max(0, missingPrefs.getInt(missKey, 0));
+                if (present.contains(memberId)) {
+                    if (prevCount != 0 && missEdit != null) {
+                        missEdit.remove(missKey);
+                        missChanged = true;
+                    }
+                    continue;
+                }
+                boolean isInput = isInputMemberId(memberId);
+                boolean canCountMissing = isInput ? tvInputListNonEmpty : appDiscoverySucceeded;
+                if (!canCountMissing || missingPrefs == null) {
+                    continue;
+                }
+                int nextCount = prevCount + 1;
+                if (nextCount >= MISSING_PRUNE_THRESHOLD) {
+                    toPrune.add(memberId);
+                    if (prevCount != 0 && missEdit != null) {
+                        missEdit.remove(missKey);
+                        missChanged = true;
+                    }
+                } else if (missEdit != null) {
+                    missEdit.putInt(missKey, nextCount);
+                    missChanged = true;
+                }
+            }
+
+            if (missChanged && missEdit != null) {
+                missEdit.apply();
+            }
+            if (toPrune.isEmpty()) {
+                return repaired;
+            }
+            boolean pruned = sanitizeLocked(cardsPrefs, toPrune);
+            return repaired || pruned;
         }
     }
 
-    private static boolean sanitizeLocked(SharedPreferences cardsPrefs, Set<String> existingMemberIds) {
+    private static boolean sanitizeLocked(SharedPreferences cardsPrefs, Set<String> membersToRemove) {
         Map<String, ?> all = cardsPrefs.getAll();
         boolean hasAnyFolderData = all.containsKey(PREF_FOLDERS);
         if (!hasAnyFolderData) {
@@ -137,7 +261,7 @@ final class FolderModel {
             List<String> decoded = decodeMembers(rawMembers);
             ArrayList<String> unique = new ArrayList<>();
             for (String m : decoded) {
-                if (existingMemberIds != null && !existingMemberIds.contains(m)) continue;
+                if (membersToRemove != null && membersToRemove.contains(m)) continue;
                 if (assignedMembers.add(m)) unique.add(m);
             }
             if (unique.size() < MIN_VISIBLE_MEMBERS) continue;

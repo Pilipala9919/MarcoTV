@@ -224,22 +224,29 @@ final class AppCatalog {
                     if (bi < 0) bi = 1000;
                     return ai != bi ? ai - bi : a.label.compareToIgnoreCase(b.label);
                 });
-                appDiscoverySucceeded = true;
+                appDiscoverySucceeded = !seen.isEmpty();
             } catch (Exception ex) {
                 android.util.Log.e("TVHome", "Application discovery", ex);
             }
+            boolean tvInputListNonEmpty = false;
             try {
                 TvInputManager manager = (TvInputManager) host.getSystemService(Context.TV_INPUT_SERVICE);
-                if (manager != null) for (TvInputInfo info : manager.getTvInputList()) {
-                    if (info.isPassthroughInput() && !info.isHidden(host)) {
-                        Tile t = new Tile();
-                        t.kind = 1;
-                        t.id = info.getId();
-                        CharSequence custom = info.loadCustomLabel(host);
-                        t.label = (custom == null ? info.loadLabel(host) : custom).toString();
-                        t.intent = new Intent(Intent.ACTION_VIEW, TvContract.buildChannelUriForPassthroughInput(t.id))
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                        inputs.tiles.add(t);
+                if (manager != null) {
+                    List<TvInputInfo> tvList = manager.getTvInputList();
+                    if (tvList != null && !tvList.isEmpty()) {
+                        tvInputListNonEmpty = true;
+                        for (TvInputInfo info : tvList) {
+                            if (info.isPassthroughInput() && !info.isHidden(host)) {
+                                Tile t = new Tile();
+                                t.kind = 1;
+                                t.id = info.getId();
+                                CharSequence custom = info.loadCustomLabel(host);
+                                t.label = (custom == null ? info.loadLabel(host) : custom).toString();
+                                t.intent = new Intent(Intent.ACTION_VIEW, TvContract.buildChannelUriForPassthroughInput(t.id))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                inputs.tiles.add(t);
+                            }
+                        }
                     }
                 }
             } catch (Exception ex) {
@@ -305,15 +312,14 @@ final class AppCatalog {
                 Iterator<Tile> iterator = r.tiles.iterator();
                 while (iterator.hasNext()) if (host.cards.contains("hidden", iterator.next().id)) iterator.remove();
             }
-            if (appDiscoverySucceeded && !catalog.isEmpty()) {
-                HashSet<String> existingMemberIds = new HashSet<>(catalog.size());
-                for (Tile t : catalog) {
-                    if (t != null && t.id != null) existingMemberIds.add(t.id);
-                }
-                host.cards.pruneUninstalledFolderMembers(existingMemberIds);
-            } else {
-                host.cards.sanitizeFolders();
+            boolean externalStorageMounted = FolderModel.isExternalStorageMounted(
+                    android.os.Environment.getExternalStorageState());
+            HashSet<String> existingMemberIds = new HashSet<>(catalog.size());
+            for (Tile t : catalog) {
+                if (t != null && t.id != null) existingMemberIds.add(t.id);
             }
+            host.cards.pruneUninstalledFolderMembers(existingMemberIds,
+                    externalStorageMounted, appDiscoverySucceeded, tvInputListNonEmpty);
             Map<String, List<String>> folders = host.cards.allFolders();
             if (!folders.isEmpty()) {
                 applyFoldersToRow(apps, folders);

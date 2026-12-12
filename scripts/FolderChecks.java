@@ -186,7 +186,87 @@ public final class FolderChecks {
                         && FolderModel.shouldDisplayAsFolder(2)
                         && FolderModel.shouldDisplayAsFolder(5));
 
+        // 6c. Guarded member pruning: SD unmounted skip, empty TvInputManager skip, 3 consecutive missing threshold, local-only counts
+        check("missing_count_prefs_excluded_from_backup_allowlist",
+                !SettingsCatalog.allowed(FolderModel.MISSING_STATE_PREFS, "miss:com.a")
+                        && !SettingsCatalog.allowed("cards", "miss:com.a")
+                        && FolderModel.isExternalStorageMounted("mounted")
+                        && !FolderModel.isExternalStorageMounted("unmounted")
+                        && !FolderModel.isExternalStorageMounted("removed")
+                        && !FolderModel.isExternalStorageMounted(null)
+                        && FolderModel.isInputMemberId("com.mediatek.tvinput/.hdmi.HDMIInputService/HW5")
+                        && FolderModel.isInputMemberId("oem_input:xiaomi:com.xiaomi.mitv.tvplayer/com.xiaomi.mitv.tvplayer.MainActivity")
+                        && !FolderModel.isInputMemberId("com.netflix.ninja"));
+
+        // 6d. Boot scenario: TvInputManager returns empty list -> input members never counted or pruned
+        MemoryPrefs bootInputCards = new MemoryPrefs();
+        MemoryPrefs bootInputMissing = new MemoryPrefs();
+        String hdmi1 = "com.mediatek.tvinput/.hdmi.HDMIInputService/HW5";
+        String hdmi2 = "com.mediatek.tvinput/.hdmi.HDMIInputService/HW6";
+        bootInputCards.edit()
+                .putStringSet(FolderModel.PREF_FOLDERS, new LinkedHashSet<>(Arrays.asList("folder:inputs")))
+                .putString("folder:inputs", hdmi1 + "|" + hdmi2)
+                .apply();
+        Set<String> appsOnly = new LinkedHashSet<>(Arrays.asList("com.a", "com.b"));
+        boolean bootPruned = false;
+        for (int round = 0; round < 5; round++) {
+            bootPruned |= FolderModel.pruneMissingMembers(bootInputCards, bootInputMissing, appsOnly, true, true, false);
+        }
+        check("empty_tv_input_list_at_boot_never_counts_or_prunes_input_members",
+                !bootPruned
+                        && (hdmi1 + "|" + hdmi2).equals(bootInputCards.getString("folder:inputs", ""))
+                        && FolderModel.missingCount(bootInputMissing, hdmi1) == 0
+                        && FolderModel.missingCount(bootInputMissing, hdmi2) == 0);
+
+        // Once TvInputManager returns non-empty list with only hdmi1 present, hdmi2 counts 1 -> 2 -> 3 and dissolves on 3rd
+        Set<String> appsAndHdmi1 = new LinkedHashSet<>(Arrays.asList("com.a", "com.b", hdmi1));
+        boolean inp1 = FolderModel.pruneMissingMembers(bootInputCards, bootInputMissing, appsAndHdmi1, true, true, true);
+        boolean inp2 = FolderModel.pruneMissingMembers(bootInputCards, bootInputMissing, appsAndHdmi1, true, true, true);
+        boolean inpStillKeptAfter2 = (hdmi1 + "|" + hdmi2).equals(bootInputCards.getString("folder:inputs", ""))
+                && FolderModel.missingCount(bootInputMissing, hdmi2) == 2;
+        boolean inp3 = FolderModel.pruneMissingMembers(bootInputCards, bootInputMissing, appsAndHdmi1, true, true, true);
+        check("non_empty_tv_input_list_prunes_missing_input_only_on_third_consecutive_load",
+                !inp1 && !inp2 && inpStillKeptAfter2
+                        && inp3
+                        && !bootInputCards.contains("folder:inputs")
+                        && FolderModel.missingCount(bootInputMissing, hdmi2) == 0);
+
+        // 6e. SD card unmounted (external storage != MOUNTED) skips entire pruning round without incrementing counts
+        MemoryPrefs sdCards = new MemoryPrefs();
+        MemoryPrefs sdMissing = new MemoryPrefs();
+        sdCards.edit()
+                .putStringSet(FolderModel.PREF_FOLDERS, new LinkedHashSet<>(Arrays.asList("folder:sd")))
+                .putString("folder:sd", "com.a|com.sd.app")
+                .apply();
+        // Pre-miss twice while mounted, then unmount SD card -> must NOT delete or advance on 3rd/4th unmounted rounds
+        Set<String> withoutSdApp = new LinkedHashSet<>(Arrays.asList("com.a"));
+        FolderModel.pruneMissingMembers(sdCards, sdMissing, withoutSdApp, true, true, true);
+        FolderModel.pruneMissingMembers(sdCards, sdMissing, withoutSdApp, true, true, true);
+        boolean unmountedRound1 = FolderModel.pruneMissingMembers(sdCards, sdMissing, withoutSdApp, false, true, true);
+        boolean unmountedRound2 = FolderModel.pruneMissingMembers(sdCards, sdMissing, withoutSdApp, false, true, true);
+        check("sd_card_unmounted_skips_entire_pruning_round_and_preserves_data",
+                !unmountedRound1 && !unmountedRound2
+                        && "com.a|com.sd.app".equals(sdCards.getString("folder:sd", ""))
+                        && FolderModel.missingCount(sdMissing, "com.sd.app") == 2);
+
+        // App discovery failed must also not count or prune app members
+        boolean discoveryFailedRound = FolderModel.pruneMissingMembers(sdCards, sdMissing, withoutSdApp, true, false, true);
+        check("failed_app_discovery_does_not_count_or_prune_app_members",
+                !discoveryFailedRound
+                        && "com.a|com.sd.app".equals(sdCards.getString("folder:sd", ""))
+                        && FolderModel.missingCount(sdMissing, "com.sd.app") == 2);
+
+        // When SD mounts and app reappears, missing count resets to 0 and data remains intact
+        Set<String> withSdApp = new LinkedHashSet<>(Arrays.asList("com.a", "com.sd.app"));
+        boolean reappearedRound = FolderModel.pruneMissingMembers(sdCards, sdMissing, withSdApp, true, true, true);
+        check("reappearing_member_resets_missing_count_to_zero",
+                !reappearedRound
+                        && "com.a|com.sd.app".equals(sdCards.getString("folder:sd", ""))
+                        && FolderModel.missingCount(sdMissing, "com.sd.app") == 0);
+
+        // 6f. App member deleted only on 3rd consecutive missing load; single-leftover folder dissolved cleanly
         MemoryPrefs prunePrefs = new MemoryPrefs();
+        MemoryPrefs pruneMissing = new MemoryPrefs();
         prunePrefs.edit()
                 .putStringSet(FolderModel.PREF_FOLDERS, new LinkedHashSet<>(Arrays.asList("folder:keep", "folder:dissolve")))
                 .putString("folder:keep", "com.a|com.b|com.gone1")
@@ -196,10 +276,22 @@ public final class FolderChecks {
                 .putString("pin_order", "folder:dissolve|com.a")
                 .apply();
         Set<String> installed = new LinkedHashSet<>(Arrays.asList("com.a", "com.b", "com.c"));
-        boolean pruned = FolderModel.pruneMissingMembers(prunePrefs, installed);
-        boolean prunedAgain = FolderModel.pruneMissingMembers(prunePrefs, installed);
-        check("prune_missing_members_removes_uninstalled_and_dissolves_single_leftover",
-                pruned
+        boolean miss1 = FolderModel.pruneMissingMembers(prunePrefs, pruneMissing, installed, true, true, false);
+        boolean keptAfter1 = "com.a|com.b|com.gone1".equals(prunePrefs.getString("folder:keep", ""))
+                && "com.c|com.gone2".equals(prunePrefs.getString("folder:dissolve", ""))
+                && FolderModel.missingCount(pruneMissing, "com.gone1") == 1
+                && FolderModel.missingCount(pruneMissing, "com.gone2") == 1;
+        boolean miss2 = FolderModel.pruneMissingMembers(prunePrefs, pruneMissing, installed, true, true, false);
+        boolean keptAfter2 = "com.a|com.b|com.gone1".equals(prunePrefs.getString("folder:keep", ""))
+                && "com.c|com.gone2".equals(prunePrefs.getString("folder:dissolve", ""))
+                && FolderModel.missingCount(pruneMissing, "com.gone1") == 2
+                && FolderModel.missingCount(pruneMissing, "com.gone2") == 2;
+        boolean pruned = FolderModel.pruneMissingMembers(prunePrefs, pruneMissing, installed, true, true, false);
+        boolean prunedAgain = FolderModel.pruneMissingMembers(prunePrefs, pruneMissing, installed, true, true, false);
+        check("prune_missing_members_deletes_only_after_3_consecutive_misses_and_dissolves_single_leftover",
+                !miss1 && keptAfter1
+                        && !miss2 && keptAfter2
+                        && pruned
                         && !prunedAgain
                         && prunePrefs.getStringSet(FolderModel.PREF_FOLDERS, Collections.emptySet())
                                 .equals(new LinkedHashSet<>(Arrays.asList("folder:keep")))
@@ -207,7 +299,9 @@ public final class FolderChecks {
                         && !prunePrefs.contains("folder:dissolve")
                         && !prunePrefs.contains("name:folder:dissolve")
                         && !prunePrefs.getStringSet("pinned", Collections.emptySet()).contains("folder:dissolve")
-                        && "com.a".equals(prunePrefs.getString("pin_order", "")));
+                        && "com.a".equals(prunePrefs.getString("pin_order", ""))
+                        && FolderModel.missingCount(pruneMissing, "com.gone1") == 0
+                        && FolderModel.missingCount(pruneMissing, "com.gone2") == 0);
 
         // 7. In-place overlay bounds & clamping + grid navigation
         float[] centered = FolderModel.computeOverlayBounds(700f, 620f, 1020f, 800f, 600f, 400f, 1920f, 1080f, 48f);

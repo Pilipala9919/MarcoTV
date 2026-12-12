@@ -54,6 +54,7 @@ assert '确定合并为文件夹 · 方向键继续移动' in home_src and 'move
 backup_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/BackupStore.java').read_text(encoding='utf-8')
 assert 'validFolderMembers' in backup_src and 'validFolderId' in backup_src, 'BackupStore must validate folder backup payloads'
 assert 'FolderModel.migrateAndSanitize' in backup_src, 'BackupStore must run folder migration/sanitization after restore'
+assert '"folder_missing_state"' not in backup_src, 'BackupStore must never include device-local folder_missing_state in backup groups'
 
 stage_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/DesktopStage.java').read_text(encoding='utf-8')
 assert 'FolderOverlay' in stage_src, 'DesktopStage must host FolderOverlay for in-place expansion'
@@ -61,12 +62,17 @@ assert 'FolderOverlay' in stage_src, 'DesktopStage must host FolderOverlay for i
 store_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/CardStore.java').read_text(encoding='utf-8')
 assert 'synchronized (FolderModel.FOLDER_LOCK)' in store_src, 'CardStore folder ops must synchronize on FolderModel.FOLDER_LOCK'
 assert 'synchronized (FolderModel.FOLDER_LOCK)' in mover_src, 'CardMover folder writes must synchronize on FolderModel.FOLDER_LOCK'
+assert 'FolderModel.MISSING_STATE_PREFS' in store_src, 'CardStore must store missing counts in local MISSING_STATE_PREFS'
 
 catalog_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/AppCatalog.java').read_text(encoding='utf-8')
 assert 'FolderModel.shouldDisplayAsFolder(children.size())' in catalog_src, \
     'AppCatalog must not display folders with fewer than 2 visible members'
 assert 'pruneUninstalledFolderMembers(' in catalog_src, \
     'AppCatalog must prune uninstalled members from stored folders'
+assert 'getExternalStorageState()' in catalog_src and 'FolderModel.isExternalStorageMounted(' in catalog_src, \
+    'AppCatalog must check external storage MOUNTED state before pruning folder members'
+assert 'tvInputListNonEmpty' in catalog_src, \
+    'AppCatalog must track whether TvInputManager returned a non-empty list'
 assert 'removeUninstalledMember(pkg)' in main_src, \
     'MainActivity package removal receiver must strip uninstalled members from folders'
 print('PASS folder_source_wiring')
