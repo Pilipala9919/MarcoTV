@@ -702,6 +702,7 @@ final class SettingsScreen extends LinearLayout {
             case "boot_home": return sys.getBoolean("boot_home", false);
             case "recent_wake": return host.preferences.getBoolean("recent_wake", true);
             case "recent_enabled": return host.recents.enabled();
+            case "notification_quick_revive": return NotificationRevivePolicy.isEnabled(sys);
             default: return false;
         }
     }
@@ -1034,6 +1035,13 @@ final class SettingsScreen extends LinearLayout {
             case "recover_now":
                 SystemIntegration.confirmRecoverNow(host, host::showDialog);
                 break;
+            case "notification_quick_revive": {
+                boolean next = !NotificationRevivePolicy.isEnabled(sys);
+                NotificationRevivePolicy.setEnabled(sys, next);
+                Diagnostics.event(next ? "NOTIFY_QUICK_REVIVE_ENABLED" : "NOTIFY_QUICK_REVIVE_DISABLED");
+                refreshCategory(SettingsTaxonomy.SYSTEM);
+                break;
+            }
             case "debug_help":
                 SystemIntegration.showDebugHelp(host, host::showDialog);
                 break;

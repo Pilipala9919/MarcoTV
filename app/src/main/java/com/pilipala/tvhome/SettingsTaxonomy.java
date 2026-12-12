@@ -165,6 +165,8 @@ final class SettingsTaxonomy {
                                 "高级功能：开机或运行期间自动恢复调试开关，建议按需开启 24 小时后自动停止。"),
                         new Item("recover_now", "立即执行已启用的恢复", Item.DRILL,
                                 "仅执行当前已启用的 ADB / Home 恢复项，不会新增任何未确认权限。"),
+                        new Item("notification_quick_revive", "通知监听快速复活（实验）", Item.TOGGLE,
+                                "默认关闭。实验性开关：仅在 Home 兼容已开启、服务仍启用但 HomeKeyService 暂未连接时，借已授权的播放通知监听重绑回调在 500ms 后触发既有自动恢复服务；不新增权限，不触碰其他应用服务，跨设备备份不迁移此项。"),
                         new Item("debug_help", "调试与授权说明", Item.DRILL,
                                 "查看网络调试授权方式、不同电视固件差异与卸载后的重新授权说明。")),
                 new Section("帮助与关于",

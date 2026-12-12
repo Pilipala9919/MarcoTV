@@ -134,3 +134,5 @@ CLAUDE.md
 !scripts/test_photo_bing.py
 !scripts/KeySoundChecks.java
 !scripts/test_key_sound.py
+!scripts/NotificationReviveChecks.java
+!scripts/test_notification_revive.py

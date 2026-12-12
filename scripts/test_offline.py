@@ -34,6 +34,7 @@ SUITES = [
     'test_folders.py',
     'test_photo_bing.py',
     'test_key_sound.py',
+    'test_notification_revive.py',
     'test_ambient_weather.py',
     'test_release_tools.py',
     'test_settings.py',

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **通知监听快速复活评估文档与实验开关（C3）**：
+  - 新增评估文档 `docs/通知监听快速复活评估.md`，结合源码盘点 `PlaybackListenerService` 既有 1500ms 待机强杀路径、`RecoveryService` 与 `SystemIntegration.respectExternalHomeServiceOff()` 的竞态边界、零新增权限与安全限制，明确当前不作为默认行为并列出待实测验收清单。
+  - 新增 `NotificationRevivePolicy` 并在「设置 → 系统与关于 → 诊断与高级恢复」提供默认关闭的「通知监听快速复活（实验）」开关（存储于设备本地 `system_integration`，不跨设备备份，零新增权限，不触碰其他应用服务）；仅在用户手动开启且满足全部门控（含 `HomeSetup.serviceEnabled && !HomeKeyService.connected` 与 15 秒冷却）时，借 `PlaybackListenerService.onListenerConnected()` 在 500ms 后触发既有 `SystemIntegration.startRecovery()`，并新增离线测试 `test_notification_revive.py`。
 - **遥控器按键音（F6）**：
   - 新增 `KeySoundPolicy` 并在「设置 → 网络、互联与声音 → 声音」增加可选开关「遥控器按键音」（`key_sound_enabled`，默认关闭，纳入 `SettingsCatalog` / `BackupStore` 白名单、`HomeAppearanceCache` 与 `SettingsTaxonomy`）。
   - 在首页（`HomeView`）、控制中心（`ControlCenter`）与文件夹浮层（`FolderOverlay`）焦点移动时调用 `View.playSoundEffect(SoundEffectConstants.NAVIGATION_*)`，确认操作时调用 `SoundEffectConstants.CLICK`，并同时遵循系统 `Settings.System.SOUND_EFFECTS_ENABLED` 触摸音设置；新增离线测试 `test_key_sound.py`。
