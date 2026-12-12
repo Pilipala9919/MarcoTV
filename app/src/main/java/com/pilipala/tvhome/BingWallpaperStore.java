@@ -6,6 +6,8 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.net.ConnectivityManager;
+import android.net.NetworkInfo;
 import android.net.Uri;
 import java.io.*;
 import java.net.HttpURLConnection;
@@ -96,8 +98,20 @@ final class BingWallpaperStore {
         return appliedCached;
     }
 
+    boolean isNetworkAvailable() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            NetworkInfo active = cm.getActiveNetworkInfo();
+            return active != null && active.isConnected();
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
     /**
      * Refreshes Bing Daily Wallpaper over HTTPS at most once per calendar day.
+     * Counts today's attempt ONLY when network is available and the HTTPS request is actually dispatched.
      * On any failure, preserves the previous cached image and active wallpaper untouched.
      */
     RefreshResult refreshIfDue(MainActivity host) {
@@ -106,12 +120,21 @@ final class BingWallpaperStore {
         if (!BingWallpaperPolicy.shouldFetchToday(state.getString(BingWallpaperPolicy.KEY_LAST_ATTEMPT_DAY, ""), today)) {
             return new RefreshResult(false, true, false, cachedTitle(), null);
         }
-        // Record daily attempt before network call to enforce strict at-most-once-per-day cap.
-        state.edit().putString(BingWallpaperPolicy.KEY_LAST_ATTEMPT_DAY, today).apply();
+        final boolean networkAvailable = isNetworkAvailable();
+        if (!networkAvailable) {
+            return new RefreshResult(false, false, false, cachedTitle(), "网络未连接");
+        }
+        final boolean[] attemptRecorded = {false};
+        Runnable recordOnDispatch = () -> {
+            if (!attemptRecorded[0] && BingWallpaperPolicy.shouldRecordDailyAttempt(networkAvailable, true)) {
+                attemptRecorded[0] = true;
+                state.edit().putString(BingWallpaperPolicy.KEY_LAST_ATTEMPT_DAY, today).apply();
+            }
+        };
 
         File part = new File(context.getFilesDir(), "bing-daily.jpg.part");
         try {
-            byte[] jsonBytes = downloadHttpsBytes(BingWallpaperPolicy.API_URL, BingWallpaperPolicy.MAX_JSON_BYTES);
+            byte[] jsonBytes = downloadHttpsBytes(BingWallpaperPolicy.API_URL, BingWallpaperPolicy.MAX_JSON_BYTES, recordOnDispatch);
             BingWallpaperPolicy.Entry entry = BingWallpaperPolicy.parseArchiveJson(
                     new String(jsonBytes, StandardCharsets.UTF_8));
             downloadHttpsToFile(entry.imageUrl, part, BingWallpaperPolicy.MAX_IMAGE_BYTES);
@@ -155,7 +178,7 @@ final class BingWallpaperStore {
         } catch (Exception error) {
             part.delete();
             Diagnostics.event("BING_WALLPAPER_FETCH_FAILED");
-            return new RefreshResult(true, false, false, cachedTitle(), error.getMessage());
+            return new RefreshResult(attemptRecorded[0], false, false, cachedTitle(), error.getMessage());
         }
     }
 
@@ -164,8 +187,8 @@ final class BingWallpaperStore {
         return f.isFile() ? WallpaperLibrary.loadFileThumb(f) : null;
     }
 
-    private static byte[] downloadHttpsBytes(String startUrl, int maxBytes) throws IOException {
-        HttpURLConnection conn = openValidatedHttps(startUrl);
+    private static byte[] downloadHttpsBytes(String startUrl, int maxBytes, Runnable onRequestDispatched) throws IOException {
+        HttpURLConnection conn = openValidatedHttps(startUrl, onRequestDispatched);
         try (InputStream in = conn.getInputStream(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             byte[] buf = new byte[8192];
             int total = 0;
@@ -182,7 +205,7 @@ final class BingWallpaperStore {
     }
 
     private static void downloadHttpsToFile(String startUrl, File part, long maxBytes) throws IOException {
-        HttpURLConnection conn = openValidatedHttps(startUrl);
+        HttpURLConnection conn = openValidatedHttps(startUrl, null);
         try (InputStream in = conn.getInputStream(); OutputStream out = new FileOutputStream(part)) {
             byte[] buf = new byte[16384];
             long total = 0L;
@@ -197,7 +220,7 @@ final class BingWallpaperStore {
         }
     }
 
-    private static HttpURLConnection openValidatedHttps(String startUrl) throws IOException {
+    private static HttpURLConnection openValidatedHttps(String startUrl, Runnable onRequestDispatched) throws IOException {
         String current = startUrl;
         for (int hops = 0; hops <= BingWallpaperPolicy.MAX_REDIRECTS; hops++) {
             if (!BingWallpaperPolicy.isAllowedHttpsUrl(current)) {
@@ -208,6 +231,11 @@ final class BingWallpaperStore {
             conn.setConnectTimeout(8000);
             conn.setReadTimeout(12000);
             conn.setRequestProperty("User-Agent", BingWallpaperPolicy.USER_AGENT);
+            conn.connect();
+            if (onRequestDispatched != null) {
+                onRequestDispatched.run();
+                onRequestDispatched = null;
+            }
             int code = conn.getResponseCode();
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                 String location = conn.getHeaderField("Location");

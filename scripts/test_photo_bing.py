@@ -37,6 +37,11 @@ assert 'setInstanceFollowRedirects(false)' in bing_store, 'BingWallpaperStore mu
 assert 'BingWallpaperPolicy.isAllowedHttpsUrl' in bing_store, 'BingWallpaperStore must enforce HTTPS allowlist'
 assert 'BingWallpaperPolicy.shouldFetchToday' in bing_store, 'BingWallpaperStore must enforce at-most-once-per-day cap'
 assert 'part.delete()' in bing_store, 'BingWallpaperStore must clean only .part on failure and preserve previous image'
+assert 'isNetworkAvailable()' in bing_store and 'BingWallpaperPolicy.shouldRecordDailyAttempt' in bing_store, \
+    'BingWallpaperStore must check network availability and record attempt only after request is dispatched'
+open_https = bing_store[bing_store.index('private static HttpURLConnection openValidatedHttps('):]
+assert open_https.index('conn.connect();') < open_https.index('onRequestDispatched.run();'), \
+    'BingWallpaperStore must record daily attempt only after conn.connect() succeeds'
 
 privacy = (ROOT / 'docs/隐私说明.md').read_text(encoding='utf-8')
 for token in ['必应每日一图', 'bing.com', 'HTTPS', '每天最多', '保留上一张']:

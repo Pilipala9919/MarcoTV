@@ -153,6 +153,12 @@ public final class PhotoAndBingChecks {
                         && !BingWallpaperPolicy.shouldFetchToday(day1, day1Later)
                         && BingWallpaperPolicy.shouldFetchToday(day1, day2));
 
+        check("bing_daily_attempt_recorded_only_when_online_and_request_sent",
+                !BingWallpaperPolicy.shouldRecordDailyAttempt(false, false)
+                        && !BingWallpaperPolicy.shouldRecordDailyAttempt(false, true)
+                        && !BingWallpaperPolicy.shouldRecordDailyAttempt(true, false)
+                        && BingWallpaperPolicy.shouldRecordDailyAttempt(true, true));
+
         // 5. Bing archive JSON parsing & HTTP URL rejection
         String sampleJson = "{\"images\":[{\"startdate\":\"20261212\",\"url\":\"/th?id=OHR.SnowPeak_ZH-CN1234_1920x1080.jpg\",\"title\":\"雪峰晨曦\",\"copyright\":\"雪峰晨曦 (© Sample)\"}]}";
         BingWallpaperPolicy.Entry parsed = BingWallpaperPolicy.parseArchiveJson(sampleJson);

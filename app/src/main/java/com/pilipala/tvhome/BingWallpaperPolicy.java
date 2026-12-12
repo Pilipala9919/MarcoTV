@@ -96,6 +96,11 @@ final class BingWallpaperPolicy {
         return !todayKey.equals(lastAttemptDay);
     }
 
+    /** Only marks today's daily attempt after network availability is confirmed and an HTTP request is dispatched. */
+    static boolean shouldRecordDailyAttempt(boolean networkAvailable, boolean requestDispatched) {
+        return networkAvailable && requestDispatched;
+    }
+
     /** Parses Bing HPImageArchive JSON payload into a validated HTTPS Entry. */
     static Entry parseArchiveJson(String json) throws Exception {
         if (json == null || json.trim().isEmpty()) {
