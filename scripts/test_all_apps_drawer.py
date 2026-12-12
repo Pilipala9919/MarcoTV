@@ -30,6 +30,12 @@ assert 'new ChoiceMenu(' in drawer_src and 'KeyEvent.KEYCODE_MENU' in drawer_src
 assert 'setPositiveButton' not in drawer_src and 'setNeutralButton' not in drawer_src and 'setNegativeButton' not in drawer_src, \
     'AllAppsDrawer must remove bottom full-width buttons'
 assert 'host.navigator.managePackage(' in drawer_src, 'AllAppsDrawer must preserve long-press manage/uninstall/add-to-home flow'
+entry_block = drawer_src[drawer_src.index('static final class Entry'):drawer_src.index('int dp(')]
+assert 'Bitmap' not in entry_block, 'AllAppsDrawer.Entry must not hold per-entry Bitmap references'
+cell_block = drawer_src[drawer_src.index('final class TileCellView'):]
+assert 'BitmapShader' not in cell_block and 'shaderBitmap' not in cell_block, \
+    'TileCellView must not retain strong BitmapShader/Bitmap copies per cell'
+assert 'ArtworkCache.get(' in drawer_src, 'AllAppsDrawer must reuse shared ArtworkCache'
 print('PASS all_apps_drawer_source_wiring')
 
 checks_src = (ROOT / 'scripts/DrawerHomeChecks.java').read_text(encoding='utf-8')

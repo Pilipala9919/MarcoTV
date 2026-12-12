@@ -8,14 +8,16 @@ import android.content.pm.*;
 import android.graphics.*;
 import android.graphics.drawable.*;
 import android.text.TextUtils;
+import android.util.LruCache;
 import android.view.*;
 import android.widget.*;
 import java.text.Collator;
 import java.util.*;
 
 /**
- * Fullscreen blurred-backdrop All Apps drawer with 6-column 16:9 tiles reusing V2 TileComposer
- * artwork and HomeView drawTile-consistent focus effects, top filter capsules, and Menu-key ChoiceMenu.
+ * Fullscreen blurred-backdrop All Apps drawer with 6-column 16:9 tiles reusing ArtworkCache and
+ * V2 TileComposer caches (never retaining per-Entry 640x360 Bitmap copies) and HomeView-consistent
+ * focus effects, top filter capsules, and Menu-key ChoiceMenu.
  */
 final class AllAppsDrawer {
     final MainActivity host;
@@ -24,6 +26,8 @@ final class AllAppsDrawer {
     private DrawerRootView activeRoot;
     private View activeLoadingView;
     private final StabilityGuards.BackdropVersionTracker backdropTracker = new StabilityGuards.BackdropVersionTracker();
+    /** Bounded fallback cache used ONLY when ArtworkCache memory retention is disabled on <=1GB RAM devices. */
+    private LruCache<String, Bitmap> lowRamFallbackCache;
 
     AllAppsDrawer(MainActivity h) {
         host = h;
@@ -32,15 +36,18 @@ final class AllAppsDrawer {
     static final class Entry {
         String label, id;
         Intent intent;
-        Bitmap artwork;
+        ResolveInfo resolveInfo;
+        String coverStyle;
+        String artworkKey;
+        String iconKey;
         boolean banner;
-        boolean ownsArtwork;
         boolean tvApp;
         boolean hidden;
         int tint;
         String glyph;
         String composedKey;
         boolean lean;
+        boolean autoCompose;
     }
 
     int dp(float n) {
@@ -108,6 +115,7 @@ final class AllAppsDrawer {
                         }
                         Entry e = new Entry();
                         e.id = a.packageName;
+                        e.resolveInfo = info;
                         String rawLabel = String.valueOf(info.loadLabel(pm));
                         e.label = host.cards.name(e.id, rawLabel);
                         e.intent = new Intent(Intent.ACTION_MAIN)
@@ -118,14 +126,14 @@ final class AllAppsDrawer {
                                 || "com.mitv.tvplayer".equals(e.id);
                         e.hidden = host.cards.contains("hidden", e.id);
                         e.lean = lean;
-                        loadEntryArtwork(pm, info, e, autoCompose, lean);
+                        e.autoCompose = autoCompose;
+                        prepareEntryArtwork(pm, info, e, autoCompose, lean);
                         entries.add(e);
                     }
                 }
                 Collator order = Collator.getInstance(Locale.CHINA);
                 Collections.sort(entries, (a, b) -> order.compare(a.label, b.label));
             } catch (RuntimeException failure) {
-                recycleOwned(entries);
                 host.handler.post(() -> {
                     if (request == generation && epoch == host.menuEpoch && host.isPage("all_apps")) {
                         host.showDialog(new TvDialog.Builder(host)
@@ -140,93 +148,85 @@ final class AllAppsDrawer {
             }
             host.handler.post(() -> {
                 if (request != generation || host.isDestroyed() || epoch != host.menuEpoch || !host.isPage("all_apps")) {
-                    recycleOwned(entries);
                     return;
                 }
-                present(entries, request, epoch, autoCompose);
+                present(entries, request, epoch);
             });
         });
     }
 
-    private void loadEntryArtwork(PackageManager pm, ResolveInfo info, Entry e, boolean autoCompose, boolean lean) {
+    private static boolean hasDeclaredBanner(ResolveInfo info) {
+        if (info == null || info.activityInfo == null) return false;
+        ActivityInfo ai = info.activityInfo;
+        return ai.banner != 0 || (ai.applicationInfo != null && ai.applicationInfo.banner != 0);
+    }
+
+    /** Resolves lightweight cache keys for an entry without allocating or pinning 640x360 bitmaps on Entry. */
+    private void prepareEntryArtwork(PackageManager pm, ResolveInfo info, Entry e, boolean autoCompose, boolean lean) {
         String coverStyle = host.cards.cover(e.id);
+        e.coverStyle = coverStyle;
         if ("image".equals(coverStyle)) {
-            Bitmap custom = host.cards.loadImage(e.id);
-            if (custom != null) {
-                e.artwork = custom;
-                e.banner = true;
-                return;
-            }
-        } else if (!"original".equals(coverStyle)) {
-            e.artwork = null;
+            e.artworkKey = "cover:" + e.id;
+            e.banner = true;
+            return;
+        }
+        if (!"original".equals(coverStyle)) {
+            e.artworkKey = null;
+            e.iconKey = null;
             e.banner = false;
             e.tint = coverTint(coverStyle);
             e.glyph = "\ue5c3";
             return;
         }
-
-        Bitmap cachedBanner = ArtworkCache.get("pkg:" + e.id + ":banner");
-        if (cachedBanner != null) {
-            e.artwork = cachedBanner;
+        String bannerKey = "pkg:" + e.id + ":banner";
+        if (ArtworkCache.get(bannerKey) != null || hasDeclaredBanner(info)) {
+            e.artworkKey = bannerKey;
             e.banner = true;
             return;
         }
-        Drawable bannerArt = loadHighResDrawable(pm, info, true);
-        if (bannerArt != null) {
-            int w = lean ? TileComposer.LEAN_WIDTH : TileComposer.RICH_WIDTH;
-            int h = lean ? TileComposer.LEAN_HEIGHT : TileComposer.RICH_HEIGHT;
-            Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-            bmp.setHasMipMap(true);
-            Canvas canvas = new Canvas(bmp);
-            bannerArt.setBounds(0, 0, w, h);
-            bannerArt.draw(canvas);
-            e.artwork = bmp;
-            e.banner = true;
-            ArtworkCache.put("pkg:" + e.id + ":banner", bmp);
-            return;
-        }
-
         if (autoCompose) {
             long updatedAt = packageUpdateTime(pm, e.id);
-            String composedKey = TileComposer.cacheKey(e.id, e.label, updatedAt, lean);
-            e.composedKey = composedKey;
-            Bitmap composed = ArtworkCache.get(composedKey);
-            if (composed == null) {
-                composed = ArtworkCache.getDisk(e.id, composedKey);
-                if (composed != null) ArtworkCache.put(composedKey, composed);
-            }
-            if (composed != null) {
-                e.artwork = composed;
-                e.banner = true;
-                return;
-            }
-            Drawable icon = loadHighResDrawable(pm, info, false);
-            if (icon != null) {
-                Bitmap iconBitmap = TileComposer.rasterizeIcon(icon);
-                if (iconBitmap != null) {
-                    e.artwork = iconBitmap;
-                    e.banner = false;
-                    e.ownsArtwork = true;
-                    e.tint = TileComposer.extractDominant(iconBitmap);
-                }
-            }
-            return;
-        }
-
-        Bitmap legacy = ArtworkCache.get("pkg:" + e.id + ":legacy");
-        if (legacy != null) {
-            e.artwork = legacy;
+            e.composedKey = TileComposer.cacheKey(e.id, e.label, updatedAt, lean);
+            e.artworkKey = e.composedKey;
+            e.iconKey = "pkg:" + e.id + ":icon";
             e.banner = true;
             return;
         }
-        Drawable icon = loadHighResDrawable(pm, info, false);
-        if (icon != null) {
-            Bitmap card = ArtworkStyle.card(icon, lean);
-            if (card != null) {
-                e.artwork = card;
-                e.banner = true;
-                ArtworkCache.put("pkg:" + e.id + ":legacy", card);
+        e.artworkKey = "pkg:" + e.id + ":legacy";
+        e.banner = true;
+    }
+
+    private Bitmap lookupCachedBitmap(String key) {
+        if (key == null) return null;
+        Bitmap cached = ArtworkCache.get(key);
+        if (cached != null && !cached.isRecycled()) return cached;
+        LruCache<String, Bitmap> fallback = lowRamFallbackCache;
+        if (fallback != null) {
+            Bitmap local = fallback.get(key);
+            if (local != null && !local.isRecycled()) return local;
+        }
+        return null;
+    }
+
+    private void storeCachedBitmap(String key, Bitmap bmp) {
+        if (key == null || bmp == null || bmp.isRecycled()) return;
+        ArtworkCache.put(key, bmp);
+        if (!ArtworkCache.retainsMemory()) {
+            if (lowRamFallbackCache == null) {
+                lowRamFallbackCache = new LruCache<String, Bitmap>(4 * 1024 * 1024) {
+                    @Override protected int sizeOf(String k, Bitmap v) {
+                        return v.getByteCount();
+                    }
+                };
             }
+            lowRamFallbackCache.put(key, bmp);
+        }
+    }
+
+    private void clearLowRamFallback() {
+        if (lowRamFallbackCache != null) {
+            lowRamFallbackCache.evictAll();
+            lowRamFallbackCache = null;
         }
     }
 
@@ -264,17 +264,6 @@ final class AllAppsDrawer {
         }
     }
 
-    private static void recycleOwned(List<Entry> entries) {
-        if (entries == null) return;
-        for (Entry e : entries) {
-            if (e.ownsArtwork && e.artwork != null && !e.artwork.isRecycled()) {
-                e.artwork.recycle();
-                e.artwork = null;
-                e.ownsArtwork = false;
-            }
-        }
-    }
-
     private void drawBlurredBackdrop(Canvas canvas) {
         if (host.home != null) {
             int gen = host.wallpaperGeneration();
@@ -290,8 +279,8 @@ final class AllAppsDrawer {
         }
     }
 
-    void present(ArrayList<Entry> entries, final int request, final int epoch, final boolean autoCompose) {
-        final DrawerRootView root = new DrawerRootView(entries);
+    void present(ArrayList<Entry> entries, final int request, final int epoch) {
+        final DrawerRootView root = new DrawerRootView(entries, request, epoch);
         activeRoot = root;
         activeLoadingView = null;
 
@@ -310,28 +299,10 @@ final class AllAppsDrawer {
         dialog.onLeave(() -> {
             if (!host.dialogs.hasPage("all_apps")) {
                 if (activeRoot == root) activeRoot = null;
-                recycleOwned(entries);
+                clearLowRamFallback();
             }
         });
         host.showDialog(dialog);
-
-        if (autoCompose) {
-            for (Entry e : entries) {
-                if (!e.banner && e.composedKey != null && e.artwork != null && !e.artwork.isRecycled()) {
-                    final Bitmap sourceIcon = e.artwork;
-                    TileComposer.composeAsync(e.id, e.composedKey, sourceIcon, e.label, e.lean,
-                            composed -> host.handler.post(() -> {
-                                if (host.isDestroyed() || request != generation || epoch != host.menuEpoch) return;
-                                if (!host.appearance().getBoolean("auto_compose_tiles", true)) return;
-                                if (!"original".equals(host.cards.cover(e.id))) return;
-                                e.artwork = composed;
-                                e.banner = true;
-                                e.ownsArtwork = false;
-                                root.updateArtworkForPackage(e.id, composed);
-                            }));
-                }
-            }
-        }
     }
 
     final class DrawerRootView extends FrameLayout {
@@ -347,11 +318,17 @@ final class AllAppsDrawer {
         private final FrameLayout menuOverlay;
         private final ChoiceMenu moreMenu;
         private final HashMap<String, TileCellView> visibleCells = new HashMap<>();
+        private final HashSet<String> loadingArtworkIds = new HashSet<>();
+        private final HashSet<String> missingArtworkIds = new HashSet<>();
+        private final int requestId;
+        private final int requestEpoch;
         private View focusBeforeMenu;
 
-        DrawerRootView(ArrayList<Entry> entries) {
+        DrawerRootView(ArrayList<Entry> entries, int requestId, int requestEpoch) {
             super(host);
             this.allEntries = entries;
+            this.requestId = requestId;
+            this.requestEpoch = requestEpoch;
             setWillNotDraw(false);
             setClipChildren(false);
             setClipToPadding(false);
@@ -540,11 +517,106 @@ final class AllAppsDrawer {
             }
         }
 
-        void updateArtworkForPackage(String packageName, Bitmap composed) {
+        void invalidateArtworkForPackage(String packageName) {
             TileCellView cell = visibleCells.get(packageName);
             if (cell != null) {
-                cell.setComposedArtwork(composed);
+                cell.invalidate();
             }
+        }
+
+        void requestArtworkIfNeeded(final Entry e) {
+            if (e == null || e.artworkKey == null) return;
+            if (lookupCachedBitmap(e.artworkKey) != null) return;
+            if (missingArtworkIds.contains(e.id) || !loadingArtworkIds.add(e.id)) return;
+            host.loader.execute(() -> {
+                if (host.isDestroyed() || requestId != generation || requestEpoch != host.menuEpoch) return;
+                Bitmap resolved = null;
+                boolean composePending = false;
+                try {
+                    PackageManager pm = host.getPackageManager();
+                    if ("image".equals(e.coverStyle)) {
+                        resolved = host.cards.loadImage(e.id);
+                        if (resolved != null) storeCachedBitmap(e.artworkKey, resolved);
+                    } else if ("original".equals(e.coverStyle)) {
+                        if (("pkg:" + e.id + ":banner").equals(e.artworkKey)) {
+                            resolved = ArtworkCache.get(e.artworkKey);
+                            if (resolved == null && e.resolveInfo != null) {
+                                Drawable bannerArt = loadHighResDrawable(pm, e.resolveInfo, true);
+                                if (bannerArt != null) {
+                                    int w = e.lean ? TileComposer.LEAN_WIDTH : TileComposer.RICH_WIDTH;
+                                    int h = e.lean ? TileComposer.LEAN_HEIGHT : TileComposer.RICH_HEIGHT;
+                                    Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                                    bmp.setHasMipMap(true);
+                                    Canvas c = new Canvas(bmp);
+                                    bannerArt.setBounds(0, 0, w, h);
+                                    bannerArt.draw(c);
+                                    storeCachedBitmap(e.artworkKey, bmp);
+                                    resolved = bmp;
+                                }
+                            }
+                            if (resolved == null) {
+                                // Declared banner failed to load: fall back to composed or legacy artwork key.
+                                if (e.autoCompose) {
+                                    e.composedKey = TileComposer.cacheKey(e.id, e.label, packageUpdateTime(pm, e.id), e.lean);
+                                    e.artworkKey = e.composedKey;
+                                    e.iconKey = "pkg:" + e.id + ":icon";
+                                } else {
+                                    e.artworkKey = "pkg:" + e.id + ":legacy";
+                                }
+                            }
+                        }
+                        if (resolved == null && e.autoCompose && e.composedKey != null) {
+                            Bitmap composed = ArtworkCache.get(e.composedKey);
+                            if (composed == null) composed = ArtworkCache.getDisk(e.id, e.composedKey);
+                            if (composed != null) {
+                                storeCachedBitmap(e.composedKey, composed);
+                                resolved = composed;
+                            } else if (e.resolveInfo != null) {
+                                Drawable icon = loadHighResDrawable(pm, e.resolveInfo, false);
+                                if (icon != null) {
+                                    Bitmap iconBitmap = TileComposer.rasterizeIcon(icon);
+                                    if (iconBitmap != null) {
+                                        e.tint = TileComposer.extractDominant(iconBitmap);
+                                        if (e.iconKey != null) storeCachedBitmap(e.iconKey, iconBitmap);
+                                        composePending = true;
+                                        host.handler.post(() -> invalidateArtworkForPackage(e.id));
+                                        TileComposer.composeAsync(e.id, e.composedKey, iconBitmap, e.label, e.lean,
+                                                finished -> host.handler.post(() -> {
+                                                    loadingArtworkIds.remove(e.id);
+                                                    if (host.isDestroyed() || requestId != generation || requestEpoch != host.menuEpoch) return;
+                                                    if (finished != null) storeCachedBitmap(e.composedKey, finished);
+                                                    else missingArtworkIds.add(e.id);
+                                                    invalidateArtworkForPackage(e.id);
+                                                }));
+                                    }
+                                }
+                            }
+                        } else if (resolved == null && !e.autoCompose) {
+                            Bitmap legacy = ArtworkCache.get(e.artworkKey);
+                            if (legacy == null && e.resolveInfo != null) {
+                                Drawable icon = loadHighResDrawable(pm, e.resolveInfo, false);
+                                if (icon != null) {
+                                    legacy = ArtworkStyle.card(icon, e.lean);
+                                    if (legacy != null) storeCachedBitmap(e.artworkKey, legacy);
+                                }
+                            }
+                            resolved = legacy;
+                        }
+                    }
+                } catch (Exception | OutOfMemoryError ignored) {
+                    resolved = null;
+                }
+                if (!composePending) {
+                    final boolean loaded = resolved != null;
+                    host.handler.post(() -> {
+                        loadingArtworkIds.remove(e.id);
+                        if (!loaded) missingArtworkIds.add(e.id);
+                        if (!host.isDestroyed() && requestId == generation && requestEpoch == host.menuEpoch) {
+                            invalidateArtworkForPackage(e.id);
+                        }
+                    });
+                }
+            });
         }
 
         private void rebuildGrid(boolean focusFirstTile) {
@@ -582,7 +654,7 @@ final class AllAppsDrawer {
 
             for (int i = 0; i < filtered.size(); i++) {
                 final Entry e = filtered.get(i);
-                TileCellView cell = new TileCellView(e, artH, baseRadius, focusScale, surfaceStrength);
+                TileCellView cell = new TileCellView(this, e, artH, baseRadius, focusScale, surfaceStrength);
                 cell.setId(ids[i]);
                 cell.setTag(e.id);
                 cell.setContentDescription(e.label + "，确定打开，长按管理或卸载");
@@ -677,6 +749,7 @@ final class AllAppsDrawer {
      * gradient, sheen, inner rim bevel, and MotionSpring/UiMotion focus lift.
      */
     final class TileCellView extends View {
+        private final DrawerRootView owner;
         private final Entry entry;
         private final int artworkHeight;
         private final float cornerRadius;
@@ -689,9 +762,10 @@ final class AllAppsDrawer {
         private float cachedLabelWidth = -1f;
         private boolean cachedLabelBold;
         private final RectF cardRect = new RectF();
+        private final RectF drawRect = new RectF();
         private final RectF iconRect = new RectF();
         private final RectF rimRect = new RectF();
-        private final Matrix artworkMatrix = new Matrix();
+        private final Path cardClipPath = new Path();
         private final Matrix surfaceMatrix = new Matrix();
         private final LinearGradient surfaceGradient = new LinearGradient(0, 0, 0, 1,
                 DesignTokens.TILE_SURFACE_GRADIENT, new float[]{0f, .14f, .28f, .62f, 1f}, Shader.TileMode.CLAMP);
@@ -701,13 +775,12 @@ final class AllAppsDrawer {
                 DesignTokens.TILE_RIM_GRADIENT, new float[]{0f, .45f, 1f}, Shader.TileMode.CLAMP);
         private final Typeface medium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
         private final Typeface bold = Typeface.create("sans-serif", Typeface.BOLD);
-        private BitmapShader shader;
-        private Bitmap shaderBitmap;
         private float emphasis;
         private UiMotion focusMotion;
 
-        TileCellView(Entry entry, int artworkHeight, float cornerRadius, float focusScale, float surfaceStrength) {
+        TileCellView(DrawerRootView owner, Entry entry, int artworkHeight, float cornerRadius, float focusScale, float surfaceStrength) {
             super(host);
+            this.owner = owner;
             this.entry = entry;
             this.artworkHeight = artworkHeight;
             this.cornerRadius = cornerRadius;
@@ -751,12 +824,6 @@ final class AllAppsDrawer {
             return entry.label == null ? "" : entry.label;
         }
 
-        void setComposedArtwork(Bitmap composed) {
-            shader = null;
-            shaderBitmap = null;
-            invalidate();
-        }
-
         @Override protected void onDetachedFromWindow() {
             if (focusMotion != null) focusMotion.dispose();
             super.onDetachedFromWindow();
@@ -790,30 +857,37 @@ final class AllAppsDrawer {
             paint.setColor(baseColor);
             canvas.drawRoundRect(cardRect, rad, rad, paint);
 
-            // 16:9 artwork (reusing V2 composed banner or native TV banner)
-            Bitmap art = entry.artwork;
-            if (art != null && !art.isRecycled()) {
-                if (entry.banner) {
-                    if (shader == null || shaderBitmap != art) {
-                        shaderBitmap = art;
-                        shader = new BitmapShader(art, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
-                    }
-                    float fit = Math.max(artW / art.getWidth(), artH / art.getHeight()) * (1f + 0.028f * emphasis);
-                    artworkMatrix.setScale(fit, fit);
-                    artworkMatrix.postTranslate(
-                            cardRect.centerX() - art.getWidth() * fit * 0.5f,
-                            cardRect.centerY() - art.getHeight() * fit * 0.5f);
-                    shader.setLocalMatrix(artworkMatrix);
-                    paint.setShader(shader);
-                    paint.setAlpha(255);
-                    canvas.drawRoundRect(cardRect, rad, rad, paint);
-                    paint.setShader(null);
-                } else {
+            // 16:9 artwork resolved directly from shared ArtworkCache/TileComposer caches (no per-Entry/per-Cell copy)
+            Bitmap bannerBmp = lookupCachedBitmap(entry.artworkKey);
+            if (bannerBmp == null && entry.artworkKey != null) {
+                owner.requestArtworkIfNeeded(entry);
+            }
+            if (bannerBmp != null && entry.banner) {
+                float fit = Math.max(artW / bannerBmp.getWidth(), artH / bannerBmp.getHeight()) * (1f + 0.028f * emphasis);
+                float dw = bannerBmp.getWidth() * fit;
+                float dh = bannerBmp.getHeight() * fit;
+                drawRect.set(
+                        cardRect.centerX() - dw * 0.5f,
+                        cardRect.centerY() - dh * 0.5f,
+                        cardRect.centerX() + dw * 0.5f,
+                        cardRect.centerY() + dh * 0.5f);
+                int clipSave = canvas.save();
+                cardClipPath.reset();
+                cardClipPath.addRoundRect(cardRect, rad, rad, Path.Direction.CW);
+                canvas.clipPath(cardClipPath);
+                paint.setShader(null);
+                paint.setAlpha(255);
+                canvas.drawBitmap(bannerBmp, null, drawRect, paint);
+                canvas.restoreToCount(clipSave);
+            } else {
+                Bitmap iconBmp = lookupCachedBitmap(entry.iconKey);
+                if (iconBmp != null) {
                     float iconSide = Math.min(artW, artH) * 0.54f;
                     iconRect.set(cardRect.centerX() - iconSide * 0.5f, cardRect.centerY() - iconSide * 0.5f,
                             cardRect.centerX() + iconSide * 0.5f, cardRect.centerY() + iconSide * 0.5f);
+                    paint.setShader(null);
                     paint.setAlpha(255);
-                    canvas.drawBitmap(art, null, iconRect, paint);
+                    canvas.drawBitmap(iconBmp, null, iconRect, paint);
                 }
             }
 

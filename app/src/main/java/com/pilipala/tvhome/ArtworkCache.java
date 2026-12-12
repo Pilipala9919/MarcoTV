@@ -154,6 +154,10 @@ final class ArtworkCache {
         }
     }
 
+    static boolean retainsMemory() {
+        return !evaluated || retain;
+    }
+
     static Bitmap get(String key) {
         return key == null ? null : ENTRIES.get(key);
     }
