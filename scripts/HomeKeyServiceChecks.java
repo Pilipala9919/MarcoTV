@@ -25,11 +25,15 @@ public final class HomeKeyServiceChecks {
         System.out.println("PASS " + name);
     }
 
-    static void drainBridgeSync() throws Exception {
-        java.lang.reflect.Field f = TaskBridgeClient.class.getDeclaredField("worker");
-        f.setAccessible(true);
-        java.util.concurrent.ExecutorService ex = (java.util.concurrent.ExecutorService) f.get(null);
-        ex.submit(() -> { }).get(5, java.util.concurrent.TimeUnit.SECONDS);
+    static void drainBridgeSync() {
+        try {
+            java.lang.reflect.Field f = TaskBridgeClient.class.getDeclaredField("worker");
+            f.setAccessible(true);
+            java.util.concurrent.ExecutorService ex = (java.util.concurrent.ExecutorService) f.get(null);
+            ex.submit(() -> { }).get(5, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
     }
 
     static ResolveInfo homeEntry(String pkg, String cls) {
@@ -44,6 +48,7 @@ public final class HomeKeyServiceChecks {
     }
 
     static HomeKeyService freshService() {
+        drainBridgeSync();
         BuildEdition.RESTRICTED = false;
         Build.MANUFACTURER = "Xiaomi";
         Build.BRAND = "Xiaomi";
@@ -811,9 +816,10 @@ public final class HomeKeyServiceChecks {
         SystemClock.elapsed += 1000;
 
         // 3. When 3A bridge volume assist IS active (with audioOk + verified volume devices), 3B yield MUST NOT drop KEY_FILTER!
-        final String[] fakeBridgeReply = {
+        drainBridgeSync();
+        final java.util.concurrent.atomic.AtomicReference<String> fakeBridgeReply = new java.util.concurrent.atomic.AtomicReference<>(
                 "{\"ok\":true,\"volumeProtocolVersion\":3,\"volumeAssist\":true,\"volumeAssistActive\":true,\"volumeAudioReady\":true,\"volumeInputDeviceCount\":2,\"volumeAssistReason\":\"ready\"}"
-        };
+        );
         android.os.IBinder fakeBridge = new android.os.IBinder() {
             @Override public boolean isBinderAlive() { return true; }
             @Override public void linkToDeath(DeathRecipient r, int flags) { }
@@ -821,18 +827,20 @@ public final class HomeKeyServiceChecks {
                 data.readInterfaceToken();
                 data.readString();
                 reply.writeNoException();
-                reply.writeString(fakeBridgeReply[0]);
+                reply.writeString(fakeBridgeReply.get());
                 return true;
             }
         };
-        int[] uiNotifies = {0};
-        TaskBridgeClient.addStateListener(() -> uiNotifies[0]++);
+        final java.util.concurrent.atomic.AtomicInteger uiNotifies = new java.util.concurrent.atomic.AtomicInteger();
+        TaskBridgeClient.addStateListener(uiNotifies::incrementAndGet);
         TaskBridgeClient.attach(yieldSvc, fakeBridge);
         try { TaskBridgeClient.configure(yieldSvc); } catch (Exception e) { throw new RuntimeException(e); }
+        drainBridgeSync();
         yieldSvc.dispatchBroadcast(new Intent(HomeKeyService.ACTION_VOLUME_CHANGED)
                 .putExtra(HomeKeyService.EXTRA_VOLUME_STREAM_TYPE, 3)
                 .putExtra(HomeKeyService.EXTRA_PREV_VOLUME_STREAM_VALUE, 33)
                 .putExtra(HomeKeyService.EXTRA_VOLUME_STREAM_VALUE, 34));
+        drainBridgeSync();
         check("3a_bridge_assist_active_suppresses_3b_yield",
                 TaskBridgeClient.volumeAssistActive()
                 && TaskBridgeClient.volumeAudioReady()
@@ -841,50 +849,56 @@ public final class HomeKeyServiceChecks {
                 && !HomeKeyService.runtimeVolumeYieldActive);
 
         // Codex #2B: Live remote hot-unplug pushed by server immediately disables 3A, notifies UI, and re-enables 3B fallback!
-        int beforeHotplug = uiNotifies[0];
-        fakeBridgeReply[0] = "{\"ok\":true,\"volumeProtocolVersion\":3,\"volumeAssist\":true,\"volumeAssistActive\":false,\"volumeAudioReady\":true,\"volumeInputDeviceCount\":0,\"volumeAssistReason\":\"no_volume_input_device\"}";
+        int beforeHotplug = uiNotifies.get();
+        fakeBridgeReply.set("{\"ok\":true,\"volumeProtocolVersion\":3,\"volumeAssist\":true,\"volumeAssistActive\":false,\"volumeAudioReady\":true,\"volumeInputDeviceCount\":0,\"volumeAssistReason\":\"no_volume_input_device\"}");
         try {
-            TaskBridgeClient.onServerStateChanged(yieldSvc, new org.json.JSONObject(fakeBridgeReply[0]));
+            TaskBridgeClient.onServerStateChanged(yieldSvc, new org.json.JSONObject(fakeBridgeReply.get()));
         } catch (Exception e) { throw new RuntimeException(e); }
+        drainBridgeSync();
         HomeSetupPolicy.DesktopState afterUnplug = SystemIntegration.desktopState(yieldSvc);
         check("codex_2b_hot_unplug_pushes_state_updates_ui_and_enables_3b",
                 !TaskBridgeClient.volumeAssistActive()
                 && TaskBridgeClient.volumeInputDeviceCount() == 0
                 && "no_volume_input_device".equals(TaskBridgeClient.volumeAssistReason())
-                && uiNotifies[0] > beforeHotplug
+                && uiNotifies.get() > beforeHotplug
                 && afterUnplug.volumeYieldMode && !afterUnplug.volumeBridgeAssistExpected);
         // Now 3B yield activates while remote is unplugged!
         yieldSvc.dispatchBroadcast(new Intent(HomeKeyService.ACTION_VOLUME_CHANGED)
                 .putExtra(HomeKeyService.EXTRA_VOLUME_STREAM_TYPE, 3)
                 .putExtra(HomeKeyService.EXTRA_PREV_VOLUME_STREAM_VALUE, 34)
                 .putExtra(HomeKeyService.EXTRA_VOLUME_STREAM_VALUE, 35));
+        drainBridgeSync();
         check("codex_2b_hot_unplug_allows_3b_yield_immediately",
                 HomeKeyService.runtimeVolumeYieldActive && !HomeKeyService.runtimeKeyFilterRequested);
         // Expire yield so KEY_FILTER returns, then remote hot-plugs back -> 3A immediately recovers & notifies UI!
         SystemClock.elapsed += 5100;
         Handler.runDue();
-        int beforeReplug = uiNotifies[0];
-        fakeBridgeReply[0] = "{\"ok\":true,\"volumeProtocolVersion\":3,\"volumeAssist\":true,\"volumeAssistActive\":true,\"volumeAudioReady\":true,\"volumeInputDeviceCount\":1,\"volumeAssistReason\":\"ready\"}";
+        drainBridgeSync();
+        int beforeReplug = uiNotifies.get();
+        fakeBridgeReply.set("{\"ok\":true,\"volumeProtocolVersion\":3,\"volumeAssist\":true,\"volumeAssistActive\":true,\"volumeAudioReady\":true,\"volumeInputDeviceCount\":1,\"volumeAssistReason\":\"ready\"}");
         try {
-            TaskBridgeClient.onServerStateChanged(yieldSvc, new org.json.JSONObject(fakeBridgeReply[0]));
+            TaskBridgeClient.onServerStateChanged(yieldSvc, new org.json.JSONObject(fakeBridgeReply.get()));
         } catch (Exception e) { throw new RuntimeException(e); }
+        drainBridgeSync();
         check("codex_2b_hot_replug_restores_3a_and_notifies_ui",
                 TaskBridgeClient.volumeAssistActive()
                 && TaskBridgeClient.volumeInputDeviceCount() == 1
-                && uiNotifies[0] > beforeReplug);
+                && uiNotifies.get() > beforeReplug);
         // Runtime audio capability failure pushed by server -> immediately disables 3A and notifies UI!
-        int beforeAudioFail = uiNotifies[0];
-        fakeBridgeReply[0] = "{\"ok\":true,\"volumeProtocolVersion\":3,\"volumeAssist\":true,\"volumeAssistActive\":false,\"volumeAudioReady\":false,\"volumeInputDeviceCount\":1,\"volumeAssistReason\":\"audio_read_unavailable\"}";
+        int beforeAudioFail = uiNotifies.get();
+        fakeBridgeReply.set("{\"ok\":true,\"volumeProtocolVersion\":3,\"volumeAssist\":true,\"volumeAssistActive\":false,\"volumeAudioReady\":false,\"volumeInputDeviceCount\":1,\"volumeAssistReason\":\"audio_read_unavailable\"}");
         try {
-            TaskBridgeClient.onServerStateChanged(yieldSvc, new org.json.JSONObject(fakeBridgeReply[0]));
+            TaskBridgeClient.onServerStateChanged(yieldSvc, new org.json.JSONObject(fakeBridgeReply.get()));
         } catch (Exception e) { throw new RuntimeException(e); }
+        drainBridgeSync();
         check("codex_2b_runtime_audio_failure_disables_3a_and_notifies_ui",
                 !TaskBridgeClient.volumeAssistActive()
                 && !TaskBridgeClient.volumeAudioReady()
                 && "audio_read_unavailable".equals(TaskBridgeClient.volumeAssistReason())
-                && uiNotifies[0] > beforeAudioFail);
+                && uiNotifies.get() > beforeAudioFail);
         TaskBridgeClient.resetForTest();
         yieldSvc.onDestroy();
+        drainBridgeSync();
 
         // Codex #2C: System refuses enabling FLAG_REQUEST_FILTER_KEY_EVENTS ->
         // TaskBridgeClient.shouldEnableVolumeAssist() MUST be false, and desktopState reports failure truthfully!
@@ -974,6 +988,7 @@ public final class HomeKeyServiceChecks {
         oldBridgeSvc.sysPrefs.edit().putInt("home_filter_revision", SystemIntegration.HOME_FILTER_REVISION).commit();
         SystemIntegration.setGuardMode(oldBridgeSvc, HomeSetupPolicy.GuardMode.KEY_FILTER);
         oldBridgeSvc.onServiceConnected();
+        drainBridgeSync();
         final List<org.json.JSONObject> oldBridgeReqs = Collections.synchronizedList(new ArrayList<>());
         android.os.IBinder oldLegacyBridge = new android.os.IBinder() {
             @Override public boolean isBinderAlive() { return true; }
@@ -1013,6 +1028,7 @@ public final class HomeKeyServiceChecks {
         } catch (Exception e) { throw new RuntimeException(e); }
         TaskBridgeClient.resetForTest();
         oldBridgeSvc.onDestroy();
+        drainBridgeSync();
 
         // 3A. Firmware refuses enabling KEY_FILTER -> homeBroadcast treats mode as window pullback
         // (cancels followup when assist or recentapps arrives 50ms after homekey, NEVER hijacks them!).
@@ -1094,6 +1110,7 @@ public final class HomeKeyServiceChecks {
         faultSvc.sysPrefs.edit().putInt("home_filter_revision", SystemIntegration.HOME_FILTER_REVISION).commit();
         SystemIntegration.setGuardMode(faultSvc, HomeSetupPolicy.GuardMode.KEY_FILTER);
         faultSvc.onServiceConnected();
+        drainBridgeSync();
         final boolean[] serverAssistConfigured = {false};
         final boolean[] serverAudioWriteFailed = {true}; // simulates persistent write denial while readback works
         final List<org.json.JSONObject> faultWireReqs = Collections.synchronizedList(new ArrayList<>());
@@ -1135,6 +1152,7 @@ public final class HomeKeyServiceChecks {
         };
         TaskBridgeClient.attach(faultSvc, faultBridge);
         try { TaskBridgeClient.configure(faultSvc); } catch (Exception e) { throw new RuntimeException(e); }
+        drainBridgeSync();
         check("f0983a3_p1_fault_cycle_initial_degraded",
                 !TaskBridgeClient.volumeAssistActive()
                 && TaskBridgeClient.volumeAudioWriteFailed()
@@ -1145,7 +1163,9 @@ public final class HomeKeyServiceChecks {
                 .putExtra(HomeKeyService.EXTRA_VOLUME_STREAM_TYPE, 3)
                 .putExtra(HomeKeyService.EXTRA_PREV_VOLUME_STREAM_VALUE, 20)
                 .putExtra(HomeKeyService.EXTRA_VOLUME_STREAM_VALUE, 21));
+        drainBridgeSync();
         try { TaskBridgeClient.configure(faultSvc); } catch (Exception e) { throw new RuntimeException(e); }
+        drainBridgeSync();
         check("f0983a3_p1_fault_cycle_enters_yield_and_preserves_write_failure",
                 HomeKeyService.runtimeVolumeYieldActive
                 && !HomeKeyService.runtimeKeyFilterRequested
@@ -1155,7 +1175,9 @@ public final class HomeKeyServiceChecks {
         // 5s yield expires -> passive configure(volumeAssist=true) WITHOUT retryVolumeAssist + periodic scan!
         SystemClock.elapsed += 5100;
         Handler.runDue();
+        drainBridgeSync();
         try { TaskBridgeClient.configure(faultSvc); } catch (Exception e) { throw new RuntimeException(e); }
+        drainBridgeSync();
         // Simulate periodic scan push from server (read ok, write still denied)
         try {
             TaskBridgeClient.onServerStateChanged(faultSvc, faultBridge,
@@ -1164,6 +1186,7 @@ public final class HomeKeyServiceChecks {
                             .put("volumeAudioWriteFailed", true).put("volumeInputDeviceCount", 0)
                             .put("volumeAssistReason", "audio_adjust_failed"));
         } catch (Exception e) { throw new RuntimeException(e); }
+        drainBridgeSync();
         check("f0983a3_p1_fault_cycle_after_yield_expiry_still_degraded",
                 !HomeKeyService.runtimeVolumeYieldActive
                 && HomeKeyService.runtimeKeyFilterRequested
@@ -1177,12 +1200,15 @@ public final class HomeKeyServiceChecks {
                 .putExtra(HomeKeyService.EXTRA_VOLUME_STREAM_TYPE, 3)
                 .putExtra(HomeKeyService.EXTRA_PREV_VOLUME_STREAM_VALUE, 21)
                 .putExtra(HomeKeyService.EXTRA_VOLUME_STREAM_VALUE, 22));
+        drainBridgeSync();
         check("f0983a3_p1_fault_cycle_next_volume_broadcast_still_yields",
                 HomeKeyService.runtimeVolumeYieldActive && !HomeKeyService.runtimeKeyFilterRequested);
         // Expire yield, then explicit user retry restores ready!
         SystemClock.elapsed += 5100;
         Handler.runDue();
+        drainBridgeSync();
         try { TaskBridgeClient.configure(faultSvc, true); } catch (Exception e) { throw new RuntimeException(e); }
+        drainBridgeSync();
         check("f0983a3_p1_fault_cycle_explicit_retry_restores_ready",
                 !serverAudioWriteFailed[0]
                 && TaskBridgeClient.volumeAssistActive()
@@ -1190,6 +1216,7 @@ public final class HomeKeyServiceChecks {
                 && "ready".equals(TaskBridgeClient.volumeAssistReason()));
         TaskBridgeClient.resetForTest();
         faultSvc.onDestroy();
+        drainBridgeSync();
 
         // =========================================================================
         // f0983a3 P2 [BridgeHandoffReview]: Peer replaced mid-handshake (v2 -> old bridge)
@@ -1201,6 +1228,7 @@ public final class HomeKeyServiceChecks {
         handoffSvc.sysPrefs.edit().putInt("home_filter_revision", SystemIntegration.HOME_FILTER_REVISION).commit();
         SystemIntegration.setGuardMode(handoffSvc, HomeSetupPolicy.GuardMode.KEY_FILTER);
         handoffSvc.onServiceConnected();
+        drainBridgeSync();
         final List<org.json.JSONObject> oldPeerReqs = Collections.synchronizedList(new ArrayList<>());
         final android.os.IBinder oldPeerBridge = new android.os.IBinder() {
             @Override public boolean isBinderAlive() { return true; }
@@ -1250,6 +1278,7 @@ public final class HomeKeyServiceChecks {
         TaskBridgeClient.attach(handoffSvc, v2PeerBridge);
         try {
             TaskBridgeClient.configure(handoffSvc);
+            drainBridgeSync();
             org.json.JSONObject listAns = TaskBridgeClient.request("list");
             int oldTrueCount = 0;
             int oldFalseCount = 0;
@@ -1264,6 +1293,7 @@ public final class HomeKeyServiceChecks {
                     new org.json.JSONObject().put("volumeProtocolVersion", 3).put("volumeAssist", true)
                             .put("volumeAssistActive", true).put("volumeAudioReady", true)
                             .put("volumeInputDeviceCount", 2).put("volumeAssistReason", "ready"));
+            drainBridgeSync();
             check("f0983a3_p2_mid_handshake_peer_swap_never_enables_old_bridge_and_keeps_recents",
                     swappedMidHandshake[0]
                     && v2PeerReqs.size() == 1
@@ -1275,6 +1305,7 @@ public final class HomeKeyServiceChecks {
         } catch (Exception e) { throw new RuntimeException(e); }
         TaskBridgeClient.resetForTest();
         handoffSvc.onDestroy();
+        drainBridgeSync();
 
         // =========================================================================
         // e33d5ae P1: f0983a3 v2 bridge (volumeProtocolVersion=2 with !prevAssist bug) MUST be rejected
@@ -1287,6 +1318,7 @@ public final class HomeKeyServiceChecks {
         v2CompatSvc.sysPrefs.edit().putInt("home_filter_revision", SystemIntegration.HOME_FILTER_REVISION).commit();
         SystemIntegration.setGuardMode(v2CompatSvc, HomeSetupPolicy.GuardMode.KEY_FILTER);
         v2CompatSvc.onServiceConnected();
+        drainBridgeSync();
         final List<org.json.JSONObject> f098Reqs = Collections.synchronizedList(new ArrayList<>());
         final boolean[] f098VolAssist = {false};
         final boolean[] f098WriteFailed = {true};
@@ -1329,17 +1361,22 @@ public final class HomeKeyServiceChecks {
         TaskBridgeClient.attach(v2CompatSvc, f098OldBridge);
         try {
             TaskBridgeClient.configure(v2CompatSvc);
+            drainBridgeSync();
             org.json.JSONObject recents = TaskBridgeClient.request("list");
             // Case 2: 5s no-bridge yield cycle + expiry against f0983a3 v2 bridge
             v2CompatSvc.dispatchBroadcast(new Intent(HomeKeyService.ACTION_VOLUME_CHANGED)
                     .putExtra(HomeKeyService.EXTRA_VOLUME_STREAM_TYPE, 3)
                     .putExtra(HomeKeyService.EXTRA_PREV_VOLUME_STREAM_VALUE, 10)
                     .putExtra(HomeKeyService.EXTRA_VOLUME_STREAM_VALUE, 11));
+            drainBridgeSync();
             TaskBridgeClient.configure(v2CompatSvc);
+            drainBridgeSync();
             boolean yieldedOnF098 = HomeKeyService.runtimeVolumeYieldActive && !HomeKeyService.runtimeKeyFilterRequested;
             SystemClock.elapsed += 5100;
             Handler.runDue();
+            drainBridgeSync();
             TaskBridgeClient.configure(v2CompatSvc);
+            drainBridgeSync();
             int f098TrueAfterYield = 0;
             for (org.json.JSONObject r : f098Reqs) {
                 if ("configure".equals(r.optString("action")) && r.optBoolean("volumeAssist", false)) f098TrueAfterYield++;
@@ -1351,6 +1388,7 @@ public final class HomeKeyServiceChecks {
                     && "bridge_update_required".equals(TaskBridgeClient.volumeAssistReason())
                     && recents.optBoolean("ok") && recents.optJSONArray("tasks").length() == 1);
             // Case 3: Mid-handshake swap from v3 bridge -> f0983a3 v2 bridge
+            drainBridgeSync();
             f098Reqs.clear();
             final boolean[] swappedToF098 = {false};
             android.os.IBinder v3BeforeSwap = new android.os.IBinder() {
@@ -1375,6 +1413,7 @@ public final class HomeKeyServiceChecks {
             };
             TaskBridgeClient.attach(v2CompatSvc, v3BeforeSwap);
             TaskBridgeClient.configure(v2CompatSvc);
+            drainBridgeSync();
             int f098TrueAfterSwap = 0;
             for (org.json.JSONObject r : f098Reqs) {
                 if ("configure".equals(r.optString("action")) && r.optBoolean("volumeAssist", false)) f098TrueAfterSwap++;
@@ -1398,11 +1437,13 @@ public final class HomeKeyServiceChecks {
             };
             TaskBridgeClient.attach(v2CompatSvc, v3Upgraded);
             TaskBridgeClient.configure(v2CompatSvc);
+            drainBridgeSync();
             check("e33d5ae_p1_restarted_v3_bridge_activates_volume_assist",
                     TaskBridgeClient.volumeAssistActive() && "ready".equals(TaskBridgeClient.volumeAssistReason()));
         } catch (Exception e) { throw new RuntimeException(e); }
         TaskBridgeClient.resetForTest();
         v2CompatSvc.onDestroy();
+        drainBridgeSync();
 
         // =========================================================================
         // e33d5ae P2 #2: Explicit user retry clicked DURING 5s no-bridge yield MUST fire ONCE
@@ -1413,6 +1454,7 @@ public final class HomeKeyServiceChecks {
         retryYieldSvc.sysPrefs.edit().putInt("home_filter_revision", SystemIntegration.HOME_FILTER_REVISION).commit();
         SystemIntegration.setGuardMode(retryYieldSvc, HomeSetupPolicy.GuardMode.KEY_FILTER);
         retryYieldSvc.onServiceConnected();
+        drainBridgeSync();
         final boolean[] ryAssist = {false};
         final boolean[] ryWriteFailed = {true};
         final int[] ryRetryFlagsSent = {0};

@@ -134,19 +134,19 @@ android_stubs={
   public static final String ACTION_APPLICATION_DEVELOPMENT_SETTINGS="android.settings.APPLICATION_DEVELOPMENT_SETTINGS";
   public static class Global {
    public static final String ADB_ENABLED="adb_enabled";
-   public static final Map<String,Integer> ints=new HashMap<>();
-   public static int getInt(ContentResolver r,String k,int d){return ints.containsKey(k)?ints.get(k):d;}
+   public static final Map<String,Integer> ints=Collections.synchronizedMap(new HashMap<>());
+   public static int getInt(ContentResolver r,String k,int d){Integer v=ints.get(k);return v!=null?v:d;}
    public static boolean putInt(ContentResolver r,String k,int v){ints.put(k,v);return true;}
   }
   public static class Secure {
    public static final String ACCESSIBILITY_ENABLED="accessibility_enabled";
    public static final String ENABLED_ACCESSIBILITY_SERVICES="enabled_accessibility_services";
-   public static final Map<String,Integer> ints=new HashMap<>();
-   public static final Map<String,String> strings=new HashMap<>();
-   public static int failNextPutStrings;
-   public static int failNextPutInts;
-   public static int throwNextPutInts;
-   public static int getInt(ContentResolver r,String k,int d){return ints.containsKey(k)?ints.get(k):d;}
+   public static final Map<String,Integer> ints=Collections.synchronizedMap(new HashMap<>());
+   public static final Map<String,String> strings=Collections.synchronizedMap(new HashMap<>());
+   public static volatile int failNextPutStrings;
+   public static volatile int failNextPutInts;
+   public static volatile int throwNextPutInts;
+   public static int getInt(ContentResolver r,String k,int d){Integer v=ints.get(k);return v!=null?v:d;}
    public static boolean putInt(ContentResolver r,String k,int v){if(throwNextPutInts>0){throwNextPutInts--;throw new SecurityException("putInt blocked");}if(failNextPutInts>0){failNextPutInts--;return false;}ints.put(k,v);return true;}
    public static String getString(ContentResolver r,String k){return strings.get(k);}
    public static boolean putString(ContentResolver r,String k,String v){if(failNextPutStrings>0){failNextPutStrings--;return false;}strings.put(k,v);return true;}
@@ -504,5 +504,9 @@ svc_files += [ROOT/'app/src/main/java/com/pilipala/tvhome'/n for n in svc_prod_n
 svc_files += [ROOT/'scripts/HomeKeyServiceChecks.java']
 svc_cp=os.pathsep.join([str(svc),str(json_jar),str(ANDROID)])
 subprocess.run([str(executable(JDK/'bin','javac')),'-encoding','UTF-8','-cp',svc_cp,'-d',str(svc),*[str(p) for p in svc_files]],check=True)
-result=subprocess.run([str(executable(JDK/'bin','java')),f'-Dfixture.dir={svc}','-cp',svc_cp,'com.pilipala.tvhome.HomeKeyServiceChecks'],check=True,capture_output=True,text=True,timeout=30)
+result=subprocess.run([str(executable(JDK/'bin','java')),f'-Dfixture.dir={svc}','-cp',svc_cp,'com.pilipala.tvhome.HomeKeyServiceChecks'],capture_output=True,text=True,timeout=30)
+if result.returncode != 0:
+    if result.stdout: print(result.stdout, end='')
+    if result.stderr: print(result.stderr, end='')
+    raise subprocess.CalledProcessError(result.returncode, result.args, result.stdout, result.stderr)
 (svc/'result.txt').write_text(result.stdout,encoding='utf8');print(result.stdout)
