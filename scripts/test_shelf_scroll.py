@@ -31,5 +31,9 @@ home_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/HomeView.java').read_t
 assert '1068' not in home_src, 'HomeView must extend shelf clip bottom from 1068 to 1080'
 assert 'Math.abs(distance) < 0.96f' not in home_src, 'HomeView must remove legacy 0.96 hard cutoff'
 assert 'HomeShelfScrollPolicy.CLIP_BOTTOM' in home_src, 'HomeView must clip to HomeShelfScrollPolicy.CLIP_BOTTOM'
-assert 'bottomFadePaint' in home_src, 'HomeView must apply 60px bottom fade mask'
+assert 'HomeShelfScrollPolicy.effectiveRowOpacity' in home_src, 'HomeView must compute per-row bottom fade via effectiveRowOpacity'
+assert 'DST_OUT' not in home_src, 'HomeView must not use DST_OUT mask for shelf bottom fade'
+assert 'canvas.saveLayer(' not in home_src, 'HomeView must not allocate offscreen saveLayer for shelf bottom fade'
+shelf_block = home_src[home_src.index('int shelfClip = canvas.save();'):home_src.index('canvas.restoreToCount(shelfClip);')]
+assert 'saveLayer' not in shelf_block, 'Shelf clipping block must not allocate saveLayer'
 print('PASS home_view_continuous_scroll_wiring')

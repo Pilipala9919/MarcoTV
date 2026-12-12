@@ -13,25 +13,29 @@ public final class HomeShelfScrollChecks {
     }
 
     public static void main(String[] args) {
-        // 1. Clip & bottom fade geometry
-        check("clip_bounds_extended_to_1080_with_60px_fade",
+        // 1. Clip & narrowed 30px bottom fade band [1050, 1080] (per-row Y attenuation, zero saveLayer)
+        check("clip_bounds_extended_to_1080_with_30px_fade_band",
                 HomeShelfScrollPolicy.CLIP_TOP == 285f
                         && HomeShelfScrollPolicy.CLIP_BOTTOM == 1080f
-                        && HomeShelfScrollPolicy.BOTTOM_FADE_HEIGHT == 60f
-                        && HomeShelfScrollPolicy.BOTTOM_FADE_TOP == 1020f);
+                        && HomeShelfScrollPolicy.BOTTOM_FADE_HEIGHT == 30f
+                        && HomeShelfScrollPolicy.BOTTOM_FADE_TOP == 1050f);
 
-        // 2. Default shelfCenterY (card_row_position=75, card_height=180) exposes 40% of next row at 45% opacity, no labels
+        // 2. Default shelfCenterY (card_row_position=75, card_height=180) exposes ~96px of next row at 45% opacity, no labels
         HomeAppearanceCache cache = new HomeAppearanceCache();
         float defaultY = cache.shelfCenterY();
         check("default_shelf_center_preserved", Math.abs(defaultY - 773.75f) < 0.01f);
+        float exposedPx = HomeShelfScrollPolicy.exposedNextRowPx(defaultY, cache.cardHeightPx);
         float exposed = HomeShelfScrollPolicy.exposedNextRowRatio(defaultY, cache.cardHeightPx);
-        check("next_row_exposes_40_percent_at_default", Math.abs(exposed - 0.40f) < 0.01f);
+        check("next_row_exposes_96px_at_default",
+                Math.abs(exposedPx - 96f) < 1.5f
+                        && Math.abs(exposed - (96f / 180f)) < 0.01f);
         check("next_row_opacity_is_45_percent", Math.abs(HomeShelfScrollPolicy.rowOpacity(1f) - 0.45f) < 0.0001f);
         check("next_row_suppresses_tile_labels", HomeShelfScrollPolicy.tileLabelAlphaScale(1f) == 0f
                 && HomeShelfScrollPolicy.tileLabelAlphaScale(0f) == 1f);
 
-        // 3. No hard cutoff at 0.96 rows; continuous distance attenuation
+        // 3. No hard cutoff at 0.96 rows; per-row Y bottom fade leaves active & next preview intact and fades [1050, 1080]
         float pitch = HomeShelfScrollPolicy.rowPitch(defaultY, cache.cardHeightPx);
+        float yAt000 = HomeShelfScrollPolicy.rowCenterY(defaultY, 0.00f, pitch);
         float yAt096 = HomeShelfScrollPolicy.rowCenterY(defaultY, 0.96f, pitch);
         float yAt100 = HomeShelfScrollPolicy.rowCenterY(defaultY, 1.00f, pitch);
         float yAt110 = HomeShelfScrollPolicy.rowCenterY(defaultY, 1.10f, pitch);
@@ -39,8 +43,12 @@ public final class HomeShelfScrollChecks {
                 HomeShelfScrollPolicy.isRowVisible(yAt096, cache.cardHeightPx, 0.96f)
                         && HomeShelfScrollPolicy.isRowVisible(yAt100, cache.cardHeightPx, 1.00f)
                         && HomeShelfScrollPolicy.isRowVisible(yAt110, cache.cardHeightPx, 1.10f));
-        check("next_row_intersects_60px_bottom_fade",
-                HomeShelfScrollPolicy.intersectsBottomFade(yAt100, cache.cardHeightPx));
+        check("per_row_y_bottom_fade_preserves_active_and_next_preview_and_attenuates_1050_to_1080",
+                HomeShelfScrollPolicy.bottomFadeAlpha(yAt000, cache.cardHeightPx) == 1f
+                        && HomeShelfScrollPolicy.bottomFadeAlpha(yAt100, cache.cardHeightPx) == 1f
+                        && Math.abs(HomeShelfScrollPolicy.effectiveRowOpacity(yAt100, cache.cardHeightPx, 1f) - 0.45f) < 0.001f
+                        && Math.abs(HomeShelfScrollPolicy.bottomFadeAlpha(1065f + cache.cardHeightPx * 0.5f, cache.cardHeightPx) - 0.5f) < 0.001f
+                        && HomeShelfScrollPolicy.bottomFadeAlpha(1080f + cache.cardHeightPx * 0.5f, cache.cardHeightPx) == 0f);
 
         boolean smoothOpacity = true;
         float prevOp = HomeShelfScrollPolicy.rowOpacity(-1.2f);

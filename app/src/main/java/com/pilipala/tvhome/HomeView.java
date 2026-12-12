@@ -361,10 +361,6 @@ final class HomeView extends View {
             DesignTokens.TILE_RIM_GRADIENT,new float[]{0,.45f,1},Shader.TileMode.CLAMP);
     private final LinearGradient depthSlabGradient=new LinearGradient(0,0,1,0,
             DesignTokens.TILE_DEPTH_GRADIENT,new float[]{0f,.18f,.50f,.82f,1f},Shader.TileMode.CLAMP);
-    private final Paint bottomFadePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final LinearGradient bottomFadeGradient = new LinearGradient(
-            0f, HomeShelfScrollPolicy.BOTTOM_FADE_TOP, 0f, HomeShelfScrollPolicy.CLIP_BOTTOM,
-            DesignTokens.SHELF_FADE_MASK_GRADIENT, null, Shader.TileMode.CLAMP);
     private final MotionSpring entrance=new MotionSpring(1,15,.001f);
     private final MotionSpring edge=new MotionSpring(0,20,.001f);
     private final MotionSpring headerMenuExpand=new MotionSpring(0,22,.001f);
@@ -620,8 +616,6 @@ final class HomeView extends View {
         // Keep the window GPU renderer, without caching the entire animated screen
         // in an extra hardware layer on memory-constrained television GPUs.
         setLayerType(View.LAYER_TYPE_NONE, null);
-        bottomFadePaint.setShader(bottomFadeGradient);
-        bottomFadePaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_OUT));
         measureHeader();
         loadAppearance();
     }
@@ -1107,36 +1101,13 @@ final class HomeView extends View {
                     chromeAlpha), Paint.Align.LEFT, chromeAlpha);
             else {
                 // Keep the moving shelves inside the content area, clear of the fixed clock,
-                // with continuous distance attenuation, 40% next-row tile preview, and a 60px bottom fade mask.
+                // with continuous distance + per-row Y-coordinate bottom attenuation (zero saveLayer).
                 float centerY = shelfCenterY();
                 float pitch = HomeShelfScrollPolicy.rowPitch(centerY, cardHeight());
                 float edgeAlpha = 1f - edge.value * .35f;
-                boolean needsBottomFade = false;
-                for (int i = 0; i < rows.size(); i++) {
-                    float distance = i - section.value;
-                    float rowH = rowMaxHeight(rows.get(i));
-                    float rowY = HomeShelfScrollPolicy.rowCenterY(centerY, distance, pitch);
-                    if (HomeShelfScrollPolicy.isRowVisible(rowY, rowH, distance)
-                            && HomeShelfScrollPolicy.intersectsBottomFade(rowY, rowH)) {
-                        needsBottomFade = true;
-                        break;
-                    }
-                }
                 int shelfClip = canvas.save();
                 canvas.clipRect(0, HomeShelfScrollPolicy.CLIP_TOP, 1920, HomeShelfScrollPolicy.CLIP_BOTTOM);
-                if (needsBottomFade) {
-                    int upperSave = canvas.save();
-                    canvas.clipRect(0, HomeShelfScrollPolicy.CLIP_TOP, 1920, HomeShelfScrollPolicy.BOTTOM_FADE_TOP);
-                    drawVisibleShelves(canvas, centerY, pitch, contentAlpha * edgeAlpha, true, false);
-                    canvas.restoreToCount(upperSave);
-
-                    int fadeLayer = canvas.saveLayer(0, HomeShelfScrollPolicy.BOTTOM_FADE_TOP, 1920, HomeShelfScrollPolicy.CLIP_BOTTOM, null);
-                    drawVisibleShelves(canvas, centerY, pitch, contentAlpha * edgeAlpha, false, true);
-                    canvas.drawRect(0, HomeShelfScrollPolicy.BOTTOM_FADE_TOP, 1920, HomeShelfScrollPolicy.CLIP_BOTTOM, bottomFadePaint);
-                    canvas.restoreToCount(fadeLayer);
-                } else {
-                    drawVisibleShelves(canvas, centerY, pitch, contentAlpha * edgeAlpha, true, true);
-                }
+                drawVisibleShelves(canvas, centerY, pitch, contentAlpha * edgeAlpha);
                 canvas.restoreToCount(shelfClip);
             }
             if(edge.value>.002f&&previewKey==null)drawEdge(canvas,contentAlpha);
@@ -1681,17 +1652,14 @@ final class HomeView extends View {
         return y>shelfCenterY()-cardHeight()/2-50&&y<shelfCenterY()+cardHeight()/2+60;
     }
 
-    private void drawVisibleShelves(Canvas canvas, float centerY, float pitch, float baseOpacity,
-            boolean includeUpper, boolean includeLower) {
+    private void drawVisibleShelves(Canvas canvas, float centerY, float pitch, float baseOpacity) {
         for (int i = 0; i < rows.size(); i++) {
             float distance = i - section.value;
             Row r = rows.get(i);
             float rowH = rowMaxHeight(r);
             float rowY = HomeShelfScrollPolicy.rowCenterY(centerY, distance, pitch);
             if (!HomeShelfScrollPolicy.isRowVisible(rowY, rowH, distance)) continue;
-            if (!includeUpper && !HomeShelfScrollPolicy.intersectsBottomFade(rowY, rowH)) continue;
-            if (!includeLower && HomeShelfScrollPolicy.visualTop(rowY, rowH, distance) >= HomeShelfScrollPolicy.BOTTOM_FADE_TOP) continue;
-            float opacity = baseOpacity * HomeShelfScrollPolicy.rowOpacity(distance);
+            float opacity = baseOpacity * HomeShelfScrollPolicy.effectiveRowOpacity(rowY, rowH, distance);
             if (opacity <= HomeShelfScrollPolicy.MIN_VISIBLE_OPACITY) continue;
             canvas.save();
             canvas.translate(edge.value * 390, 0);
