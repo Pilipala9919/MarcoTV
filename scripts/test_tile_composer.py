@@ -25,17 +25,52 @@ public class Context {
 }
 ''',
     'android/util/LruCache.java': '''package android.util;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 public class LruCache<K, V> {
-    private final LinkedHashMap<K, V> map = new LinkedHashMap<>();
-    public LruCache(int maxSize) {}
+    private final LinkedHashMap<K, V> map = new LinkedHashMap<>(0, 0.75f, true);
+    private int maxSize;
+    private int size;
+    public LruCache(int maxSize) { this.maxSize = Math.max(1, maxSize); }
     protected int sizeOf(K key, V value) { return 1; }
-    public synchronized void resize(int maxSize) {}
+    protected void entryRemoved(boolean evicted, K key, V oldValue, V newValue) {}
+    public synchronized int size() { return size; }
+    public synchronized int maxSize() { return maxSize; }
+    public synchronized void resize(int maxSize) {
+        this.maxSize = Math.max(1, maxSize);
+        trimToSize(this.maxSize);
+    }
     public synchronized V get(K key) { return map.get(key); }
-    public synchronized V put(K key, V value) { return map.put(key, value); }
-    public synchronized V remove(K key) { return map.remove(key); }
-    public synchronized void evictAll() { map.clear(); }
+    public synchronized V put(K key, V value) {
+        int added = sizeOf(key, value);
+        size += added;
+        V prev = map.put(key, value);
+        if (prev != null) {
+            size -= sizeOf(key, prev);
+            entryRemoved(false, key, prev, value);
+        }
+        trimToSize(maxSize);
+        return prev;
+    }
+    public synchronized V remove(K key) {
+        V prev = map.remove(key);
+        if (prev != null) {
+            size -= sizeOf(key, prev);
+            entryRemoved(false, key, prev, null);
+        }
+        return prev;
+    }
+    public synchronized void evictAll() { trimToSize(-1); }
+    private void trimToSize(int limit) {
+        while (size > limit && !map.isEmpty()) {
+            Iterator<Map.Entry<K, V>> it = map.entrySet().iterator();
+            Map.Entry<K, V> eldest = it.next();
+            it.remove();
+            size -= sizeOf(eldest.getKey(), eldest.getValue());
+            entryRemoved(true, eldest.getKey(), eldest.getValue(), null);
+        }
+    }
     public synchronized Map<K, V> snapshot() { return new LinkedHashMap<>(map); }
 }
 ''',
@@ -53,6 +88,7 @@ public class Bitmap {
     public int getWidth() { return width; }
     public int getHeight() { return height; }
     public int getByteCount() { return width * height * 4; }
+    public int getAllocationByteCount() { return width * height * 4; }
     public boolean isRecycled() { return recycled; }
     public void setHasMipMap(boolean m) { mipMap = m; }
     public boolean hasMipMap() { return mipMap; }

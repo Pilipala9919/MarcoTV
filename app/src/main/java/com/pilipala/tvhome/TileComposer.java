@@ -60,6 +60,21 @@ final class TileComposer {
                 + ":" + (lean ? "lean" : "rich") + ":" + lastUpdateTime + ":" + safeLabel;
     }
 
+    static String cacheKey(String packageName, String label, long lastUpdateTime, int width, int height) {
+        int w = Math.max(1, width);
+        int h = Math.max(1, height);
+        if (w == RICH_WIDTH && h == RICH_HEIGHT) {
+            return cacheKey(packageName, label, lastUpdateTime, false);
+        }
+        if (w == LEAN_WIDTH && h == LEAN_HEIGHT) {
+            return cacheKey(packageName, label, lastUpdateTime, true);
+        }
+        String safePkg = packageName == null ? "" : packageName;
+        String safeLabel = label == null ? "" : label;
+        return "pkg:" + safePkg + ":composed:v" + COMPOSER_VERSION
+                + ":" + w + "x" + h + ":" + lastUpdateTime + ":" + safeLabel;
+    }
+
     /** Renders a Drawable into a square ARGB bitmap safe to pass across worker threads. */
     static Bitmap rasterizeIcon(Drawable icon) {
         if (icon == null) return null;
@@ -96,7 +111,16 @@ final class TileComposer {
     /** Asynchronously composes a 16:9 tile banner and caches it in ArtworkCache memory + disk layers. */
     static void composeAsync(String packageName, String key, Bitmap iconBitmap, String label,
                              boolean lean, Callback callback) {
+        composeAsync(packageName, key, iconBitmap, label,
+                lean ? LEAN_WIDTH : RICH_WIDTH, lean ? LEAN_HEIGHT : RICH_HEIGHT, callback);
+    }
+
+    /** Asynchronously composes a tile banner at an explicit target display size. */
+    static void composeAsync(String packageName, String key, Bitmap iconBitmap, String label,
+                             int width, int height, Callback callback) {
         if (iconBitmap == null || callback == null) return;
+        final int targetW = Math.max(1, width);
+        final int targetH = Math.max(1, height);
         WORKER.execute(() -> {
             Bitmap hit = null;
             try {
@@ -104,7 +128,7 @@ final class TileComposer {
                     hit = ArtworkCache.get(key);
                     if (hit == null) hit = ArtworkCache.getDisk(packageName, key);
                     if (hit == null) {
-                        hit = composeFromIcon(iconBitmap, label, lean);
+                        hit = composeFromIcon(iconBitmap, label, targetW, targetH);
                         if (hit != null) {
                             ArtworkCache.putDisk(packageName, key, hit);
                         }
@@ -123,9 +147,14 @@ final class TileComposer {
 
     /** Synchronously synthesizes a 16:9 banner bitmap from an icon bitmap and app title. */
     static Bitmap composeFromIcon(Bitmap iconBitmap, String label, boolean lean) {
+        return composeFromIcon(iconBitmap, label, lean ? LEAN_WIDTH : RICH_WIDTH, lean ? LEAN_HEIGHT : RICH_HEIGHT);
+    }
+
+    /** Synchronously synthesizes a banner bitmap at the requested display size. */
+    static Bitmap composeFromIcon(Bitmap iconBitmap, String label, int width, int height) {
         if (iconBitmap == null || iconBitmap.isRecycled()) return null;
-        int w = lean ? LEAN_WIDTH : RICH_WIDTH;
-        int h = lean ? LEAN_HEIGHT : RICH_HEIGHT;
+        int w = Math.max(1, width);
+        int h = Math.max(1, height);
         int dominant = extractDominant(iconBitmap);
         int[] grad = TilePalette.gradientColors(dominant);
         int textColor = TilePalette.selectTextColor(grad[0], grad[1]);
@@ -181,7 +210,7 @@ final class TileComposer {
         if (!title.isEmpty()) {
             float textLeft = iconLeft + iconSize + w * 0.044f;
             float textRight = w - w * 0.062f;
-            float maxWidth = Math.max(80f, textRight - textLeft);
+            float maxWidth = Math.max(40f, textRight - textLeft);
             float textSize = DesignTokens.TEXT_TITLE * (h / (float) RICH_HEIGHT);
 
             Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);

@@ -510,6 +510,7 @@ public final class MainActivity extends Activity {
             unregisterReceiver(playbackAccess);
         }
         closeMenus(false);
+        if (drawer != null) drawer.clearLowRamFallback();
         if(recents!=null&&home!=null)recents.close();
         appReads.close();
         wallpaperReads.close();

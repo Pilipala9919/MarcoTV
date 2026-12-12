@@ -20,6 +20,15 @@ final class AllAppsDrawerModel {
     static final int CACHE_BUFFER_ROWS_EACH_SIDE = 1;
     /** Default visible row estimate before initial viewport measurement. */
     static final int DEFAULT_VISIBLE_ROWS = 4;
+    /** Base headroom bytes added to visible tile bytes for the low-memory fallback cache (4 MB). */
+    static final int LOW_MEMORY_CACHE_BASE_BYTES = 4 * 1024 * 1024;
+    /** Low-memory fallback cache may never exceed 1/8 of the app Java heap maxMemory(). */
+    static final int LOW_MEMORY_CACHE_HEAP_DIVISOR = 8;
+    /** Default and maximum low-memory drawer tile width (~300x169 actual TV display size, never 512x288). */
+    static final int LOW_MEMORY_DEFAULT_TILE_WIDTH = 300;
+    static final int LOW_MEMORY_DEFAULT_TILE_HEIGHT = 169;
+    static final int LOW_MEMORY_MIN_TILE_WIDTH = 160;
+    static final int LOW_MEMORY_MAX_TILE_WIDTH = 300;
     /** Upper bound on concurrent artwork load/compose jobs triggered by drawer scrolling. */
     static final int MAX_CONCURRENT_ARTWORK_REQUESTS = 4;
 
@@ -107,14 +116,49 @@ final class AllAppsDrawerModel {
         return Math.max(1, (viewportHeightPx + rowHeightPx - 1) / rowHeightPx);
     }
 
+    /** Number of visible 6-column tile slots intersecting the viewport height. */
+    static int visibleSlotCount(int viewportHeightPx, int rowHeightPx) {
+        return visibleRowCount(viewportHeightPx, rowHeightPx) * COLUMNS;
+    }
+
     /**
-     * Low-memory drawer cache capacity in tile slots: at least one full visible screen plus one
-     * row above and one row below so visible cells never thrash each other out of cache.
+     * Target low-memory drawer tile width: matches actual displayed tile width (defaulting to
+     * 300px before layout) and clamps to [160, 300] so low-memory tiles stay near ~300x169 instead
+     * of 512x288 even on 4K low-RAM boxes.
      */
-    static int lowMemoryTileCacheCapacity(int viewportHeightPx, int rowHeightPx) {
-        int visibleRows = visibleRowCount(viewportHeightPx, rowHeightPx);
-        int totalRows = visibleRows + CACHE_BUFFER_ROWS_EACH_SIDE * 2;
-        return totalRows * COLUMNS;
+    static int lowMemoryTileWidth(int displayedTileWidthPx) {
+        if (displayedTileWidthPx <= 0) return LOW_MEMORY_DEFAULT_TILE_WIDTH;
+        return Math.max(LOW_MEMORY_MIN_TILE_WIDTH, Math.min(LOW_MEMORY_MAX_TILE_WIDTH, displayedTileWidthPx));
+    }
+
+    /** Target low-memory drawer tile height matching 16:9 aspect ratio for {@link #lowMemoryTileWidth(int)}. */
+    static int lowMemoryTileHeight(int displayedTileWidthPx) {
+        return tileHeightForWidth(lowMemoryTileWidth(displayedTileWidthPx));
+    }
+
+    /** Allocation byte count of a single ARGB_8888 tile bitmap (4 bytes per pixel). */
+    static int tileByteSize(int tileWidthPx, int tileHeightPx) {
+        int w = Math.max(1, tileWidthPx);
+        int h = Math.max(1, tileHeightPx);
+        long bytes = (long) w * (long) h * 4L;
+        return (int) Math.min(Integer.MAX_VALUE, Math.max(4L, bytes));
+    }
+
+    /**
+     * Byte cap for the low-memory drawer fallback LruCache:
+     * {@code min(4MB + visibleSlots * singleTileBytes, appHeapMaxMemory / 8)}.
+     */
+    static int lowMemoryFallbackCacheMaxBytes(int viewportHeightPx, int rowHeightPx,
+                                              int tileWidthPx, int tileHeightPx,
+                                              long appHeapMaxMemoryBytes) {
+        int visibleSlots = visibleSlotCount(viewportHeightPx, rowHeightPx);
+        long singleTileBytes = tileByteSize(tileWidthPx, tileHeightPx);
+        long desiredBytes = (long) LOW_MEMORY_CACHE_BASE_BYTES + (long) visibleSlots * singleTileBytes;
+        long heapCapBytes = appHeapMaxMemoryBytes > 0L
+                ? appHeapMaxMemoryBytes / LOW_MEMORY_CACHE_HEAP_DIVISOR
+                : desiredBytes;
+        long capped = Math.min(desiredBytes, heapCapBytes);
+        return (int) Math.max(1L, Math.min(Integer.MAX_VALUE, capped));
     }
 
     /** True iff a grid cell vertical span [cellTopPx, cellBottomPx) intersects [scrollYPx, scrollYPx + viewportHeightPx). */

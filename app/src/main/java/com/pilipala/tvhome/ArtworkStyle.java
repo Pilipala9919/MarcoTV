@@ -14,8 +14,12 @@ final class ArtworkStyle {
     }
 
     static Bitmap card(Drawable icon, boolean lean) {
-        int w = lean ? 512 : 640;
-        int h = lean ? 288 : 360;
+        return card(icon, lean ? 512 : 640, lean ? 288 : 360);
+    }
+
+    static Bitmap card(Drawable icon, int width, int height) {
+        int w = Math.max(1, width);
+        int h = Math.max(1, height);
         Bitmap card = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         card.setHasMipMap(true);
         Canvas canvas = new Canvas(card);

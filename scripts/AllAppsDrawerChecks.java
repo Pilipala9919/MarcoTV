@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.pilipala.tvhome;
 
+import android.graphics.Bitmap;
 import java.util.*;
 
-/** Host-side offline checks for V4 fullscreen 6-column 16:9 All Apps drawer model and contracts. */
+/** Host-side offline checks for V4 fullscreen 6-column 16:9 All Apps drawer model, low-memory byte cache, and eviction sync. */
 public final class AllAppsDrawerChecks {
     private static int passed;
 
@@ -65,17 +66,113 @@ public final class AllAppsDrawerChecks {
                         && AllAppsDrawerModel.downNeighbor(0, 10) == 6
                         && AllAppsDrawerModel.downNeighbor(4, 10) == -1);
 
-        // Low-memory cache budget (by tile slot count): >= 1 full screen + 1 row above + 1 row below
-        int rows1080p = AllAppsDrawerModel.visibleRowCount(900, 230); // ceil(900/230) = 4 visible rows
-        int slots1080p = AllAppsDrawerModel.lowMemoryTileCacheCapacity(900, 230); // (4 + 2) * 6 = 36 tiles
-        int slots720p = AllAppsDrawerModel.lowMemoryTileCacheCapacity(560, 190);  // ceil(560/190)=3 -> (3 + 2) * 6 = 30 tiles
-        int slotsDefault = AllAppsDrawerModel.lowMemoryTileCacheCapacity(0, 0);   // (4 + 2) * 6 = 36 tiles
-        check("low_memory_tile_cache_capacity_covers_screen_plus_prev_and_next_row_by_slots",
-                rows1080p == 4
-                        && slots1080p == (rows1080p + 2) * AllAppsDrawerModel.COLUMNS
-                        && slots1080p == 36
-                        && slots720p == 30
-                        && slotsDefault == (AllAppsDrawerModel.DEFAULT_VISIBLE_ROWS + 2) * AllAppsDrawerModel.COLUMNS);
+        // Low-memory tile sizing: matches actual display size (~300x169), never 512x288 (even on 4K screens)
+        check("low_memory_tile_size_matches_display_size_around_300x169",
+                AllAppsDrawerModel.lowMemoryTileWidth(0) == 300
+                        && AllAppsDrawerModel.lowMemoryTileHeight(0) == 169
+                        && AllAppsDrawerModel.lowMemoryTileWidth(297) == 297
+                        && AllAppsDrawerModel.lowMemoryTileHeight(297) == 167
+                        && AllAppsDrawerModel.lowMemoryTileWidth(274) == 274
+                        && AllAppsDrawerModel.lowMemoryTileHeight(274) == 154
+                        && AllAppsDrawerModel.lowMemoryTileWidth(549) == 300
+                        && AllAppsDrawerModel.lowMemoryTileHeight(549) == 169
+                        && AllAppsDrawerModel.lowMemoryTileWidth(120) == 160
+                        && AllAppsDrawerModel.lowMemoryTileHeight(120) == 90
+                        && AllAppsDrawerModel.tileByteSize(300, 169) == 300 * 169 * 4);
+
+        // Byte cap formula: min(4MB + visibleSlots * singleTileBytes, appHeapMaxMemory / 8)
+        int tileBytes300 = AllAppsDrawerModel.tileByteSize(300, 169); // 202,800 bytes
+        int visibleSlots1080 = AllAppsDrawerModel.visibleSlotCount(900, 230); // 4 * 6 = 24
+        long heap64MB = 64L * 1024 * 1024;
+        long heap128MB = 128L * 1024 * 1024;
+        long heap48MB = 48L * 1024 * 1024;
+        int cap64MB = AllAppsDrawerModel.lowMemoryFallbackCacheMaxBytes(900, 230, 300, 169, heap64MB);
+        int cap128MB = AllAppsDrawerModel.lowMemoryFallbackCacheMaxBytes(900, 230, 300, 169, heap128MB);
+        int cap48MB = AllAppsDrawerModel.lowMemoryFallbackCacheMaxBytes(900, 230, 300, 169, heap48MB);
+        int cap720p64MB = AllAppsDrawerModel.lowMemoryFallbackCacheMaxBytes(560, 190, 183, 103, heap64MB);
+        int expectedFormula1080 = 4 * 1024 * 1024 + visibleSlots1080 * tileBytes300; // 9,061,504
+        int expectedFormula720 = 4 * 1024 * 1024 + (3 * 6) * (183 * 103 * 4); // 5,551,432
+        check("low_memory_cache_cap_equals_min_of_4mb_plus_visible_and_eighth_heap",
+                visibleSlots1080 == 24
+                        && cap64MB == (int) (heap64MB / 8) // min(9.06MB, 8MB) == 8MB
+                        && cap128MB == expectedFormula1080 // min(9.06MB, 16MB) == 9.06MB
+                        && cap48MB == (int) (heap48MB / 8) // min(9.06MB, 6MB) == 6MB
+                        && cap720p64MB == expectedFormula720); // min(5.55MB, 8MB) == 5.55MB
+
+        // Runtime simulation: 1GB RAM + 64MB heap device -> total cache bytes (ArtworkCache + fallback) NEVER exceed cap
+        long ram1GB = 1024L * 1024 * 1024;
+        ArtworkCache.configure(ram1GB, heap64MB, true, null);
+        check("1gb_64mb_heap_disables_artwork_cache_memory_retention",
+                !ArtworkCache.retainsMemory() && ArtworkCache.currentMemoryBytes() == 0);
+
+        DrawerFallbackCache fallback1GB = new DrawerFallbackCache(cap64MB);
+        boolean neverExceeded = true;
+        int peakBytes = 0;
+        // Pump 120 tiles at actual low-memory display size (300x169, ~202KB each = ~24.3MB total) + 20 icons (192x192)
+        for (int i = 0; i < 120; i++) {
+            Bitmap tile = Bitmap.createBitmap(300, 169, Bitmap.Config.ARGB_8888);
+            fallback1GB.put("pkg:com.demo.app" + i + ":composed:v1:300x169:1:App" + i, tile);
+            if (i < 20) {
+                Bitmap icon = Bitmap.createBitmap(192, 192, Bitmap.Config.ARGB_8888);
+                fallback1GB.put("pkg:com.demo.app" + i + ":icon", icon);
+            }
+            int totalBytes = ArtworkCache.currentMemoryBytes() + fallback1GB.currentBytes();
+            if (totalBytes > cap64MB || totalBytes > (int) (heap64MB / 8)) {
+                neverExceeded = false;
+            }
+            if (totalBytes > peakBytes) peakBytes = totalBytes;
+        }
+        // Also test allocating oversized bitmap (> cap) and resizing down to 720p budget
+        Bitmap oversized = Bitmap.createBitmap(2048, 2048, Bitmap.Config.ARGB_8888); // 16MB > 8MB cap
+        fallback1GB.put("pkg:com.demo.huge:banner:300x169", oversized);
+        boolean rejectedOversized = fallback1GB.get("pkg:com.demo.huge:banner:300x169") == null
+                && fallback1GB.currentBytes() <= cap64MB;
+        fallback1GB.resize(cap720p64MB);
+        boolean trimmedOnResize = fallback1GB.currentBytes() <= cap720p64MB
+                && fallback1GB.maxBytes() == cap720p64MB;
+        check("1gb_64mb_heap_total_cache_never_exceeds_byte_cap_and_holds_visible_tiles",
+                neverExceeded
+                        && peakBytes > visibleSlots1080 * tileBytes300
+                        && peakBytes <= cap64MB
+                        && ArtworkCache.currentMemoryBytes() == 0
+                        && rejectedOversized
+                        && trimmedOnResize);
+
+        // ArtworkCache invalidation/clear/remove immediately evicts matching entries from fallback cache
+        fallback1GB.put("pkg:com.demo.evict:composed:v1:300x169:1:Evict", Bitmap.createBitmap(300, 169, Bitmap.Config.ARGB_8888));
+        fallback1GB.put("cover:com.demo.cover:300", Bitmap.createBitmap(300, 169, Bitmap.Config.ARGB_8888));
+        fallback1GB.put("pkg:com.demo.stay:composed:v1:300x169:1:Stay", Bitmap.createBitmap(300, 169, Bitmap.Config.ARGB_8888));
+        ArtworkCache.invalidatePackage("com.demo.evict");
+        ArtworkCache.remove("cover:com.demo.cover");
+        boolean evictedSelective = fallback1GB.get("pkg:com.demo.evict:composed:v1:300x169:1:Evict") == null
+                && fallback1GB.get("cover:com.demo.cover:300") == null
+                && fallback1GB.get("pkg:com.demo.stay:composed:v1:300x169:1:Stay") != null;
+        ArtworkCache.clear();
+        boolean clearedAll = fallback1GB.currentBytes() == 0
+                && fallback1GB.get("pkg:com.demo.stay:composed:v1:300x169:1:Stay") == null;
+        fallback1GB.clear();
+        check("artwork_cache_remove_invalidate_clear_purges_fallback_entries",
+                evictedSelective && clearedAll);
+
+        // When ArtworkCache retains memory (e.g. 2GB lean device with 9MB LRU), fallback cache holds 0 bytes
+        // and never pins bitmaps after ArtworkCache evicts them via LRU
+        long ram2GB = 2L * 1024 * 1024 * 1024;
+        ArtworkCache.configure(ram2GB, heap128MB, false, null);
+        DrawerFallbackCache fallback2GB = new DrawerFallbackCache(cap128MB);
+        String firstKey = "pkg:com.lean.app0:composed:v1:300x169:1:App0";
+        for (int i = 0; i < 65; i++) {
+            // 65 * 202,800B = 13.18MB > 9MB lean ArtworkCache -> forces LRU eviction of early keys
+            fallback2GB.put("pkg:com.lean.app" + i + ":composed:v1:300x169:1:App" + i,
+                    Bitmap.createBitmap(300, 169, Bitmap.Config.ARGB_8888));
+        }
+        check("artwork_cache_evicted_bitmaps_are_never_retained_in_fallback_cache",
+                ArtworkCache.retainsMemory()
+                        && fallback2GB.currentBytes() == 0
+                        && ArtworkCache.get(firstKey) == null
+                        && fallback2GB.get(firstKey) == null
+                        && ArtworkCache.currentMemoryBytes() <= 9 * 1024 * 1024);
+        fallback2GB.clear();
+        ArtworkCache.clear();
 
         // Scroll viewport visibility check: only cells intersecting [scrollY, scrollY + viewportH) request artwork
         check("cell_visibility_filters_offscreen_tiles_during_scrolling",

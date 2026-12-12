@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.concurrent.CopyOnWriteArraySet;
 
 /**
  * Memory-bounded artwork cache plus cacheDir disk layer for synthesized tiles.
@@ -22,6 +23,12 @@ import java.util.Locale;
  * they can be regenerated at any time.
  */
 final class ArtworkCache {
+    interface EvictionListener {
+        void onKeyEvicted(String key);
+        void onPackageInvalidated(String packageName);
+        void onCacheCleared();
+    }
+
     static final String COMPOSED_DISK_FOLDER = "composed-tiles";
     private static final int RICH_BUDGET_MB = 28;
     private static final int LEAN_BUDGET_MB = 9;
@@ -30,21 +37,71 @@ final class ArtworkCache {
     private static boolean retain = true;
     private static volatile File diskDir;
     private static final Object DISK_LOCK = new Object();
+    private static final CopyOnWriteArraySet<EvictionListener> EVICTION_LISTENERS = new CopyOnWriteArraySet<>();
     private static final LruCache<String, Bitmap> ENTRIES = new LruCache<String, Bitmap>(RICH_BUDGET_MB * 1024 * 1024) {
         @Override protected int sizeOf(String key, Bitmap value) {
-            return value.getByteCount();
+            return Math.max(1, value.getAllocationByteCount());
+        }
+
+        @Override protected void entryRemoved(boolean evicted, String key, Bitmap oldValue, Bitmap newValue) {
+            if (evicted && newValue == null && key != null) {
+                notifyKeyEvicted(key);
+            }
         }
     };
 
     private ArtworkCache() { }
 
+    static void addEvictionListener(EvictionListener listener) {
+        if (listener != null) EVICTION_LISTENERS.add(listener);
+    }
+
+    static void removeEvictionListener(EvictionListener listener) {
+        if (listener != null) EVICTION_LISTENERS.remove(listener);
+    }
+
+    private static void notifyKeyEvicted(String key) {
+        for (EvictionListener listener : EVICTION_LISTENERS) {
+            listener.onKeyEvicted(key);
+        }
+    }
+
+    private static void notifyPackageInvalidated(String packageName) {
+        for (EvictionListener listener : EVICTION_LISTENERS) {
+            listener.onPackageInvalidated(packageName);
+        }
+    }
+
+    private static void notifyCacheCleared() {
+        for (EvictionListener listener : EVICTION_LISTENERS) {
+            listener.onCacheCleared();
+        }
+    }
+
     static void configure(Context context) {
-        boolean severe = severeLowMemory(context);
+        long maxHeap = Runtime.getRuntime().maxMemory();
+        long totalMem = 0L;
+        boolean lowRam = false;
+        ActivityManager manager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+        if (manager != null) {
+            lowRam = manager.isLowRamDevice();
+            ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
+            manager.getMemoryInfo(info);
+            totalMem = info.totalMem;
+        }
+        configure(totalMem, maxHeap, lowRam, context.getCacheDir());
+    }
+
+    static void configure(long totalMemBytes, long maxHeapBytes, boolean lowRamDevice, File cacheDir) {
+        boolean severe = isSevereLowMemory(totalMemBytes, maxHeapBytes, lowRamDevice);
+        boolean leanDevice = isLeanMemory(totalMemBytes, maxHeapBytes, lowRamDevice);
         retain = !severe;
-        if (severe) ENTRIES.evictAll();
-        ENTRIES.resize((severe ? 1 : lean(context) ? LEAN_BUDGET_MB : RICH_BUDGET_MB) * 1024 * 1024);
-        File cache = context.getCacheDir();
-        if (cache != null) diskDir = new File(cache, COMPOSED_DISK_FOLDER);
+        if (severe) {
+            ENTRIES.evictAll();
+            notifyCacheCleared();
+        }
+        ENTRIES.resize((severe ? 1 : leanDevice ? LEAN_BUDGET_MB : RICH_BUDGET_MB) * 1024 * 1024);
+        if (cacheDir != null) diskDir = new File(cacheDir, COMPOSED_DISK_FOLDER);
         evaluated = true;
     }
 
@@ -158,6 +215,10 @@ final class ArtworkCache {
         return !evaluated || retain;
     }
 
+    static int currentMemoryBytes() {
+        return ENTRIES.size();
+    }
+
     static Bitmap get(String key) {
         return key == null ? null : ENTRIES.get(key);
     }
@@ -170,16 +231,27 @@ final class ArtworkCache {
 
     static void clear() {
         ENTRIES.evictAll();
+        notifyCacheCleared();
     }
 
     static void remove(String key) {
-        if (key != null) ENTRIES.remove(key);
+        if (key != null) {
+            ENTRIES.remove(key);
+            if (key.startsWith("cover:")) {
+                String prefix = key + ":";
+                for (String existing : ENTRIES.snapshot().keySet()) {
+                    if (existing.startsWith(prefix)) ENTRIES.remove(existing);
+                }
+            }
+            notifyKeyEvicted(key);
+        }
     }
 
     static void invalidatePackage(String packageName) {
         if (packageName == null) return;
         String prefix = "pkg:" + packageName + ":";
         for (String key : ENTRIES.snapshot().keySet()) if (key.startsWith(prefix)) ENTRIES.remove(key);
+        notifyPackageInvalidated(packageName);
         File dir = diskDir;
         if (dir != null && dir.isDirectory()) {
             String filePrefix = "tile-" + sha256Prefix(packageName, 12) + "-";
@@ -191,28 +263,30 @@ final class ArtworkCache {
     }
 
     /** True when memory is so constrained (<=1 GB RAM or <=48 MB heap) that caching decoded bitmaps risks OOM. */
-    private static boolean severeLowMemory(Context context) {
-        long maxHeap = Runtime.getRuntime().maxMemory();
-        if (maxHeap <= 48L * 1024 * 1024) return true;
-        ActivityManager manager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
-        if (manager != null) {
-            ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
-            manager.getMemoryInfo(info);
-            if (info.totalMem > 0 && info.totalMem <= 1024L * 1024 * 1024) return true;
-            if (manager.isLowRamDevice() && maxHeap <= 64L * 1024 * 1024) return true;
-        }
-        return false;
+    static boolean isSevereLowMemory(long totalMemBytes, long maxHeapBytes, boolean lowRamDevice) {
+        if (maxHeapBytes > 0L && maxHeapBytes <= 48L * 1024 * 1024) return true;
+        if (totalMemBytes > 0L && totalMemBytes <= 1024L * 1024 * 1024) return true;
+        return lowRamDevice && maxHeapBytes > 0L && maxHeapBytes <= 64L * 1024 * 1024;
+    }
+
+    /** True when the device should use a reduced artwork cache budget. */
+    static boolean isLeanMemory(long totalMemBytes, long maxHeapBytes, boolean lowRamDevice) {
+        if (lowRamDevice) return true;
+        if (totalMemBytes > 0L && totalMemBytes <= 2L * 1024 * 1024 * 1024) return true;
+        return maxHeapBytes > 0L && maxHeapBytes <= 64L * 1024 * 1024;
     }
 
     /** True when the device should use a reduced artwork cache budget. */
     static boolean lean(Context context) {
+        long totalMem = 0L;
+        boolean lowRam = false;
         ActivityManager manager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
         if (manager != null) {
-            if (manager.isLowRamDevice()) return true;
+            lowRam = manager.isLowRamDevice();
             ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
             manager.getMemoryInfo(info);
-            if (info.totalMem > 0 && info.totalMem <= 2L * 1024 * 1024 * 1024) return true;
+            totalMem = info.totalMem;
         }
-        return Runtime.getRuntime().maxMemory() <= 64L * 1024 * 1024;
+        return isLeanMemory(totalMem, Runtime.getRuntime().maxMemory(), lowRam);
     }
 }

@@ -343,10 +343,18 @@ final class CardStore {
         return new File(context.getFilesDir(), name);
     }
     Bitmap loadImage(String id) {
+        return loadImage(id, 0);
+    }
+    Bitmap loadImage(String id, int maxSideOverride) {
         if (!cover(id).equals("image")) return null;
-        String key = "cover:" + id;
+        String baseKey = "cover:" + id;
+        String key = maxSideOverride > 0 ? (baseKey + ":" + maxSideOverride) : baseKey;
         Bitmap cached = ArtworkCache.get(key);
         if (cached != null) return cached;
+        if (maxSideOverride > 0 && ArtworkCache.retainsMemory()) {
+            Bitmap shared = ArtworkCache.get(baseKey);
+            if (shared != null) return shared;
+        }
         File file = imageFile(id);
         BitmapFactory.Options bounds = new BitmapFactory.Options();
         bounds.inJustDecodeBounds = true;
@@ -359,7 +367,7 @@ final class CardStore {
         // Imported covers are stored as JPEG, so they never carry alpha; RGB_565 halves the cost.
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inSampleSize = 1;
-        int maxSide = ArtworkCache.lean(context) ? 640 : 960;
+        int maxSide = maxSideOverride > 0 ? maxSideOverride : (ArtworkCache.lean(context) ? 640 : 960);
         while (bounds.outWidth / options.inSampleSize > maxSide || bounds.outHeight / options.inSampleSize > maxSide) options.inSampleSize *= 2;
         options.inPreferredConfig = Bitmap.Config.RGB_565;
         Bitmap decoded;
@@ -370,6 +378,16 @@ final class CardStore {
             return null;
         }
         if (decoded == null) return null;
+        if (maxSideOverride > 0 && (decoded.getWidth() > maxSideOverride || decoded.getHeight() > maxSideOverride)) {
+            float fit = (float) maxSideOverride / Math.max(decoded.getWidth(), decoded.getHeight());
+            int scaledW = Math.max(1, Math.round(decoded.getWidth() * fit));
+            int scaledH = Math.max(1, Math.round(decoded.getHeight() * fit));
+            Bitmap scaled = Bitmap.createScaledBitmap(decoded, scaledW, scaledH, true);
+            if (scaled != decoded) {
+                decoded.recycle();
+                decoded = scaled;
+            }
+        }
         decoded.setHasMipMap(true);
         ArtworkCache.put(key, decoded);
         return decoded;
