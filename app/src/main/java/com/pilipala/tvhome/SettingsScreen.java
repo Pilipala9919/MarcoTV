@@ -725,6 +725,8 @@ final class SettingsScreen extends LinearLayout {
             }
             case "performance_tier":
                 return PerformanceTier.settingsSummary(host.preferences, host.performanceAutoPrefs());
+            case "ambient_source":
+                return PhotoSlideshowPolicy.sourceLabel(host.preferences.getInt(PhotoSlideshowPolicy.PREF_AMBIENT_SOURCE, 0));
             case "ambient_sleep":
                 return SettingsNavigator.sleepLabel(host.preferences.getInt("ambient_sleep_minutes", IdleController.DEFAULT_SLEEP_MINUTES));
             case "ambient_preview":
@@ -870,6 +872,16 @@ final class SettingsScreen extends LinearLayout {
                 host.screensaver.resume();
                 refreshCategory(SettingsTaxonomy.GENERAL);
                 updateCategoryBadge();
+                break;
+            }
+            case "ambient_source": {
+                int current = PhotoSlideshowPolicy.clampSource(host.preferences.getInt(PhotoSlideshowPolicy.PREF_AMBIENT_SOURCE, 0));
+                int next = current == PhotoSlideshowPolicy.SOURCE_CURRENT_WALLPAPER
+                        ? PhotoSlideshowPolicy.SOURCE_PHOTO_KEN_BURNS
+                        : PhotoSlideshowPolicy.SOURCE_CURRENT_WALLPAPER;
+                host.preferences.edit().putInt(PhotoSlideshowPolicy.PREF_AMBIENT_SOURCE, next).apply();
+                if (host.home != null) host.home.refreshAppearance();
+                refreshCategory(SettingsTaxonomy.GENERAL);
                 break;
             }
             case "ambient_pure_wallpaper": {

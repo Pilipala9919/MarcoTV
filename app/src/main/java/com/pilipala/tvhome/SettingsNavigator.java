@@ -195,10 +195,12 @@ final class SettingsNavigator {
     void ambientSettings() {
         boolean enabled=host.preferences.getBoolean("ambient_enabled",true);
         boolean pure=host.preferences.getBoolean("ambient_pure_wallpaper",false);
+        int source=PhotoSlideshowPolicy.clampSource(host.preferences.getInt(PhotoSlideshowPolicy.PREF_AMBIENT_SOURCE,0));
         host.showDialog(new TvDialog.Builder(host).setPageId("clock").setTitle("屏保开关")
-                .setMessage("本页修改即时生效；时钟大小、亮度与渐变时长可在 Magic Desktop 调整。\n开启「闲置纯净壁纸模式」后，进入屏保将隐藏时钟并取消压暗，纯净欣赏动态或静态壁纸。")
+                .setMessage("本页修改即时生效；时钟大小、亮度与渐变时长可在 Magic Desktop 调整。\n开启「闲置纯净壁纸模式」后，进入屏保将隐藏时钟并取消压暗；「照片轮播（Ken Burns 推拉）」会轮播「我的壁纸」中的静态图，每张 12 秒缓慢缩放平移。")
                 .setItems(new String[]{
                         "Marco TV 屏保："+(enabled?"已开启":"未开启"),
+                        "屏保来源："+PhotoSlideshowPolicy.sourceLabel(source),
                         "闲置纯净壁纸模式："+(pure?"已开启":"未开启"),
                         "立即预览屏保",
                         "屏保后允许电视休眠："+sleepLabel(host.preferences.getInt("ambient_sleep_minutes",IdleController.DEFAULT_SLEEP_MINUTES))
@@ -211,12 +213,21 @@ final class SettingsNavigator {
                 return;
             }
             if(w==1){
+                int nextSource=source==PhotoSlideshowPolicy.SOURCE_CURRENT_WALLPAPER
+                        ?PhotoSlideshowPolicy.SOURCE_PHOTO_KEN_BURNS
+                        :PhotoSlideshowPolicy.SOURCE_CURRENT_WALLPAPER;
+                host.preferences.edit().putInt(PhotoSlideshowPolicy.PREF_AMBIENT_SOURCE,nextSource).apply();
+                host.home.refreshAppearance();
+                ambientSettings();
+                return;
+            }
+            if(w==2){
                 host.preferences.edit().putBoolean("ambient_pure_wallpaper",!pure).apply();
                 host.home.invalidate();
                 ambientSettings();
                 return;
             }
-            if(w==2){
+            if(w==3){
                 previewAmbient();
                 return;
             }

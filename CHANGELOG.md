@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **照片轮播屏保与必应每日一图（F5）**：
+  - 新增 `PhotoSlideshowPolicy` 与屏保来源选项「照片轮播（Ken Burns 推拉）」（`ambient_source`，纳入 `SettingsCatalog` / `BackupStore` 白名单、`HomeAppearanceCache` 与 `SettingsTaxonomy`）：在桌面闲置屏保（`HomeView` + `WallpaperLayerView`）与系统屏保（`MarcoDreamService`）中轮播「我的壁纸」静态图片，每张 12 秒、缩放严格限定在 `1.0–1.08` 并配合防露边平移与平滑淡入淡出。
+  - 新增 `BingWallpaperPolicy`、`BingWallpaperStore` 并在「我的壁纸」新增「必应每日一图」壁纸源：通过 `network_security_config`（`bing.com` / `bing.net`）与应用侧手动重定向校验强制仅走 HTTPS，按自然日每天最多拉取一次，下载或校验失败时仅清理临时 `.part` 文件并完整保留上一张缓存壁纸；同步更新 `docs/隐私说明.md` 并新增离线测试 `test_photo_bing.py`。
 - **首页文件夹（F4）**：
   - 新增 `FolderModel` 与 `CardMover` 600ms 悬停合并状态机：在长按 → 「移动卡片」状态下，将卡片移至相邻卡片或现有文件夹上停留 600ms 即可自动合并为文件夹（期间显示合并进度环，再按同方向键可跳过换位、反向回退或返回取消）。
   - `HomeView` 为文件夹磁贴绘制 2×2 缩略图网格（超出 4 个显示 `+N` 角标）；新增 `FolderOverlay` 纯 Java 浮层视图，按确认键从原位通过 `UiMotion` 展开浮层网格，支持打开应用、重命名、单卡移出（剩余不足 2 项自动解散）与一键解散，长按文件夹磁贴亦提供对应管理菜单。

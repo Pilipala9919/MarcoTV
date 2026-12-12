@@ -1,0 +1,49 @@
+# Copyright (C) 2026 Pilipala
+# SPDX-License-Identifier: GPL-3.0-only
+"""Offline checks for F5 Ken Burns photo screensaver, HTTPS-only Bing Daily wallpaper, and privacy doc sync."""
+import os
+import subprocess
+from build import ROOT, JDK, ANDROID, executable
+
+folder = ROOT / 'build/photo-bing'
+folder.mkdir(parents=True, exist_ok=True)
+json_jar = ROOT / '.tools/test-libs/json-20240303.jar'
+sources = [
+    ROOT / 'app/src/main/java/com/pilipala/tvhome/PhotoSlideshowPolicy.java',
+    ROOT / 'app/src/main/java/com/pilipala/tvhome/BingWallpaperPolicy.java',
+    ROOT / 'app/src/main/java/com/pilipala/tvhome/SettingsCatalog.java',
+    ROOT / 'app/src/main/java/com/pilipala/tvhome/SettingsTaxonomy.java',
+    ROOT / 'scripts/PhotoAndBingChecks.java',
+]
+cp = os.pathsep.join([str(folder), str(json_jar), str(ANDROID)])
+subprocess.run(
+    [str(executable(JDK / 'bin', 'javac')), '-encoding', 'UTF-8', '-cp', cp, '-d', str(folder),
+     *[str(s) for s in sources]],
+    check=True,
+)
+result = subprocess.run(
+    [str(executable(JDK / 'bin', 'java')), '-cp', cp, 'com.pilipala.tvhome.PhotoAndBingChecks'],
+    check=True, capture_output=True, text=True, timeout=30,
+)
+(folder / 'result.txt').write_text(result.stdout, encoding='utf-8')
+print(result.stdout, end='')
+
+nsc = (ROOT / 'app/src/main/res/xml/network_security_config.xml').read_text(encoding='utf-8')
+assert 'cleartextTrafficPermitted="false"' in nsc, 'network_security_config must block cleartext for trusted domains'
+assert '>bing.com<' in nsc and '>bing.net<' in nsc, 'network_security_config must enforce HTTPS for bing.com and bing.net'
+
+bing_store = (ROOT / 'app/src/main/java/com/pilipala/tvhome/BingWallpaperStore.java').read_text(encoding='utf-8')
+assert 'setInstanceFollowRedirects(false)' in bing_store, 'BingWallpaperStore must validate redirects manually'
+assert 'BingWallpaperPolicy.isAllowedHttpsUrl' in bing_store, 'BingWallpaperStore must enforce HTTPS allowlist'
+assert 'BingWallpaperPolicy.shouldFetchToday' in bing_store, 'BingWallpaperStore must enforce at-most-once-per-day cap'
+assert 'part.delete()' in bing_store, 'BingWallpaperStore must clean only .part on failure and preserve previous image'
+
+privacy = (ROOT / 'docs/隐私说明.md').read_text(encoding='utf-8')
+for token in ['必应每日一图', 'bing.com', 'HTTPS', '每天最多', '保留上一张']:
+    assert token in privacy, f'docs/隐私说明.md missing required Bing disclosure token: {token}'
+
+home_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/HomeView.java').read_text(encoding='utf-8')
+assert 'PhotoSlideshowPolicy.evaluate' in home_src, 'HomeView must drive Ken Burns photo slideshow in idle screensaver'
+dream_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/MarcoDreamService.java').read_text(encoding='utf-8')
+assert 'PhotoSlideshowPolicy.evaluate' in dream_src, 'MarcoDreamService must support Ken Burns photo slideshow'
+print('PASS photo_bing_source_and_privacy_wiring')

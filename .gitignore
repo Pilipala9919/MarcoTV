@@ -130,3 +130,5 @@ CLAUDE.md
 !scripts/test_performance_tier.py
 !scripts/FolderChecks.java
 !scripts/test_folders.py
+!scripts/PhotoAndBingChecks.java
+!scripts/test_photo_bing.py

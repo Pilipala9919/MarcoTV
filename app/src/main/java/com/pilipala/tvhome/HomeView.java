@@ -106,6 +106,14 @@ final class HomeView extends View {
     private final Choreographer.FrameCallback motionFrame = this::advanceMotion;
     private boolean motionScheduled;
     private long lastFrameNanos;
+    private final ArrayList<String> slideshowPhotos = new ArrayList<>();
+    private boolean slideshowRunning;
+    private long slideshowStartMs;
+    private int slideshowLoadedIdx = -1;
+    private int slideshowLoadingIdx = -1;
+    private Bitmap slideshowCurrent;
+    private Bitmap slideshowPrevious;
+    private final Choreographer.FrameCallback slideshowFrame = this::advanceSlideshow;
     private float scale = 1, offsetY;
     private float radius = 70, focusScale = .24f;
     private float labelOpacity;
@@ -136,6 +144,110 @@ final class HomeView extends View {
         float desktopVis = previewKey != null ? (1f - previewRecent) : 1f;
         int dimAlpha = recentsActive ? 0 : Math.round(appearanceCache.dimAlpha(ambient) * desktopVis);
         wallpaperLayer.update(wallpaper, liveVideoReady, posterOverlayAlpha, dimAlpha);
+        if (!slideshowRunning && ambient <= 0.005f) {
+            wallpaperLayer.clearKenBurns();
+        }
+    }
+
+    private void startPhotoSlideshowIfConfigured() {
+        if (!idleMode || appearanceCache.ambientSource != PhotoSlideshowPolicy.SOURCE_PHOTO_KEN_BURNS
+                || !host.foreground || !isAttachedToWindow()) {
+            stopPhotoSlideshow(true);
+            return;
+        }
+        if (slideshowRunning) return;
+        slideshowRunning = true;
+        slideshowStartMs = android.os.SystemClock.uptimeMillis();
+        slideshowLoadedIdx = -1;
+        slideshowLoadingIdx = -1;
+        slideshowPhotos.clear();
+        host.wallpaperReads.execute(() -> {
+            ArrayList<String> uris = new ArrayList<>();
+            if (host.wallpaperLibrary != null) {
+                for (WallpaperLibrary.Entry entry : host.wallpaperLibrary.list()) {
+                    if (!entry.video) {
+                        java.io.File f = host.wallpaperLibrary.mediaFile(entry);
+                        if (f.isFile()) uris.add(android.net.Uri.fromFile(f).toString());
+                    }
+                }
+            }
+            if (uris.isEmpty()) {
+                for (int i = 0; i < WallpaperSource.ASSETS.length; i++) {
+                    uris.add("builtin:" + i);
+                }
+            }
+            host.handler.post(() -> {
+                if (!slideshowRunning || host.isDestroyed()) return;
+                slideshowPhotos.clear();
+                slideshowPhotos.addAll(uris);
+                loadSlideAt(0);
+            });
+        });
+        Choreographer.getInstance().postFrameCallback(slideshowFrame);
+    }
+
+    private void stopPhotoSlideshow(boolean releaseBitmaps) {
+        slideshowRunning = false;
+        Choreographer.getInstance().removeFrameCallback(slideshowFrame);
+        if (wallpaperLayer != null && releaseBitmaps) {
+            wallpaperLayer.clearKenBurns();
+        }
+        if (releaseBitmaps) {
+            if (slideshowCurrent != null && !slideshowCurrent.isRecycled()) slideshowCurrent.recycle();
+            if (slideshowPrevious != null && slideshowPrevious != slideshowCurrent && !slideshowPrevious.isRecycled()) {
+                slideshowPrevious.recycle();
+            }
+            slideshowCurrent = null;
+            slideshowPrevious = null;
+            slideshowLoadedIdx = -1;
+            slideshowLoadingIdx = -1;
+        }
+    }
+
+    private void advanceSlideshow(long frameNanos) {
+        if (!slideshowRunning || !idleMode || !host.foreground || !isAttachedToWindow()
+                || (host.screensaver != null && host.screensaver.sleepReleased)
+                || appearanceCache.ambientSource != PhotoSlideshowPolicy.SOURCE_PHOTO_KEN_BURNS) {
+            stopPhotoSlideshow(true);
+            return;
+        }
+        if (!slideshowPhotos.isEmpty() && wallpaperLayer != null) {
+            long elapsed = android.os.SystemClock.uptimeMillis() - slideshowStartMs;
+            PhotoSlideshowPolicy.Frame f = PhotoSlideshowPolicy.evaluate(elapsed, slideshowPhotos.size());
+            loadSlideAt(f.currentIndex);
+            if (slideshowCurrent != null && !slideshowCurrent.isRecycled()) {
+                wallpaperLayer.setKenBurnsFrame(slideshowCurrent, slideshowPrevious, f.crossfadeAlpha,
+                        f.scale, f.panXFraction, f.panYFraction, ambientProgress);
+            }
+        }
+        Choreographer.getInstance().postFrameCallback(slideshowFrame);
+    }
+
+    private void loadSlideAt(int index) {
+        if (index < 0 || index >= slideshowPhotos.size()) return;
+        if (index == slideshowLoadedIdx || index == slideshowLoadingIdx) return;
+        slideshowLoadingIdx = index;
+        final String spec = slideshowPhotos.get(index);
+        host.wallpaperReads.execute(() -> {
+            Bitmap decoded = spec.startsWith("builtin:")
+                    ? WallpaperSource.load(host, "", Integer.parseInt(spec.substring(8)))
+                    : WallpaperSource.load(host, spec, 0);
+            host.handler.post(() -> {
+                if (!slideshowRunning || host.isDestroyed()) {
+                    if (decoded != null && !decoded.isRecycled()) decoded.recycle();
+                    return;
+                }
+                if (slideshowLoadingIdx == index) slideshowLoadingIdx = -1;
+                if (decoded != null) {
+                    if (slideshowPrevious != null && slideshowPrevious != slideshowCurrent && !slideshowPrevious.isRecycled()) {
+                        slideshowPrevious.recycle();
+                    }
+                    slideshowPrevious = slideshowCurrent;
+                    slideshowCurrent = decoded;
+                    slideshowLoadedIdx = index;
+                }
+            });
+        });
     }
     private final Paint surfacePaint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.DITHER_FLAG);
     private final Paint shadowPaint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG|Paint.DITHER_FLAG);
@@ -510,7 +622,9 @@ final class HomeView extends View {
 
     void setIdle(boolean value) {
         if (value == idleMode && ((fade != null && fade.isRunning()) || ambientProgress == (value ? 1 : 0))) {
-            if (!value) host.armIdle();
+            if (value) startPhotoSlideshowIfConfigured();
+        else stopPhotoSlideshow(true);
+        if (!value) host.armIdle();
             return;
         }
         idleMode = value;
@@ -530,6 +644,8 @@ final class HomeView extends View {
             invalidate();
         });
         fade.start();
+        if (value) startPhotoSlideshowIfConfigured();
+        else stopPhotoSlideshow(true);
         if (!value) host.armIdle();
     }
 
@@ -648,6 +764,7 @@ final class HomeView extends View {
     }
 
     void stopMotion() {
+        stopPhotoSlideshow(true);
         focusParallax.reset();
         cancelLaunchTransition();
         for(Row r:rows)for(Tile t:r.tiles)t.press.snap(0);

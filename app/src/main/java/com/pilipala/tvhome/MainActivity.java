@@ -125,6 +125,7 @@ public final class MainActivity extends Activity {
                 }
             };
     WallpaperLibrary wallpaperLibrary;
+    BingWallpaperStore bingWallpapers;
     boolean foreground;
     final HomeSetup.ArrivalGate arrivalGate = new HomeSetup.ArrivalGate();
     private boolean isPanelWindowFocused() {
@@ -244,6 +245,7 @@ public final class MainActivity extends Activity {
         if (state != null) cover.pendingId = state.getString("pending_cover");
         fullscreen();
         wallpaperLibrary = new WallpaperLibrary(this);
+        bingWallpapers = new BingWallpaperStore(this);
         detectedPerformanceTier = PerformanceTier.readCachedOrImmediateFallback(this);
         if (PerformanceTier.shouldRunFirstLaunchDetection(performanceAutoPrefs())) {
             loader.execute(() -> {
@@ -387,6 +389,7 @@ public final class MainActivity extends Activity {
             if(home!=null)home.setWeather(weather.current());
             weather.refresh(false);
         }
+        maybeRefreshBingWallpaper();
         if(defaultHome!=null)defaultHome.resumed();
         FeedbackPanel.maybeOffer(this);
         schedulePendingAutoLaunch();
@@ -549,6 +552,18 @@ public final class MainActivity extends Activity {
 
     void loadWallpaper() {
         wallpapers.load();
+    }
+
+    void maybeRefreshBingWallpaper() {
+        if (bingWallpapers == null || preferences == null) return;
+        if (!BingWallpaperPolicy.UNIFIED_ID.equals(preferences.getString("wallpaper_id", ""))) return;
+        if (!bingWallpapers.canFetchToday()) return;
+        loader.execute(() -> {
+            BingWallpaperStore.RefreshResult res = bingWallpapers.refreshIfDue(MainActivity.this);
+            if (res.updated && !isDestroyed()) {
+                handler.post(MainActivity.this::loadWallpaper);
+            }
+        });
     }
 
     int wallpaperGeneration() {

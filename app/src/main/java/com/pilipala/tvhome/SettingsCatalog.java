@@ -41,6 +41,7 @@ final class SettingsCatalog {
         specs.put("ambient_clock_brightness",new int[]{40,100,100});
         specs.put("ambient_dim",new int[]{0,100,72});
         specs.put("ambient_transition",new int[]{1,30,3});
+        specs.put("ambient_source",new int[]{0,1,0});
         specs.put("ambient_sleep_minutes",new int[]{0,240,60});
         specs.put("wallpaper_dim",new int[]{0,100,10});
         specs.put("wallpaper_builtin",new int[]{0,3,0});

@@ -68,6 +68,7 @@ final class WallpaperCenterDialog {
         static final int KIND_IMPORTED = 0;
         static final int KIND_BUILTIN = 1;
         static final int KIND_ONLINE = 2;
+        static final int KIND_BING = 3;
 
         final int kind;
         final String unifiedId;
@@ -79,6 +80,27 @@ final class WallpaperCenterDialog {
         final WallpaperLibrary.Entry imported;
         final int builtinIndex;
         final OnlineWallpaperStore.Item online;
+
+        static CardEntry bingDaily(BingWallpaperStore store) {
+            String day = store == null ? "" : store.cachedDay();
+            String sub = (store != null && store.hasCachedImage())
+                    ? (store.cachedTitle() + (day.isEmpty() ? "" : " · " + day))
+                    : "仅 HTTPS · 每天最多更新一次";
+            return new CardEntry(KIND_BING, BingWallpaperPolicy.UNIFIED_ID, BingWallpaperPolicy.DISPLAY_TITLE, sub);
+        }
+
+        private CardEntry(int kind, String unifiedId, String title, String subtitle) {
+            this.kind = kind;
+            this.unifiedId = unifiedId;
+            this.title = title;
+            this.subtitle = subtitle;
+            this.video = false;
+            this.ultraHd = false;
+            this.durationSec = 0;
+            this.imported = null;
+            this.builtinIndex = -1;
+            this.online = null;
+        }
 
         CardEntry(WallpaperLibrary.Entry imported) {
             this.kind = KIND_IMPORTED;
@@ -343,6 +365,7 @@ final class WallpaperCenterDialog {
         if (closed.get()) return;
         dismissSideBubble(false);
         entries.clear();
+        entries.add(CardEntry.bingDaily(host.bingWallpapers));
         List<WallpaperLibrary.Entry> imported = host.wallpaperLibrary.list();
         for (WallpaperLibrary.Entry e : imported) entries.add(new CardEntry(e));
         Set<String> seenOnline = new HashSet<>();
@@ -535,7 +558,9 @@ final class WallpaperCenterDialog {
 
     private void updateFooterHint(CardEntry entry) {
         if (entry == null) return;
-        if (entry.kind == CardEntry.KIND_IMPORTED) {
+        if (entry.kind == CardEntry.KIND_BING) {
+            footerHint.setText("必应每日一图：仅通过 HTTPS 拉取，每天最多一次；网络失败时自动保留上一张壁纸");
+        } else if (entry.kind == CardEntry.KIND_IMPORTED) {
             footerHint.setText("确定立即应用  ·  菜单键弹出操作气泡（应用 / 重命名 / 删除）  ·  上键扫码导入");
         } else if (entry.kind == CardEntry.KIND_ONLINE && downloadProgress.containsKey(entry.online.id)) {
             int pct = downloadProgress.get(entry.online.id);
@@ -605,6 +630,8 @@ final class WallpaperCenterDialog {
                 File f = host.wallpaperLibrary.thumbFile(ui.entry.imported);
                 if (!f.isFile()) f = host.wallpaperLibrary.posterFile(ui.entry.imported);
                 bmp = WallpaperLibrary.loadFileThumb(f);
+            } else if (ui.entry.kind == CardEntry.KIND_BING) {
+                bmp = host.bingWallpapers != null ? host.bingWallpapers.loadThumb() : null;
             } else if (ui.entry.kind == CardEntry.KIND_ONLINE) {
                 bmp = onlineStore.loadPreviewBitmap(ui.entry.online, closed);
             }
@@ -626,7 +653,9 @@ final class WallpaperCenterDialog {
                 } else {
                     for (CardUi current : cards) {
                         if (key.equals(current.entry.unifiedId)) {
-                            current.placeholder.setText(current.entry.video ? "▶ 动态壁纸" : "暂无缩略图");
+                            current.placeholder.setText(current.entry.kind == CardEntry.KIND_BING
+                                    ? "必应每日一图 · HTTPS"
+                                    : (current.entry.video ? "▶ 动态壁纸" : "暂无缩略图"));
                         }
                     }
                 }
@@ -636,6 +665,10 @@ final class WallpaperCenterDialog {
 
     /** Click action: strictly decouples local apply from background download. */
     private void onCardSelect(CardEntry entry) {
+        if (entry.kind == CardEntry.KIND_BING) {
+            applyWallpaperEntry(entry);
+            return;
+        }
         if (entry.kind == CardEntry.KIND_BUILTIN || entry.kind == CardEntry.KIND_IMPORTED) {
             applyWallpaperEntry(entry);
             return;
@@ -655,6 +688,34 @@ final class WallpaperCenterDialog {
 
     /** Immediately applies any local/already-downloaded wallpaper without blocking on active downloads. */
     private void applyWallpaperEntry(CardEntry entry) {
+        if (entry.kind == CardEntry.KIND_BING) {
+            BingWallpaperStore store = host.bingWallpapers;
+            if (store == null) return;
+            boolean hadCached = store.selectAsActive(host);
+            refreshAllBadges();
+            if (!store.canFetchToday()) {
+                host.toast(hadCached ? "已启用必应每日一图（今日已更新）" : "已设为必应每日一图（今日已达 1 次上限，保留当前壁纸）");
+                return;
+            }
+            host.toast("已设为必应每日一图，正在通过 HTTPS 检查今日壁纸…");
+            applyExecutor.execute(() -> {
+                BingWallpaperStore.RefreshResult res = store.refreshIfDue(host);
+                host.handler.post(() -> {
+                    if (host.isDestroyed()) return;
+                    if (res.updated) {
+                        host.loadWallpaper();
+                        Bitmap prev = thumbCache.remove(BingWallpaperPolicy.UNIFIED_ID);
+                        if (prev != null && !prev.isRecycled()) prev.recycle();
+                        if (!closed.get()) reloadGrid();
+                        host.toast("必应每日一图已更新：" + res.title);
+                    } else if (!res.skippedDailyLimit) {
+                        if (!closed.get()) refreshAllBadges();
+                        host.toast("今日必应壁纸获取失败，已保留上一张壁纸");
+                    }
+                });
+            });
+            return;
+        }
         if (entry.kind == CardEntry.KIND_BUILTIN) {
             WallpaperLibrary.applyBuiltin(host, entry.builtinIndex);
             refreshAllBadges();
@@ -927,6 +988,14 @@ final class WallpaperCenterDialog {
             actions.add(new BubbleAction("删除此壁纸", "", true, false, () -> {
                 dismissSideBubble(false);
                 confirmDelete(entry.imported);
+            }));
+        } else if (entry.kind == CardEntry.KIND_BING) {
+            statusLine = (host.bingWallpapers != null && host.bingWallpapers.hasCachedImage())
+                    ? "仅 HTTPS · 每天最多 1 次"
+                    : "尚未缓存 · 仅 HTTPS";
+            actions.add(new BubbleAction("启用必应每日一图", "", false, false, () -> {
+                dismissSideBubble(true);
+                applyWallpaperEntry(entry);
             }));
         } else {
             statusLine = "内置静态壁纸";

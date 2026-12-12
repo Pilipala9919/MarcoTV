@@ -18,7 +18,7 @@ final class HomeAppearanceCache {
     private static final String[] INT_KEYS = {
             "card_radius", "focus_scale", "label_opacity", "label_mode", "card_surface",
             "motion_duration", "focus_damping_mode", "performance_tier_override", "card_width", "card_height", "card_depth", "card_row_position",
-            "wallpaper_dim", "ambient_dim", "ambient_transition",
+            "wallpaper_dim", "ambient_dim", "ambient_transition", "ambient_source",
             "clock_size", "ambient_clock_size", "ambient_clock_brightness",
             "clock_style", "clock_tilt", "clock_color_mode", "clock_hue", "clock_lightness",
             "clock_shadow", "weather_precip_mode", "weather_size"
@@ -45,6 +45,7 @@ final class HomeAppearanceCache {
     boolean ambientPureWallpaper = false;
     boolean launchTransitionEnabled = true;
     int ambientTransitionSeconds = 3;
+    int ambientSource = 0;
     int performanceAutoTier = 0;
     int performanceTierOverride = 0;
     int effectivePerformanceTier = 0;
@@ -104,6 +105,7 @@ final class HomeAppearanceCache {
         ambientPureWallpaper = readBool(appearance, "ambient_pure_wallpaper", false);
         launchTransitionEnabled = readBool(appearance, "launch_transition_enabled", true);
         ambientTransitionSeconds = Math.max(1, Math.min(30, appearance.getInt("ambient_transition", 3)));
+        ambientSource = appearance.getInt("ambient_source", 0) == 1 ? 1 : 0;
         performanceTierOverride = Math.max(0, Math.min(3, appearance.getInt("performance_tier_override", 0)));
         effectivePerformanceTier = performanceTierOverride >= 1
                 ? performanceTierOverride - 1

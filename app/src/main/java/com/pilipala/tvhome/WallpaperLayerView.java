@@ -52,6 +52,13 @@ final class WallpaperLayerView extends View {
     private final RectF rect = new RectF();
     private final LayerState state = new LayerState();
     private Bitmap wallpaper;
+    private Bitmap kenBurnsCurrent;
+    private Bitmap kenBurnsPrevious;
+    private float kenBurnsCrossfade = 1f;
+    private float kenBurnsScale = 1f;
+    private float kenBurnsPanX;
+    private float kenBurnsPanY;
+    private float kenBurnsVisibility;
 
     WallpaperLayerView(Context context) {
         super(context);
@@ -69,6 +76,50 @@ final class WallpaperLayerView extends View {
         if (state.update(identity, liveVideoReady, posterOverlayAlpha, dimAlpha) || bitmapChanged) {
             invalidate();
         }
+    }
+
+    void setKenBurnsFrame(Bitmap current, Bitmap previous, float crossfadeAlpha,
+                          float scale, float panXFraction, float panYFraction, float visibility) {
+        kenBurnsCurrent = current;
+        kenBurnsPrevious = previous;
+        kenBurnsCrossfade = Math.max(0f, Math.min(1f, crossfadeAlpha));
+        kenBurnsScale = Math.max(1.0f, Math.min(1.08f, scale));
+        kenBurnsPanX = panXFraction;
+        kenBurnsPanY = panYFraction;
+        kenBurnsVisibility = Math.max(0f, Math.min(1f, visibility));
+        invalidate();
+    }
+
+    void clearKenBurns() {
+        boolean had = kenBurnsVisibility > 0f || kenBurnsCurrent != null || kenBurnsPrevious != null;
+        kenBurnsCurrent = null;
+        kenBurnsPrevious = null;
+        kenBurnsCrossfade = 1f;
+        kenBurnsScale = 1f;
+        kenBurnsPanX = 0f;
+        kenBurnsPanY = 0f;
+        kenBurnsVisibility = 0f;
+        if (had) invalidate();
+    }
+
+    private void drawKenBurnsBitmap(Canvas canvas, Bitmap bmp, int width, int height,
+                                    float scale, float panXFrac, float panYFrac, int alpha) {
+        if (bmp == null || bmp.isRecycled() || alpha <= 0) return;
+        float baseFactor = Math.max(width / (float) bmp.getWidth(), height / (float) bmp.getHeight());
+        float factor = baseFactor * scale;
+        float w = bmp.getWidth() * factor;
+        float h = bmp.getHeight() * factor;
+        float maxDx = Math.max(0f, (w - width) * 0.5f);
+        float maxDy = Math.max(0f, (h - height) * 0.5f);
+        float dx = Math.max(-maxDx, Math.min(maxDx, width * panXFrac));
+        float dy = Math.max(-maxDy, Math.min(maxDy, height * panYFrac));
+        rect.set((width - w) * 0.5f + dx, (height - h) * 0.5f + dy,
+                (width + w) * 0.5f + dx, (height + h) * 0.5f + dy);
+        paint.setShader(null);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setAlpha(alpha);
+        canvas.drawBitmap(bmp, null, rect, paint);
+        paint.setAlpha(255);
     }
 
     @Override protected void onDraw(Canvas canvas) {
@@ -97,6 +148,17 @@ final class WallpaperLayerView extends View {
                 paint.setStyle(Paint.Style.FILL);
                 paint.setColor(Color.argb(posterAlpha, 0, 0, 0));
                 canvas.drawRect(0, 0, width, height, paint);
+            }
+        }
+
+        if (kenBurnsVisibility > 0.005f && kenBurnsCurrent != null && !kenBurnsCurrent.isRecycled()) {
+            int visAlpha = Math.round(255f * kenBurnsVisibility);
+            if (kenBurnsPrevious != null && !kenBurnsPrevious.isRecycled() && kenBurnsCrossfade < 0.995f) {
+                drawKenBurnsBitmap(canvas, kenBurnsPrevious, width, height, 1.04f, 0f, 0f, visAlpha);
+                int curAlpha = Math.round(visAlpha * kenBurnsCrossfade);
+                drawKenBurnsBitmap(canvas, kenBurnsCurrent, width, height, kenBurnsScale, kenBurnsPanX, kenBurnsPanY, curAlpha);
+            } else {
+                drawKenBurnsBitmap(canvas, kenBurnsCurrent, width, height, kenBurnsScale, kenBurnsPanX, kenBurnsPanY, visAlpha);
             }
         }
 
