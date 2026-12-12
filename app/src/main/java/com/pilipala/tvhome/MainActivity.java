@@ -106,6 +106,7 @@ public final class MainActivity extends Activity {
     private boolean liveWallpaperLoggedOnce;
     private AutoLaunchPolicy.Trigger pendingAutoLaunchTrigger = AutoLaunchPolicy.Trigger.NONE;
     private Runnable pendingAutoLaunchTask;
+    private boolean desktopSessionActive;
     private final StabilityGuards.FirstFrameGuard firstFrameGuard = new StabilityGuards.FirstFrameGuard();
     private Runnable firstFrameWatchdog;
     final Handler handler = new Handler(Looper.getMainLooper());
@@ -187,6 +188,7 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         normalizeViewportMetrics();
         arrivalGate.onCreateIntent(getIntent(), getIntent().getBooleanExtra("recent_apps", false), state != null);
+        boolean createExplicitHomeReturn = isExplicitHomeKeyReturn(getIntent());
         captureHomeReturnTrace(getIntent(), "on_create");
         SystemIntegration.clearStandbyWakeReturn(this);
         HomeSetup.markCompatResetIfInterrupted(this);
@@ -284,7 +286,7 @@ public final class MainActivity extends Activity {
         receiverRegistered = true;
         if(getIntent().hasCategory(Intent.CATEGORY_HOME)&&recents.enabled())homePressTracker.press(SystemClock.elapsedRealtime(),preferences.getInt("recent_double_ms",
                 400));
-        stageAutoLaunchTrigger(getIntent());
+        stageAutoLaunchTrigger(getIntent(), false, createExplicitHomeReturn);
         if(getIntent().getBooleanExtra("recent_apps",false))handler.post(recents::show);
         SharedPreferences onboardingPrefs=getSharedPreferences("onboarding",0);
         boolean recentLaunch=getIntent().getBooleanExtra("recent_apps",false);
@@ -449,6 +451,7 @@ public final class MainActivity extends Activity {
         if(updates!=null)updates.pause();
         if(network!=null)network.pause();
         foreground = false;
+        desktopSessionActive = true;
         cancelFirstFrameWatchdog();
         cancelPendingAutoLaunch();
         arrivalGate.onPause();
@@ -523,8 +526,9 @@ public final class MainActivity extends Activity {
                 preferences.getInt("recent_double_ms",400));
         else if(!intent.hasCategory(Intent.CATEGORY_HOME))homePressTracker.reset();
         arrivalGate.onNewIntent(intent, recent);
+        boolean newIntentExplicitHomeReturn = isExplicitHomeKeyReturn(intent);
         captureHomeReturnTrace(intent, "new_intent");
-        stageAutoLaunchTrigger(intent);
+        stageAutoLaunchTrigger(intent, true, newIntentExplicitHomeReturn);
         recents.close();
         if(folderOverlay!=null)folderOverlay.closeImmediate();
         if(controlCenter!=null)controlCenter.closeImmediate();
@@ -644,25 +648,37 @@ public final class MainActivity extends Activity {
         return getSharedPreferences("auto_launch_state", MODE_PRIVATE);
     }
 
-    private void stageAutoLaunchTrigger(Intent intent) {
+    private static boolean isExplicitHomeKeyReturn(Intent intent) {
+        if (intent == null) return false;
+        if (intent.getBooleanExtra("home_press_handled", false)) return true;
+        String source = intent.getStringExtra("home_return_source");
+        return source != null && !source.isEmpty() && !"native_home".equals(source);
+    }
+
+    private void stageAutoLaunchTrigger(Intent intent, boolean fromNewIntent, boolean explicitHomeReturn) {
         if (intent == null) return;
         if (intent.getBooleanExtra("recent_apps", false) || intent.getBooleanExtra("ambient", false)) {
             cancelPendingAutoLaunch();
             return;
         }
+        long elapsed = SystemClock.elapsedRealtime();
+        String bootRound = HomeSetup.currentBootRoundKey(this);
         if (intent.getBooleanExtra(AutoLaunchPolicy.EXTRA_BOOT_LAUNCH, false)) {
             intent.removeExtra(AutoLaunchPolicy.EXTRA_BOOT_LAUNCH);
-            AutoLaunchPolicy.markBootConsumed(autoLaunchStatePrefs(), HomeSetup.currentBootRoundKey(this));
-            pendingAutoLaunchTrigger = AutoLaunchPolicy.Trigger.BOOT;
+            if (AutoLaunchPolicy.consumeBootLaunchExtra(autoLaunchStatePrefs(), bootRound, elapsed)) {
+                pendingAutoLaunchTrigger = AutoLaunchPolicy.Trigger.BOOT;
+            }
             return;
         }
         if (intent.getBooleanExtra(AutoLaunchPolicy.EXTRA_WAKE_LAUNCH, false)) {
             pendingAutoLaunchTrigger = AutoLaunchPolicy.Trigger.WAKE;
             return;
         }
-        if (Intent.ACTION_MAIN.equals(intent.getAction()) && intent.hasCategory(Intent.CATEGORY_HOME)
-                && AutoLaunchPolicy.consumePendingBoot(autoLaunchStatePrefs(), HomeSetup.currentBootRoundKey(this))) {
-            pendingAutoLaunchTrigger = AutoLaunchPolicy.Trigger.BOOT;
+        if (Intent.ACTION_MAIN.equals(intent.getAction()) && intent.hasCategory(Intent.CATEGORY_HOME)) {
+            boolean ordinaryHome = fromNewIntent || explicitHomeReturn || desktopSessionActive;
+            if (AutoLaunchPolicy.consumePendingBoot(autoLaunchStatePrefs(), bootRound, elapsed, ordinaryHome)) {
+                pendingAutoLaunchTrigger = AutoLaunchPolicy.Trigger.BOOT;
+            }
         }
     }
 

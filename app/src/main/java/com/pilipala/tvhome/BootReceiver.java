@@ -35,7 +35,8 @@ public final class BootReceiver extends BroadcastReceiver {
                     && AutoLaunchPolicy.hasTarget(context.getSharedPreferences("home", Context.MODE_PRIVATE))) {
                 AutoLaunchPolicy.markBootPending(
                         context.getSharedPreferences("auto_launch_state", Context.MODE_PRIVATE),
-                        HomeSetup.currentBootRoundKey(context));
+                        HomeSetup.currentBootRoundKey(context),
+                        android.os.SystemClock.elapsedRealtime());
             }
         }
         if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) SystemIntegration.refreshHomeService(context);

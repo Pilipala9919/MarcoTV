@@ -22,7 +22,13 @@ final class AutoLaunchPolicy {
     static final int KIND_APP = 0;
     static final int KIND_INPUT = 1;
     static final long DELAY_MS = 1500L;
+    static final long BOOT_PENDING_WINDOW_MS = 120_000L;
     static final int MAX_ID_LENGTH = 500;
+
+    interface TargetChecker {
+        boolean appExists(String targetId);
+        boolean inputExists(String targetId);
+    }
 
     enum Trigger {
         NONE,
@@ -152,17 +158,115 @@ final class AutoLaunchPolicy {
         return true;
     }
 
-    /** Records a boot round so native-HOME boot arrival also triggers auto-launch once per boot. */
-    static void markBootPending(SharedPreferences statePrefs, String bootRoundKey) {
+    static boolean isWithinBootWindow(long elapsedRealtimeMs) {
+        return elapsedRealtimeMs >= 0L && elapsedRealtimeMs <= BOOT_PENDING_WINDOW_MS;
+    }
+
+    static boolean isBackupKey(String key) {
+        return PREF_ID.equals(key) || PREF_LABEL.equals(key) || PREF_KIND.equals(key);
+    }
+
+    /**
+     * Device-specific TV input sources (KIND_INPUT) must never be exported into cross-device backups.
+     * Empty targets are also omitted cleanly.
+     */
+    static boolean shouldExcludeFromBackup(SharedPreferences homePrefs, String key) {
+        if (!isBackupKey(key)) return false;
+        Target current = read(homePrefs);
+        return current.isEmpty() || current.kind == KIND_INPUT;
+    }
+
+    /** Validates a restored auto-launch target exists on this device; clears it if missing. */
+    static boolean sanitizeRestoredTarget(SharedPreferences homePrefs, TargetChecker checker) {
+        if (homePrefs == null) return false;
+        Target current = read(homePrefs);
+        if (current.isEmpty()) {
+            if (homePrefs.contains(PREF_ID) || homePrefs.contains(PREF_LABEL) || homePrefs.contains(PREF_KIND)) {
+                clear(homePrefs);
+                return true;
+            }
+            return false;
+        }
+        boolean exists = false;
+        if (checker != null) {
+            exists = current.kind == KIND_INPUT
+                    ? checker.inputExists(current.id)
+                    : checker.appExists(current.id);
+        }
+        if (!exists) {
+            clear(homePrefs);
+            return true;
+        }
+        return false;
+    }
+
+    static boolean sanitizeRestoredTarget(SharedPreferences homePrefs,
+                                          Set<String> installedPackages,
+                                          Set<String> availableInputIds) {
+        return sanitizeRestoredTarget(homePrefs, new TargetChecker() {
+            @Override public boolean appExists(String targetId) {
+                return installedPackages != null && installedPackages.contains(packageNameOf(targetId));
+            }
+            @Override public boolean inputExists(String targetId) {
+                return availableInputIds != null && availableInputIds.contains(targetId);
+            }
+        });
+    }
+
+    /** Records a boot round only within the 120s post-boot window so native-HOME boot arrival triggers once. */
+    static void markBootPending(SharedPreferences statePrefs, String bootRoundKey, long elapsedRealtimeMs) {
         if (statePrefs == null || bootRoundKey == null || bootRoundKey.isEmpty()) return;
+        if (!isWithinBootWindow(elapsedRealtimeMs)) {
+            if (statePrefs.contains(PREF_PENDING_BOOT_ROUND)) {
+                statePrefs.edit().remove(PREF_PENDING_BOOT_ROUND).apply();
+            }
+            return;
+        }
         String consumed = statePrefs.getString(PREF_CONSUMED_BOOT_ROUND, "");
         if (bootRoundKey.equals(consumed)) return;
         statePrefs.edit().putString(PREF_PENDING_BOOT_ROUND, bootRoundKey).apply();
     }
 
-    /** Consumes a pending boot round at most once per boot. */
-    static boolean consumePendingBoot(SharedPreferences statePrefs, String bootRoundKey) {
+    /**
+     * Checks CONSUMED_BOOT_ROUND before honoring EXTRA_BOOT_LAUNCH so Activity recreate() never
+     * triggers boot auto-launch a second time in the same boot round.
+     */
+    static boolean consumeBootLaunchExtra(SharedPreferences statePrefs, String bootRoundKey, long elapsedRealtimeMs) {
         if (statePrefs == null || bootRoundKey == null || bootRoundKey.isEmpty()) return false;
+        String consumed = statePrefs.getString(PREF_CONSUMED_BOOT_ROUND, "");
+        if (bootRoundKey.equals(consumed)) {
+            if (statePrefs.contains(PREF_PENDING_BOOT_ROUND)) {
+                statePrefs.edit().remove(PREF_PENDING_BOOT_ROUND).apply();
+            }
+            return false;
+        }
+        statePrefs.edit()
+                .remove(PREF_PENDING_BOOT_ROUND)
+                .putString(PREF_CONSUMED_BOOT_ROUND, bootRoundKey)
+                .apply();
+        return isWithinBootWindow(elapsedRealtimeMs);
+    }
+
+    /**
+     * Consumes a pending boot round at most once per boot, strictly within 120s after boot.
+     * Ordinary Home returns never trigger boot auto-launch and clear any lingering pending marker.
+     */
+    static boolean consumePendingBoot(SharedPreferences statePrefs, String bootRoundKey,
+                                      long elapsedRealtimeMs, boolean ordinaryHomeReturn) {
+        if (statePrefs == null || bootRoundKey == null || bootRoundKey.isEmpty()) return false;
+        if (ordinaryHomeReturn) {
+            if (statePrefs.contains(PREF_PENDING_BOOT_ROUND)) {
+                statePrefs.edit().remove(PREF_PENDING_BOOT_ROUND).apply();
+            }
+            return false;
+        }
+        if (!isWithinBootWindow(elapsedRealtimeMs)) {
+            statePrefs.edit()
+                    .remove(PREF_PENDING_BOOT_ROUND)
+                    .putString(PREF_CONSUMED_BOOT_ROUND, bootRoundKey)
+                    .apply();
+            return false;
+        }
         String pending = statePrefs.getString(PREF_PENDING_BOOT_ROUND, "");
         String consumed = statePrefs.getString(PREF_CONSUMED_BOOT_ROUND, "");
         if (!bootRoundKey.equals(pending) || bootRoundKey.equals(consumed)) return false;

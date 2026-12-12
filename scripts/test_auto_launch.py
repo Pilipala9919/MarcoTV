@@ -27,11 +27,17 @@ result = subprocess.run(
 print(result.stdout, end='')
 
 boot_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/BootReceiver.java').read_text(encoding='utf-8')
-assert 'AutoLaunchPolicy.EXTRA_BOOT_LAUNCH' in boot_src and 'AutoLaunchPolicy.markBootPending' in boot_src, \
-    'BootReceiver must tag boot auto-launch round'
+assert 'AutoLaunchPolicy.EXTRA_BOOT_LAUNCH' in boot_src and 'AutoLaunchPolicy.markBootPending' in boot_src \
+    and 'elapsedRealtime()' in boot_src, \
+    'BootReceiver must tag boot auto-launch round with SystemClock.elapsedRealtime()'
 main_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/MainActivity.java').read_text(encoding='utf-8')
 assert 'AutoLaunchPolicy.DELAY_MS' in main_src and 'AutoLaunchPolicy.clearIfPackageUninstalled' in main_src, \
     'MainActivity must delay 1.5s after first frame and auto-clear on uninstall'
+assert 'AutoLaunchPolicy.consumeBootLaunchExtra(' in main_src and 'AutoLaunchPolicy.consumePendingBoot(' in main_src, \
+    'MainActivity must check CONSUMED_BOOT_ROUND before EXTRA_BOOT_LAUNCH and enforce 120s boot pending window'
+backup_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/BackupStore.java').read_text(encoding='utf-8')
+assert 'AutoLaunchPolicy.shouldExcludeFromBackup(' in backup_src and 'AutoLaunchPolicy.sanitizeRestoredTarget(' in backup_src, \
+    'BackupStore must exclude KIND_INPUT auto_launch from backup and validate restored targets'
 nav_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/SettingsNavigator.java').read_text(encoding='utf-8')
 assert 'AutoLaunchPolicy.menuLabel(' in nav_src and 'void autoLaunchSettings()' in nav_src, \
     'SettingsNavigator must expose long-press menu item and settings cancellation page'

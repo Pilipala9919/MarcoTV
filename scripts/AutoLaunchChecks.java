@@ -102,19 +102,90 @@ public final class AutoLaunchChecks {
                         && !AutoLaunchPolicy.shouldLaunch(active, AutoLaunchPolicy.Trigger.BOOT, true, true, false, false, true, false)
                         && !AutoLaunchPolicy.shouldLaunch(active, AutoLaunchPolicy.Trigger.BOOT, true, true, false, false, false, true));
 
-        // 5. One-shot per-boot-round pending/consume semantics
-        AutoLaunchPolicy.markBootPending(statePrefs, "bc:12");
-        check("pending_boot_round_consumed_once",
-                AutoLaunchPolicy.consumePendingBoot(statePrefs, "bc:12")
-                        && !AutoLaunchPolicy.consumePendingBoot(statePrefs, "bc:12"));
-        AutoLaunchPolicy.markBootPending(statePrefs, "bc:12");
-        check("same_boot_round_cannot_rearm_after_consume",
-                !AutoLaunchPolicy.consumePendingBoot(statePrefs, "bc:12"));
-        AutoLaunchPolicy.markBootPending(statePrefs, "bc:13");
-        check("next_boot_round_arms_and_consumes_cleanly",
-                AutoLaunchPolicy.consumePendingBoot(statePrefs, "bc:13"));
+        // 5. One-shot per-boot-round pending/consume semantics with 120s TTL and ordinary-home block
+        check("boot_window_constant_is_120s",
+                AutoLaunchPolicy.BOOT_PENDING_WINDOW_MS == 120_000L
+                        && AutoLaunchPolicy.isWithinBootWindow(0L)
+                        && AutoLaunchPolicy.isWithinBootWindow(120_000L)
+                        && !AutoLaunchPolicy.isWithinBootWindow(120_001L)
+                        && !AutoLaunchPolicy.isWithinBootWindow(-1L));
 
-        // 6. Cancel in settings clears cleanly; backup allowlist & SettingsTaxonomy synced
+        AutoLaunchPolicy.markBootPending(statePrefs, "bc:12", 15_000L);
+        check("pending_boot_round_consumed_once_within_120s",
+                AutoLaunchPolicy.consumePendingBoot(statePrefs, "bc:12", 30_000L, false)
+                        && !AutoLaunchPolicy.consumePendingBoot(statePrefs, "bc:12", 31_000L, false));
+        AutoLaunchPolicy.markBootPending(statePrefs, "bc:12", 32_000L);
+        check("same_boot_round_cannot_rearm_after_consume",
+                !AutoLaunchPolicy.consumePendingBoot(statePrefs, "bc:12", 35_000L, false));
+
+        // Expired boot pending (>120s since boot) is voided and never triggers
+        AutoLaunchPolicy.markBootPending(statePrefs, "bc:13", 10_000L);
+        check("expired_boot_pending_after_120s_is_voided",
+                !AutoLaunchPolicy.consumePendingBoot(statePrefs, "bc:13", 120_001L, false)
+                        && !statePrefs.contains(AutoLaunchPolicy.PREF_PENDING_BOOT_ROUND)
+                        && !AutoLaunchPolicy.consumePendingBoot(statePrefs, "bc:13", 50_000L, false));
+
+        // Ordinary Home return never triggers even within 120s of boot, and clears lingering pending
+        AutoLaunchPolicy.markBootPending(statePrefs, "bc:14", 10_000L);
+        check("ordinary_home_return_never_triggers_auto_launch",
+                !AutoLaunchPolicy.consumePendingBoot(statePrefs, "bc:14", 25_000L, true)
+                        && !statePrefs.contains(AutoLaunchPolicy.PREF_PENDING_BOOT_ROUND));
+
+        // Late BootReceiver broadcast (>120s) never arms pending
+        AutoLaunchPolicy.markBootPending(statePrefs, "bc:15", 130_000L);
+        check("late_boot_receiver_after_120s_does_not_arm_pending",
+                !statePrefs.contains(AutoLaunchPolicy.PREF_PENDING_BOOT_ROUND)
+                        && !AutoLaunchPolicy.consumePendingBoot(statePrefs, "bc:15", 131_000L, false));
+
+        // EXTRA_BOOT_LAUNCH checks CONSUMED_BOOT_ROUND first so Activity recreate() never repeats
+        AutoLaunchPolicy.markBootPending(statePrefs, "bc:16", 8_000L);
+        check("extra_boot_launch_checks_consumed_round_and_prevents_recreate_duplicate",
+                AutoLaunchPolicy.consumeBootLaunchExtra(statePrefs, "bc:16", 12_000L)
+                        && !AutoLaunchPolicy.consumeBootLaunchExtra(statePrefs, "bc:16", 13_000L)
+                        && !AutoLaunchPolicy.consumePendingBoot(statePrefs, "bc:16", 14_000L, false));
+
+        // EXTRA_BOOT_LAUNCH expired (>120s) also refuses and consumes round
+        check("extra_boot_launch_expired_after_120s_rejected",
+                !AutoLaunchPolicy.consumeBootLaunchExtra(statePrefs, "bc:17", 125_000L)
+                        && !AutoLaunchPolicy.consumeBootLaunchExtra(statePrefs, "bc:17", 20_000L));
+
+        // 6. Backup rules: KIND_INPUT excluded from backup; restore validates target existence
+        AutoLaunchPolicy.set(prefs, "com.droidlogic.tvinput/.Hdmi1/HW5", "HDMI 1", AutoLaunchPolicy.KIND_INPUT);
+        check("input_target_excluded_from_backup_export",
+                AutoLaunchPolicy.shouldExcludeFromBackup(prefs, AutoLaunchPolicy.PREF_ID)
+                        && AutoLaunchPolicy.shouldExcludeFromBackup(prefs, AutoLaunchPolicy.PREF_LABEL)
+                        && AutoLaunchPolicy.shouldExcludeFromBackup(prefs, AutoLaunchPolicy.PREF_KIND)
+                        && !AutoLaunchPolicy.shouldExcludeFromBackup(prefs, "card_radius"));
+
+        AutoLaunchPolicy.set(prefs, "com.stay.app", "保留应用", AutoLaunchPolicy.KIND_APP);
+        check("app_target_included_in_backup_export",
+                !AutoLaunchPolicy.shouldExcludeFromBackup(prefs, AutoLaunchPolicy.PREF_ID)
+                        && !AutoLaunchPolicy.shouldExcludeFromBackup(prefs, AutoLaunchPolicy.PREF_LABEL)
+                        && !AutoLaunchPolicy.shouldExcludeFromBackup(prefs, AutoLaunchPolicy.PREF_KIND));
+
+        // Restore validation: missing app cleared, existing app kept, missing input cleared, existing input kept
+        Set<String> availableInputs = new HashSet<>(Collections.singletonList("hdmi/HW1"));
+        AutoLaunchPolicy.set(prefs, "com.missing.app", "不存在", AutoLaunchPolicy.KIND_APP);
+        check("restore_clears_missing_app_target",
+                AutoLaunchPolicy.sanitizeRestoredTarget(prefs, installed, availableInputs)
+                        && !AutoLaunchPolicy.hasTarget(prefs));
+
+        AutoLaunchPolicy.set(prefs, "com.stay.app", "保留应用", AutoLaunchPolicy.KIND_APP);
+        check("restore_keeps_existing_app_target",
+                !AutoLaunchPolicy.sanitizeRestoredTarget(prefs, installed, availableInputs)
+                        && AutoLaunchPolicy.isCurrentTarget(prefs, "com.stay.app"));
+
+        AutoLaunchPolicy.set(prefs, "hdmi/FOREIGN_HW9", "外部信号源", AutoLaunchPolicy.KIND_INPUT);
+        check("restore_clears_missing_input_target",
+                AutoLaunchPolicy.sanitizeRestoredTarget(prefs, installed, availableInputs)
+                        && !AutoLaunchPolicy.hasTarget(prefs));
+
+        AutoLaunchPolicy.set(prefs, "hdmi/HW1", "HDMI 1", AutoLaunchPolicy.KIND_INPUT);
+        check("restore_keeps_existing_input_target",
+                !AutoLaunchPolicy.sanitizeRestoredTarget(prefs, installed, availableInputs)
+                        && AutoLaunchPolicy.isCurrentTarget(prefs, "hdmi/HW1"));
+
+        // 7. Cancel in settings clears cleanly; backup allowlist & SettingsTaxonomy synced
         AutoLaunchPolicy.clear(prefs);
         check("manual_cancel_clears_target", !AutoLaunchPolicy.hasTarget(prefs));
         check("backup_allowlist_and_taxonomy_synced",
