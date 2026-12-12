@@ -8,8 +8,12 @@ import android.view.*;
 import java.text.SimpleDateFormat;
 import java.util.*;
 
-/** A launcher card: an installed application or a TV input. */
+/** A launcher card: an installed application, a TV input, or a home folder. */
 final class Tile {
+    static final int KIND_APP = 0;
+    static final int KIND_INPUT = 1;
+    static final int KIND_FOLDER = 2;
+
     String label, id;
     android.content.Intent intent;
     Bitmap artwork;
@@ -27,7 +31,12 @@ final class Tile {
     int customDepth = -1;
     int customRadius = -1;
     int kind;
-    // 0 installed application, 1 TV input
+    // 0 installed application, 1 TV input, 2 home folder
+    final ArrayList<Tile> folderChildren = new ArrayList<>();
+
+    boolean isFolder() {
+        return kind == KIND_FOLDER;
+    }
 }
 
 /** A horizontal shelf of tiles such as "我的应用" or "输入源". */
@@ -84,6 +93,8 @@ final class HomeView extends View {
     ValueAnimator fade;
     private final RectF rect = new RectF();
     private final RectF iconBounds = new RectF();
+    private final RectF folderCellRect = new RectF();
+    private final Path folderCellClip = new Path();
     private final Path playbackClip = new Path();
     private final Path iconPath = new Path();
     private final Path headerClipPath = new Path();
@@ -458,7 +469,14 @@ final class HomeView extends View {
             host.recents.describe();
             return;
         }
-        if(mover.active())setContentDescription("移动卡片，"+mover.movingRow.tiles.get(mover.movingRow.selected).label+"，左右移动，确定保存，返回取消");
+        if(mover.active()){
+            String movingLabel = mover.movingRow.tiles.get(mover.movingRow.selected).label;
+            if (mover.isHovering() && mover.hoverTargetIndex() >= 0 && mover.hoverTargetIndex() < mover.movingRow.tiles.size()) {
+                setContentDescription("即将与" + mover.movingRow.tiles.get(mover.hoverTargetIndex()).label + "合并为文件夹，停留 0.6 秒确认，再按方向键跳过，返回取消");
+            } else {
+                setContentDescription("移动卡片，" + movingLabel + "，左右移动，停留 0.6 秒合并文件夹，确定保存，返回取消");
+            }
+        }
         else if(edgeOpen)setContentDescription("分类操作栏，"+edgeItems[edgeSelected]);
         else if(row==-2&&host.playback!=null&&host.playback.item!=null) setContentDescription("正在播放，"+host.playback.item.title+"，"+host.playback.item.source);
         else if(row==-1)setContentDescription(headerMenu.describeSelected());
@@ -839,7 +857,12 @@ final class HomeView extends View {
             canvas.restoreToCount(headerSave);
             int topRightActive = alphaColor(brightTopRight ? DesktopContrast.INK_COLOR : Color.WHITE, chromeAlpha);
             wifiIcon(canvas, Math.round(wifiX), 113, row == -1 && headerMenu.selected() == HomeHeaderMenu.SLOT_WIFI ? topRightActive : muted);
-            if (mover.active()) shadowText(canvas, "左右移动  ·  确定放下  ·  返回取消", 960, 960, 26, bold, desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE, Paint.Align.CENTER, 1f);
+            if (mover.active()) {
+                String moveHint = mover.isHovering()
+                        ? "停留 0.6 秒合并为文件夹  ·  再按方向键跳过  ·  确定仅换位  ·  返回取消"
+                        : "左右移动  ·  停留 0.6 秒合并文件夹  ·  确定放下  ·  返回取消";
+                shadowText(canvas, moveHint, 960, 960, 26, bold, desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE, Paint.Align.CENTER, 1f);
+            }
             if(host.playback!=null&&host.playback.item!=null)drawPlayback(canvas,chromeAlpha);
             if (rows.isEmpty()) shadowText(canvas, host.allTiles.isEmpty() ? "正在读取应用…" : "没有可见卡片，按菜单键恢复", 112, 480, DesignTokens.TEXT_HEADLINE, normal, alphaColor(desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE,
                     chromeAlpha), Paint.Align.LEFT, chromeAlpha);
@@ -1400,6 +1423,21 @@ final class HomeView extends View {
     float shelfCenterY(){
         return appearanceCache.shelfCenterY();
     }
+    RectF focusedTileScreenRect() {
+        int vw = getWidth(), vh = getHeight();
+        if (vw <= 0 || vh <= 0 || row < 0 || row >= rows.size()) return null;
+        Row r = rows.get(row);
+        if (r.tiles.isEmpty() || r.selected < 0 || r.selected >= r.tiles.size()) return null;
+        Tile t = r.tiles.get(r.selected);
+        float s = Math.min(vw / 1920f, vh / 1080f);
+        float ox = (vw - 1920f * s) * 0.5f;
+        float oy = (vh - 1080f * s) * 0.5f;
+        float cx = tileCenterX(r, r.selected) - r.scroll.value;
+        float cy = shelfCenterY();
+        float hw = tileWidth(t) * 0.5f;
+        float hh = tileHeight(t) * 0.5f;
+        return new RectF(ox + (cx - hw) * s, oy + (cy - hh) * s, ox + (cx + hw) * s, oy + (cy + hh) * s);
+    }
     boolean inShelfTouchBand(float y){
         return y>shelfCenterY()-cardHeight()/2-50&&y<shelfCenterY()+cardHeight()/2+60;
     }
@@ -1436,9 +1474,17 @@ final class HomeView extends View {
         int shelfInk = desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE;
         shadowText(canvas, r.title, 166, y - rowMaxH/2 - titleLift + 11f, HomeHierarchyPolicy.ROW_TITLE_SIZE, medium, alphaColor(shelfInk, rowTitleOpacity), Paint.Align.LEFT, rowTitleOpacity);
         if(r.tiles.isEmpty())shadowText(canvas,"暂无应用，按左键展开菜单添加",112,y,DesignTokens.TEXT_BODY,normal,alphaColor(desktopBrightShelf?DesignTokens.HOME_EMPTY_DARK:DesignTokens.HOME_EMPTY_LIGHT,opacity*launchOther),Paint.Align.LEFT,opacity*launchOther);
+        boolean rowHovering = mover.isHovering() && mover.movingRow == r;
+        int hoverTargetIdx = rowHovering ? mover.hoverTargetIndex() : -1;
+        int hoverMovingIdx = rowHovering ? mover.movingIndex() : -1;
+        float hoverProg = rowHovering ? mover.hoverProgress() : 0f;
         int raised = -1;
         for (int i = 0; i < r.tiles.size(); i++) {
             if (launchTransition.isTarget(r.tiles.get(i).id)) {
+                raised = i;
+                break;
+            }
+            if (rowHovering && i == hoverMovingIdx) {
                 raised = i;
                 break;
             }
@@ -1446,18 +1492,31 @@ final class HomeView extends View {
         }
         float cursor = SHELF_START_X;
         float raisedX = 0f;
+        float hoverTargetX = 0f;
         for (int i = 0; i < r.tiles.size(); i++) {
             Tile tile = r.tiles.get(i);
             float tw = tileWidth(tile);
             float cx = cursor + tw * 0.5f - r.scroll.value;
             cursor += tw + CARD_GAP;
+            if (i == hoverTargetIdx) hoverTargetX = cx;
             if (i == raised) raisedX = cx;
-            else drawTile(canvas, tile, cx, y, opacity, labelScale);
+            else drawTile(canvas, tile, cx, y, opacity, labelScale, rowHovering && i == hoverTargetIdx, hoverProg);
         }
-        if (raised >= 0) drawTile(canvas, r.tiles.get(raised), raisedX, y, opacity, labelScale);
+        if (raised >= 0) {
+            float drawX = raisedX;
+            if (rowHovering && raised == hoverMovingIdx && hoverTargetIdx >= 0) {
+                drawX = raisedX + (hoverTargetX - raisedX) * (0.48f + 0.16f * hoverProg);
+            }
+            drawTile(canvas, r.tiles.get(raised), drawX, y, opacity, labelScale, false, 0f);
+        }
     }
 
     private void drawTile(Canvas canvas, Tile tile, float x, float shelfY, float opacity, float labelScale) {
+        drawTile(canvas, tile, x, shelfY, opacity, labelScale, false, 0f);
+    }
+
+    private void drawTile(Canvas canvas, Tile tile, float x, float shelfY, float opacity, float labelScale,
+                          boolean isFolderHoverTarget, float hoverProgress) {
         boolean isLaunchTarget = launchTransition.isTarget(tile.id);
         float tileLaunchScale = isLaunchTarget ? launchTransition.selectedScaleMultiplier(tile.id) : 1f;
         opacity *= isLaunchTarget ? launchTransition.selectedAlphaMultiplier(tile.id) : launchTransition.otherContentAlphaMultiplier();
@@ -1468,7 +1527,7 @@ final class HomeView extends View {
         float emphasis = clampedEmphasis(tile);
         float rawEmphasis = Math.max(-0.08f, Math.min(1.15f, tile.emphasis.value));
         float press = Math.max(0, Math.min(1, tile.press.value));
-        float zoom = (1 + focusScale * rawEmphasis) * (1 - .035f * press) * tileLaunchScale;
+        float zoom = (1 + focusScale * rawEmphasis) * (1 - .035f * press) * tileLaunchScale * (isFolderHoverTarget ? (1f + 0.06f * hoverProgress) : 1f);
         float bgPx = appearanceCache.parallaxEnabled ? focusParallax.backgroundOffsetX(emphasis) : 0f;
         float bgPy = appearanceCache.parallaxEnabled ? focusParallax.backgroundOffsetY(emphasis) : 0f;
         float relContentPx = appearanceCache.parallaxEnabled ? focusParallax.relativeContentOffsetX(emphasis) : 0f;
@@ -1522,7 +1581,9 @@ final class HomeView extends View {
         }
         paint.setColor(alphaColor(tile.tint != 0 ? tile.tint : tile.banner ? Color.BLACK : DesignTokens.TILE_FALLBACK_BG, opacity));
         canvas.drawRoundRect(rect, cardRadius, cardRadius, paint);
-        if (tile.artwork != null) {
+        if (tile.isFolder()) {
+            drawFolderTileContent(canvas, tile, cardRadius, contentZoom, opacity, relContentPx, relContentPy);
+        } else if (tile.artwork != null) {
             if (tile.banner) {
                 if (tile.shader == null) tile.shader = new BitmapShader(tile.artwork, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
                 float fit = Math.max(rect.width() / tile.artwork.getWidth(), rect.height() / tile.artwork.getHeight()) * (1f + 0.045f * emphasis);
@@ -1584,6 +1645,27 @@ final class HomeView extends View {
             surfacePaint.setShader(null);
             surfacePaint.setStyle(Paint.Style.FILL);
         }
+        if (isFolderHoverTarget) {
+            paint.setShader(null);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(alphaColor(DesignTokens.FOLDER_HOVER_FILL, opacity));
+            canvas.drawRoundRect(rect, cardRadius, cardRadius, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(4.5f * zoom);
+            paint.setColor(alphaColor(DesignTokens.FOLDER_HOVER_RING, opacity));
+            canvas.drawRoundRect(rect, cardRadius, cardRadius, paint);
+            float ringR = 26f * contentZoom;
+            float ringCx = rect.centerX();
+            float ringCy = rect.centerY();
+            iconBounds.set(ringCx - ringR, ringCy - ringR, ringCx + ringR, ringCy + ringR);
+            paint.setStrokeWidth(5f * contentZoom);
+            paint.setColor(alphaColor(DesignTokens.FOLDER_HOVER_RING_TRACK, opacity));
+            canvas.drawCircle(ringCx, ringCy, ringR, paint);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setColor(alphaColor(DesignTokens.FOLDER_HOVER_RING, opacity));
+            canvas.drawArc(iconBounds, -90f, 360f * clamp01(hoverProgress), false, paint);
+            paint.setStyle(Paint.Style.FILL);
+        }
         if (labelScale > 0.005f && (emphasis > .005f || labelOpacity > 0)) {
             float labelMax = Math.max(120f, baseWidth - 20f);
             if (tile.displayLabel == null || Math.abs(tile.displayLabelWidth - labelMax) > 1f) {
@@ -1593,6 +1675,87 @@ final class HomeView extends View {
             float textAlpha = opacity * labelScale * (labelOpacity + (1 - labelOpacity) * emphasis);
             shadowText(canvas, tile.displayLabel, Math.max(112, x - baseWidth / 2f), shelfY + baseHeight / 2 + thickness * 0.85f + 68 - 4 * emphasis, HomeHierarchyPolicy.FOCUS_TILE_LABEL_SIZE, bold,
                     alphaColor(desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE, textAlpha), Paint.Align.LEFT, textAlpha);
+        }
+    }
+
+    private void drawFolderTileContent(Canvas canvas, Tile folder, float cardRadius, float contentZoom,
+                                       float opacity, float relPx, float relPy) {
+        paint.setShader(null);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(alphaColor(DesignTokens.FOLDER_TILE_BG, opacity));
+        canvas.drawRoundRect(rect, cardRadius, cardRadius, paint);
+
+        float padX = Math.max(10f, rect.width() * 0.065f);
+        float padY = Math.max(8f, rect.height() * 0.085f);
+        float gap = Math.max(6f, Math.min(rect.width(), rect.height()) * 0.055f);
+        float cellW = Math.max(4f, (rect.width() - padX * 2f - gap) * 0.5f);
+        float cellH = Math.max(4f, (rect.height() - padY * 2f - gap) * 0.5f);
+        float cellRad = Math.min(12f * contentZoom, Math.min(cellW, cellH) * 0.28f);
+
+        for (int idx = 0; idx < 4; idx++) {
+            int col = idx % 2;
+            int rIdx = idx / 2;
+            float left = rect.left + padX + col * (cellW + gap) + relPx * 0.5f;
+            float top = rect.top + padY + rIdx * (cellH + gap) + relPy * 0.5f;
+            folderCellRect.set(left, top, left + cellW, top + cellH);
+
+            if (idx < folder.folderChildren.size()) {
+                Tile child = folder.folderChildren.get(idx);
+                int fill = child.tint != 0 ? child.tint : (child.banner ? Color.BLACK : DesignTokens.TILE_FALLBACK_BG);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(alphaColor(fill, opacity));
+                canvas.drawRoundRect(folderCellRect, cellRad, cellRad, paint);
+
+                if (child.artwork != null && !child.artwork.isRecycled()) {
+                    int save = canvas.save();
+                    folderCellClip.reset();
+                    folderCellClip.addRoundRect(folderCellRect, cellRad, cellRad, Path.Direction.CW);
+                    canvas.clipPath(folderCellClip);
+                    artworkPaint.setShader(null);
+                    artworkPaint.setAlpha(Math.round(255f * opacity));
+                    if (child.banner) {
+                        float fit = Math.max(cellW / child.artwork.getWidth(), cellH / child.artwork.getHeight());
+                        float dw = child.artwork.getWidth() * fit;
+                        float dh = child.artwork.getHeight() * fit;
+                        iconBounds.set(folderCellRect.centerX() - dw * 0.5f, folderCellRect.centerY() - dh * 0.5f,
+                                folderCellRect.centerX() + dw * 0.5f, folderCellRect.centerY() + dh * 0.5f);
+                        canvas.drawBitmap(child.artwork, null, iconBounds, artworkPaint);
+                    } else {
+                        float side = Math.min(cellW, cellH) * 0.68f;
+                        iconBounds.set(folderCellRect.centerX() - side * 0.5f, folderCellRect.centerY() - side * 0.5f,
+                                folderCellRect.centerX() + side * 0.5f, folderCellRect.centerY() + side * 0.5f);
+                        canvas.drawBitmap(child.artwork, null, iconBounds, artworkPaint);
+                    }
+                    canvas.restoreToCount(save);
+                } else if (child.kind == Tile.KIND_INPUT) {
+                    InputIconDrawable.drawGlyph(canvas, child.inputIcon, folderCellRect.centerX(), folderCellRect.centerY(),
+                            Math.min(cellW, cellH) * 0.56f, alphaColor(DesignTokens.TEXT_WHITE, opacity), paint, iconBounds, iconPath);
+                } else {
+                    icon(canvas, child.glyph != null ? child.glyph : "\ue859", folderCellRect.centerX(), folderCellRect.centerY(),
+                            Math.min(cellW, cellH) * 0.52f, alphaColor(DesignTokens.TEXT_WHITE, opacity));
+                }
+            } else {
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(alphaColor(DesignTokens.FOLDER_EMPTY_SLOT, opacity));
+                canvas.drawRoundRect(folderCellRect, cellRad, cellRad, paint);
+            }
+        }
+
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(1.5f * contentZoom);
+        paint.setColor(alphaColor(DesignTokens.FOLDER_TILE_STROKE, opacity));
+        canvas.drawRoundRect(rect, cardRadius, cardRadius, paint);
+        paint.setStyle(Paint.Style.FILL);
+
+        if (folder.folderChildren.size() > 4) {
+            String badge = "+" + (folder.folderChildren.size() - 4);
+            float bw = 44f * contentZoom;
+            float bh = 24f * contentZoom;
+            iconBounds.set(rect.right - padX - bw, rect.bottom - padY - bh, rect.right - padX, rect.bottom - padY);
+            paint.setColor(alphaColor(DesignTokens.FOLDER_COUNT_BG, opacity));
+            canvas.drawRoundRect(iconBounds, bh * 0.5f, bh * 0.5f, paint);
+            text(canvas, badge, iconBounds.centerX(), iconBounds.centerY() + 6f * contentZoom,
+                    16f * contentZoom, bold, alphaColor(DesignTokens.TEXT_WHITE, opacity), Paint.Align.CENTER);
         }
     }
 

@@ -71,7 +71,8 @@ final class SettingsCatalog {
     static boolean allowed(String group,String key){
         if(group==null||key==null)return false;
         if(group.equals("home"))return HOME_KEYS.contains(key)||(key.startsWith("opened:")&&key.length()>7&&key.length()<=507);
-        if(group.equals("cards"))return Arrays.asList("favorites","hidden","pinned","manual_apps","pin_order").contains(key)||key.matches("(name|cover|manual|size|icon):.{1,500}");
+        if(group.equals("cards"))return Arrays.asList("favorites","hidden","pinned","manual_apps","pin_order","folders").contains(key)
+                ||key.matches("(name|cover|manual|size|icon):.{1,500}")||validFolderId(key);
         if(group.equals("cast"))return key.equals("cast_mode")||key.equals("cast_confirm");
         return group.equals("menu_order")&&ORDER_KEYS.contains(key);
     }
@@ -104,6 +105,20 @@ final class SettingsCatalog {
         }catch(NumberFormatException ignored){
             return false;
         }
+    }
+    static boolean validFolderId(String id){
+        return id!=null&&id.matches("folder:[a-z0-9_-]{1,64}");
+    }
+    static boolean validFolderMembers(String raw){
+        if(raw==null||raw.isEmpty()||raw.length()>16384)return false;
+        String[] parts=raw.split("\\|",-1);
+        if(parts.length<1||parts.length>36)return false;
+        HashSet<String> seen=new HashSet<>();
+        for(String part:parts){
+            if(part.isEmpty()||part.length()>500||part.startsWith("folder:"))return false;
+            if(!seen.add(part))return false;
+        }
+        return true;
     }
     static String remap(String saved,String[] from,String[] to){
         if(from.length!=to.length)throw new IllegalArgumentException("migration mapping");

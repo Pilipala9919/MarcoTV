@@ -221,4 +221,16 @@ final class DesignTokens {
     static final int COVER_GREEN = 0xFF194A43;
     static final int COVER_AMBER = 0xFF63432C;
     static final int COVER_PURPLE = 0xFF302D45;
+
+    // F4 Home folder tile & in-place overlay tokens
+    static final int FOLDER_TILE_BG = 0xCC1B2433;
+    static final int FOLDER_TILE_STROKE = 0x44FFFFFF;
+    static final int FOLDER_EMPTY_SLOT = 0x22FFFFFF;
+    static final int FOLDER_COUNT_BG = 0xC8101722;
+    static final int FOLDER_HOVER_FILL = 0x339E7DF3;
+    static final int FOLDER_HOVER_RING = 0xFF9E7DF3;
+    static final int FOLDER_HOVER_RING_TRACK = 0x44FFFFFF;
+    static final int FOLDER_OVERLAY_DIM = 0x8A070B12;
+    static final int FOLDER_OVERLAY_BG = 0xE6141C29;
+    static final int FOLDER_OVERLAY_STROKE = 0x42FFFFFF;
 }

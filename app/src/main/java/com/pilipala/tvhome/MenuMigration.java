@@ -8,6 +8,7 @@ import android.content.SharedPreferences;
 /** Idempotent upgrade, also applied after restoring an older backup. Never changes app settings. */
 final class MenuMigration {
     static void apply(Context context){
+        FolderModel.migrateAndSanitize(context.getSharedPreferences("cards",Context.MODE_PRIVATE));
         SharedPreferences p=context.getSharedPreferences("menu_order",0);
         java.util.Map<String,String> updates=SettingsCatalog.migration(p.getAll());
         if(updates.isEmpty())return;

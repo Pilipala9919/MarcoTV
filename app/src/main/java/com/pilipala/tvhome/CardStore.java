@@ -179,6 +179,110 @@ final class CardStore {
         ArtworkCache.remove("cover:" + id);
         new AtomicFile(imageFile(id)).delete();
     }
+    void sanitizeFolders() {
+        FolderModel.migrateAndSanitize(prefs);
+    }
+    Set<String> folderIds() {
+        LinkedHashSet<String> out = new LinkedHashSet<>();
+        for (String id : set(FolderModel.PREF_FOLDERS)) {
+            if (FolderModel.isFolderId(id)) out.add(id);
+        }
+        return out;
+    }
+    List<String> folderMembers(String folderId) {
+        if (!FolderModel.isFolderId(folderId)) return Collections.emptyList();
+        return FolderModel.decodeMembers(prefs.getString(folderId, ""));
+    }
+    Map<String, List<String>> allFolders() {
+        LinkedHashMap<String, List<String>> out = new LinkedHashMap<>();
+        for (String id : folderIds()) {
+            List<String> members = folderMembers(id);
+            if (!members.isEmpty()) out.put(id, members);
+        }
+        return out;
+    }
+    String createFolder(String firstId, String secondId, String title) {
+        if (firstId == null || secondId == null || firstId.isEmpty() || secondId.isEmpty()
+                || firstId.equals(secondId) || FolderModel.isFolderId(firstId) || FolderModel.isFolderId(secondId)) {
+            return null;
+        }
+        Set<String> folders = folderIds();
+        if (folders.size() >= FolderModel.MAX_FOLDERS) return null;
+        stripMemberFromFolders(firstId);
+        stripMemberFromFolders(secondId);
+        folders = folderIds();
+        long now = System.currentTimeMillis();
+        int seq = 0;
+        String folderId = FolderModel.makeFolderId(now, seq);
+        while (folders.contains(folderId) || prefs.contains(folderId)) {
+            folderId = FolderModel.makeFolderId(now, ++seq);
+        }
+        folders.add(folderId);
+        String cleanTitle = (title == null || title.trim().isEmpty()) ? FolderModel.DEFAULT_TITLE : title.trim();
+        SharedPreferences.Editor edit = prefs.edit()
+                .putStringSet(FolderModel.PREF_FOLDERS, folders)
+                .putString(folderId, FolderModel.encodeMembers(Arrays.asList(firstId, secondId)))
+                .putString("name:" + folderId, cleanTitle);
+        edit.apply();
+        return folderId;
+    }
+    boolean addToFolder(String folderId, String memberId) {
+        if (!FolderModel.isFolderId(folderId) || memberId == null || memberId.isEmpty()
+                || FolderModel.isFolderId(memberId)) {
+            return false;
+        }
+        List<String> members = new ArrayList<>(folderMembers(folderId));
+        if (members.contains(memberId) || members.size() >= FolderModel.MAX_ITEMS_PER_FOLDER) return false;
+        stripMemberFromFolders(memberId);
+        members = new ArrayList<>(folderMembers(folderId));
+        if (members.contains(memberId) || members.size() >= FolderModel.MAX_ITEMS_PER_FOLDER) return false;
+        members.add(memberId);
+        Set<String> folders = folderIds();
+        folders.add(folderId);
+        prefs.edit()
+                .putStringSet(FolderModel.PREF_FOLDERS, folders)
+                .putString(folderId, FolderModel.encodeMembers(members))
+                .apply();
+        return true;
+    }
+    boolean removeFromFolder(String folderId, String memberId) {
+        if (!FolderModel.isFolderId(folderId) || memberId == null || memberId.isEmpty()) return false;
+        List<String> members = new ArrayList<>(folderMembers(folderId));
+        if (!members.remove(memberId)) return false;
+        if (members.size() < 2) {
+            dissolveFolder(folderId);
+            return true;
+        }
+        prefs.edit().putString(folderId, FolderModel.encodeMembers(members)).apply();
+        return true;
+    }
+    void dissolveFolder(String folderId) {
+        if (!FolderModel.isFolderId(folderId)) return;
+        Set<String> folders = folderIds();
+        folders.remove(folderId);
+        Set<String> pinned = set("pinned");
+        boolean wasPinned = pinned.remove(folderId);
+        SharedPreferences.Editor edit = prefs.edit()
+                .remove(folderId)
+                .remove("name:" + folderId)
+                .remove("size:" + folderId);
+        if (folders.isEmpty()) edit.remove(FolderModel.PREF_FOLDERS);
+        else edit.putStringSet(FolderModel.PREF_FOLDERS, folders);
+        if (wasPinned) {
+            edit.putStringSet("pinned", pinned);
+            edit.putString("pin_order", removeOrder(pinOrder(), folderId));
+        }
+        edit.apply();
+    }
+    private void stripMemberFromFolders(String memberId) {
+        for (String existing : new ArrayList<>(folderIds())) {
+            List<String> members = new ArrayList<>(folderMembers(existing));
+            if (members.remove(memberId)) {
+                if (members.size() < 2) dissolveFolder(existing);
+                else prefs.edit().putString(existing, FolderModel.encodeMembers(members)).apply();
+            }
+        }
+    }
     File imageFile(String id) {
         String name = FILE_NAMES.get(id);
         if (name == null) {

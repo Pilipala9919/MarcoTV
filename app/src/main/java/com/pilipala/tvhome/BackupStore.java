@@ -197,6 +197,7 @@ final class BackupStore {
                             .contains(value))throw new IOException("cover");
                     if(key.startsWith("icon:")&&!InputSourcePolicy.isValidIconKey((String)value))throw new IOException("icon");
                     if(key.startsWith("size:")&&!SettingsCatalog.validCardSize((String)value))throw new IOException("size");
+                    if(key.startsWith("folder:")&&!SettingsCatalog.validFolderMembers((String)value))throw new IOException("folder");
                     if(key.startsWith("manual:")){
                         ComponentName component=ComponentName.unflattenFromString((String)value);
                         if(component==null||!component.getPackageName().equals(key.substring(7)))throw new IOException("component");
@@ -205,10 +206,15 @@ final class BackupStore {
                 }
                 if(type.equals("set")){
                     if(!(value instanceof JSONArray)||((JSONArray)value).length()>2000)throw new IOException("set");
+                    boolean isFoldersSet="cards".equals(group)&&FolderModel.PREF_FOLDERS.equals(key);
                     for(int i=0;i<((JSONArray)value).length();i++){
                         Object id=((JSONArray)value).get(i);
                         if(!(id instanceof String)||((String)id).length()>500)throw new IOException("id");
-                        if(!((String)id).contains("/"))packages.add((String)id);
+                        if(isFoldersSet){
+                            if(!SettingsCatalog.validFolderId((String)id))throw new IOException("folder");
+                        }else if(!((String)id).contains("/")&&!SettingsCatalog.validFolderId((String)id)){
+                            packages.add((String)id);
+                        }
                     }
                 }
             }
@@ -323,6 +329,7 @@ final class BackupStore {
             if(!edit.commit())throw new IOException("preference write");
         }
         CardStore.pruneOrphanCovers(c);
+        FolderModel.migrateAndSanitize(c.getSharedPreferences("cards",Context.MODE_PRIVATE));
         MenuMigration.apply(c);
         ArtworkCache.clear();
     }

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **首页文件夹（F4）**：
+  - 新增 `FolderModel` 与 `CardMover` 600ms 悬停合并状态机：在长按 → 「移动卡片」状态下，将卡片移至相邻卡片或现有文件夹上停留 600ms 即可自动合并为文件夹（期间显示合并进度环，再按同方向键可跳过换位、反向回退或返回取消）。
+  - `HomeView` 为文件夹磁贴绘制 2×2 缩略图网格（超出 4 个显示 `+N` 角标）；新增 `FolderOverlay` 纯 Java 浮层视图，按确认键从原位通过 `UiMotion` 展开浮层网格，支持打开应用、重命名、单卡移出（剩余不足 2 项自动解散）与一键解散，长按文件夹磁贴亦提供对应管理菜单。
+  - 文件夹数据持久化至 `CardStore`（`folders` 集合与 `folder:<slug>` 成员列表，复用 `name:<id>` 命名），纳入 `SettingsCatalog` 与 `BackupStore` 白名单，并在 `MenuMigration` / `BackupStore.apply` 接入幂等迁移清理，同步在 `SettingsMigrationChecks` 与 `test_folders.py` 补充老备份恢复迁移校验。
 - **性能档位（M3）**：
   - 新增 `PerformanceTier`：首次启动在后台按 `ActivityManager.isLowRamDevice()`、`memoryClass`、屏幕分辨率与 GLES 渲染器字符串（`Mali-4xx` / `Mali-T7xx` 记为低档）自动判定「效果优先 / 均衡 / 流畅优先」并落盘至本机 `performance_tier_auto`（不纳入跨机备份）。
   - 效果优先全开；均衡关闭掠光且高斯阴影仅保留一层（按需分配）；流畅优先关闭阴影位图、3D 厚度层、焦点视差与启动转场，焦点缩放直接跳到目标并释放阴影缓存。

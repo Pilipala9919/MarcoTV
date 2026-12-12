@@ -128,3 +128,5 @@ CLAUDE.md
 !scripts/test_stability_guards.py
 !scripts/PerformanceTierChecks.java
 !scripts/test_performance_tier.py
+!scripts/FolderChecks.java
+!scripts/test_folders.py

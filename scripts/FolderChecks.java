@@ -1,0 +1,182 @@
+// Copyright (C) 2026 Pilipala
+// SPDX-License-Identifier: GPL-3.0-only
+package com.pilipala.tvhome;
+
+import android.content.SharedPreferences;
+import java.util.*;
+
+/** Host-side offline checks for F4 Home Folders: 600ms hover-merge, CardStore backup allowlist, old-backup migration, and overlay layout. */
+public final class FolderChecks {
+    private static int passed;
+
+    private static void check(String name, boolean ok) {
+        if (!ok) throw new AssertionError(name);
+        passed++;
+        System.out.println("PASS " + name);
+    }
+
+    private static final class MemoryPrefs implements SharedPreferences {
+        final HashMap<String, Object> data = new HashMap<>();
+
+        @Override public Map<String, ?> getAll() { return new HashMap<>(data); }
+        @Override public String getString(String k, String d) { Object v = data.get(k); return v instanceof String ? (String) v : d; }
+        @Override @SuppressWarnings("unchecked") public Set<String> getStringSet(String k, Set<String> d) { Object v = data.get(k); return v instanceof Set ? new LinkedHashSet<>((Set<String>) v) : d; }
+        @Override public int getInt(String k, int d) { Object v = data.get(k); return v instanceof Integer ? (Integer) v : d; }
+        @Override public long getLong(String k, long d) { Object v = data.get(k); return v instanceof Long ? (Long) v : d; }
+        @Override public float getFloat(String k, float d) { Object v = data.get(k); return v instanceof Float ? (Float) v : d; }
+        @Override public boolean getBoolean(String k, boolean d) { Object v = data.get(k); return v instanceof Boolean ? (Boolean) v : d; }
+        @Override public boolean contains(String k) { return data.containsKey(k); }
+        @Override public void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l) {}
+        @Override public void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l) {}
+        @Override public Editor edit() {
+            return new Editor() {
+                final HashMap<String, Object> pending = new HashMap<>();
+                final HashSet<String> removals = new HashSet<>();
+                boolean cleared;
+
+                @Override public Editor putString(String k, String v) { pending.put(k, v); removals.remove(k); return this; }
+                @Override public Editor putStringSet(String k, Set<String> v) { pending.put(k, v == null ? null : new LinkedHashSet<>(v)); removals.remove(k); return this; }
+                @Override public Editor putInt(String k, int v) { pending.put(k, v); removals.remove(k); return this; }
+                @Override public Editor putLong(String k, long v) { pending.put(k, v); removals.remove(k); return this; }
+                @Override public Editor putFloat(String k, float v) { pending.put(k, v); removals.remove(k); return this; }
+                @Override public Editor putBoolean(String k, boolean v) { pending.put(k, v); removals.remove(k); return this; }
+                @Override public Editor remove(String k) { removals.add(k); pending.remove(k); return this; }
+                @Override public Editor clear() { cleared = true; pending.clear(); removals.clear(); return this; }
+                @Override public boolean commit() { apply(); return true; }
+                @Override public void apply() {
+                    if (cleared) data.clear();
+                    for (String k : removals) data.remove(k);
+                    data.putAll(pending);
+                }
+            };
+        }
+    }
+
+    public static void main(String[] args) {
+        // 1. 600ms hover-merge state machine
+        FolderModel.HoverMergeState hover = new FolderModel.HoverMergeState();
+        check("hover_merge_starts_inactive", !hover.isActive() && hover.progress(1000L) == 0f);
+        hover.start(2, 1, 1000L);
+        check("hover_merge_progress_tracks_600ms_window",
+                hover.isActive()
+                        && hover.targetIndex() == 2
+                        && hover.direction() == 1
+                        && Math.abs(hover.progress(1000L) - 0f) < 0.001f
+                        && Math.abs(hover.progress(1300L) - 0.5f) < 0.01f
+                        && !hover.isReadyToMerge(1599L)
+                        && !hover.consumeMerge(1599L));
+        check("hover_merge_triggers_once_at_600ms",
+                hover.isReadyToMerge(1600L)
+                        && hover.consumeMerge(1600L)
+                        && !hover.isActive()
+                        && !hover.consumeMerge(1700L));
+
+        hover.start(1, -1, 2000L);
+        hover.cancel();
+        check("hover_cancel_before_600ms_prevents_merge",
+                !hover.isActive() && !hover.isReadyToMerge(3000L) && !hover.consumeMerge(3000L));
+
+        // 2. Merge eligibility rules
+        check("merge_rules_allow_cards_and_adding_to_folder_but_forbid_nesting_or_favorites",
+                FolderModel.canMerge("com.a", false, false, "com.b", false, false, "order_tv")
+                        && FolderModel.canMerge("com.a", false, false, "folder:f1", true, false, "order_tv")
+                        && !FolderModel.canMerge("folder:f1", true, false, "com.b", false, false, "order_tv")
+                        && !FolderModel.canMerge("folder:f1", true, false, "folder:f2", true, false, "order_tv")
+                        && !FolderModel.canMerge("com.a", false, true, "com.b", false, false, "order_tv")
+                        && !FolderModel.canMerge("com.a", false, false, "com.b", false, false, "order_favorites")
+                        && !FolderModel.canMerge("com.a", false, false, "com.a", false, false, "order_tv"));
+
+        // 3. Encoding/decoding strips duplicates and nested folder IDs
+        List<String> decoded = FolderModel.decodeMembers("com.a|com.b|com.a|folder:bad||com.c");
+        check("decode_strips_duplicates_empty_and_nested_folders",
+                decoded.equals(Arrays.asList("com.a", "com.b", "com.c"))
+                        && "com.a|com.b|com.c".equals(FolderModel.encodeMembers(decoded)));
+
+        // 4. Backup allowlist & validation
+        check("backup_allowlist_covers_folders_members_and_names",
+                SettingsCatalog.allowed("cards", FolderModel.PREF_FOLDERS)
+                        && "set".equals(SettingsCatalog.expectedType("cards", FolderModel.PREF_FOLDERS))
+                        && SettingsCatalog.allowed("cards", "folder:tv_1")
+                        && "s".equals(SettingsCatalog.expectedType("cards", "folder:tv_1"))
+                        && SettingsCatalog.allowed("cards", "name:folder:tv_1")
+                        && "s".equals(SettingsCatalog.expectedType("cards", "name:folder:tv_1"))
+                        && !SettingsCatalog.allowed("cards", "folder:invalid/path")
+                        && !SettingsCatalog.validFolderMembers("com.a|folder:inner")
+                        && !SettingsCatalog.validFolderMembers("com.a|com.a")
+                        && SettingsCatalog.validFolderMembers("com.a|com.b"));
+
+        // 5. Legacy pre-F4 backup restore & migration check
+        MemoryPrefs deviceCards = new MemoryPrefs();
+        deviceCards.edit()
+                .putStringSet("favorites", new LinkedHashSet<>(Arrays.asList("com.old")))
+                .putStringSet(FolderModel.PREF_FOLDERS, new LinkedHashSet<>(Arrays.asList("folder:cur_1")))
+                .putString("folder:cur_1", "com.x|com.y")
+                .putString("name:folder:cur_1", "影音")
+                .apply();
+        // Simulate BackupStore.apply() clearing allowlisted card keys before applying a pre-F4 backup (no folders keys)
+        SharedPreferences.Editor restoreEdit = deviceCards.edit();
+        for (String existingKey : new ArrayList<>(deviceCards.getAll().keySet())) {
+            if (SettingsCatalog.allowed("cards", existingKey)) restoreEdit.remove(existingKey);
+        }
+        restoreEdit.putStringSet("favorites", new LinkedHashSet<>(Arrays.asList("com.legacy.a")))
+                .putString("name:com.legacy.a", "老应用")
+                .apply();
+        boolean legacyMutated = FolderModel.migrateAndSanitize(deviceCards);
+        check("legacy_backup_without_folders_restores_cleanly_and_clears_stale_folders",
+                !legacyMutated
+                        && !deviceCards.contains(FolderModel.PREF_FOLDERS)
+                        && !deviceCards.contains("folder:cur_1")
+                        && !deviceCards.contains("name:folder:cur_1")
+                        && deviceCards.getStringSet("favorites", Collections.emptySet()).contains("com.legacy.a")
+                        && "老应用".equals(deviceCards.getString("name:com.legacy.a", "")));
+
+        // 6. Orphan, duplicate-member, and invalid-folder migration repair is idempotent
+        MemoryPrefs messy = new MemoryPrefs();
+        messy.edit()
+                .putStringSet(FolderModel.PREF_FOLDERS, new LinkedHashSet<>(Arrays.asList("folder:a", "folder:missing", "folder:BAD!")))
+                .putString("folder:a", "com.one|com.two|folder:nested")
+                .putString("folder:orphan", "com.two|com.three")
+                .putString("folder:empty", "folder:nested")
+                .putString("folder:../bad", "com.four")
+                .apply();
+        boolean repaired = FolderModel.migrateAndSanitize(messy);
+        boolean secondPass = FolderModel.migrateAndSanitize(messy);
+        Set<String> cleanIds = messy.getStringSet(FolderModel.PREF_FOLDERS, Collections.emptySet());
+        check("migration_repairs_orphans_duplicates_and_nested_idempotently",
+                repaired
+                        && !secondPass
+                        && cleanIds.equals(new LinkedHashSet<>(Arrays.asList("folder:a", "folder:orphan")))
+                        && "com.one|com.two".equals(messy.getString("folder:a", ""))
+                        && "com.three".equals(messy.getString("folder:orphan", ""))
+                        && !messy.contains("folder:empty")
+                        && !messy.contains("folder:../bad"));
+
+        // 7. In-place overlay bounds & clamping + grid navigation
+        float[] centered = FolderModel.computeOverlayBounds(700f, 620f, 1020f, 800f, 600f, 400f, 1920f, 1080f, 48f);
+        check("overlay_anchors_centered_over_folder_tile",
+                Math.abs((centered[0] + centered[2]) * 0.5f - 860f) < 1f
+                        && Math.abs((centered[1] + centered[3]) * 0.5f - 710f) < 1f
+                        && Math.abs(centered[4] - 300f) < 1f
+                        && Math.abs(centered[5] - 200f) < 1f);
+
+        float[] clamped = FolderModel.computeOverlayBounds(40f, 920f, 360f, 1060f, 600f, 400f, 1920f, 1080f, 48f);
+        check("overlay_clamps_to_screen_margins_with_valid_pivot",
+                clamped[0] >= 48f && clamped[1] >= 48f
+                        && clamped[2] <= 1920f - 48f && clamped[3] <= 1080f - 48f
+                        && clamped[4] >= 0f && clamped[4] <= (clamped[2] - clamped[0])
+                        && clamped[5] >= 0f && clamped[5] <= (clamped[3] - clamped[1]));
+
+        check("grid_columns_and_neighbors_match_count",
+                FolderModel.columnsForCount(2) == 2
+                        && FolderModel.columnsForCount(4) == 2
+                        && FolderModel.columnsForCount(5) == 3
+                        && FolderModel.columnsForCount(10) == 4
+                        && FolderModel.rightNeighbor(0, 4, 2) == 1
+                        && FolderModel.rightNeighbor(1, 4, 2) == -1
+                        && FolderModel.downNeighbor(0, 3, 2) == 2
+                        && FolderModel.downNeighbor(1, 3, 2) == 2
+                        && FolderModel.upNeighbor(2, 2) == 0);
+
+        System.out.println("OK " + passed + " folder checks");
+    }
+}

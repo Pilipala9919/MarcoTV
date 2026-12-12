@@ -233,6 +233,46 @@ final class SettingsNavigator {
                 .setNeutralButton("重播预览",(d,w)->host.handler.post(this::previewAmbient)).create());
     }
 
+    void folderOptions(Row row, Tile folder) {
+        boolean pinned = host.cards.contains("pinned", folder.id);
+        boolean atFirst = row.selected == 0;
+        String pinLabel = pinned && atFirst ? "取消置顶" : "置顶到首位";
+        String[] options = {"打开文件夹", pinLabel, "移动文件夹", "重命名文件夹", "解散文件夹"};
+        host.showDialog(new TvDialog.Builder(host)
+                .setPageId(SettingsCatalog.scope("folder", folder.id))
+                .setTitle(folder.label + "（" + folder.folderChildren.size() + "）")
+                .setItems(options, (d, w) -> {
+                    if (w == 0) {
+                        host.exitMenus();
+                        host.openFolder(folder, host.home.focusedTileScreenRect());
+                    } else if (w == 1) {
+                        host.exitMenus();
+                        if (pinned && atFirst) {
+                            host.cards.unpin(folder.id);
+                            host.loadApplications();
+                            host.toast("已取消置顶");
+                        } else {
+                            AppOrder.pinToFirst(host.preferences, host.cards, row, folder);
+                            host.focusAfterLoad = folder.id;
+                            host.loadApplications();
+                            host.toast("已置顶到首位");
+                        }
+                    } else if (w == 2) {
+                        host.exitMenus();
+                        host.home.beginMove();
+                    } else if (w == 3) {
+                        renameCard(folder);
+                    } else if (w == 4) {
+                        host.exitMenus();
+                        host.cards.dissolveFolder(folder.id);
+                        host.loadApplications();
+                        host.toast("已解散文件夹");
+                    }
+                })
+                .setNegativeButton("返回", null)
+                .create());
+    }
+
     void soundSettings() {
         android.media.AudioManager audio = (android.media.AudioManager) host.getSystemService(Context.AUDIO_SERVICE);
         int value = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
@@ -254,6 +294,10 @@ final class SettingsNavigator {
         Row row = host.home.rows.get(host.home.row);
         if (row.tiles.isEmpty()) return;
         Tile tile = row.tiles.get(row.selected);
+        if (tile.isFolder()) {
+            folderOptions(row, tile);
+            return;
+        }
         boolean pinned = host.cards.contains("pinned", tile.id);
         boolean atFirst = row.selected == 0;
         boolean favorite = host.cards.contains("favorites", tile.id);

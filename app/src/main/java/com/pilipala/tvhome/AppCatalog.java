@@ -303,6 +303,13 @@ final class AppCatalog {
                 Iterator<Tile> iterator = r.tiles.iterator();
                 while (iterator.hasNext()) if (host.cards.contains("hidden", iterator.next().id)) iterator.remove();
             }
+            host.cards.sanitizeFolders();
+            Map<String, List<String>> folders = host.cards.allFolders();
+            if (!folders.isEmpty()) {
+                applyFoldersToRow(apps, folders);
+                applyFoldersToRow(inputs, folders);
+                applyFoldersToRow(others, folders);
+            }
             sortSaved(inputs);
             sortSaved(favorites);
             sortSaved(others);
@@ -386,6 +393,50 @@ final class AppCatalog {
         }
     }
 
+    private void applyFoldersToRow(Row row, Map<String, List<String>> folders) {
+        if (row == null || row.tiles.isEmpty() || folders == null || folders.isEmpty()) return;
+        LinkedHashMap<String, Tile> byId = new LinkedHashMap<>();
+        for (Tile t : row.tiles) {
+            if (t != null && t.id != null) byId.put(t.id, t);
+        }
+        HashSet<String> foldedMemberIds = new HashSet<>();
+        LinkedHashMap<String, Tile> insertAtFirstMember = new LinkedHashMap<>();
+        for (Map.Entry<String, List<String>> entry : folders.entrySet()) {
+            String folderId = entry.getKey();
+            ArrayList<Tile> children = new ArrayList<>();
+            String firstMemberId = null;
+            for (String memberId : entry.getValue()) {
+                Tile child = byId.get(memberId);
+                if (child != null) {
+                    children.add(child);
+                    if (firstMemberId == null) firstMemberId = memberId;
+                }
+            }
+            if (children.isEmpty() || firstMemberId == null) continue;
+            Tile folderTile = new Tile();
+            folderTile.id = folderId;
+            folderTile.kind = Tile.KIND_FOLDER;
+            folderTile.label = host.cards.name(folderId, FolderModel.DEFAULT_TITLE);
+            folderTile.pinned = host.cards.contains("pinned", folderId);
+            CardStore.Dimensions dim = host.cards.dimensions(folderId);
+            folderTile.customWidth = dim.width;
+            folderTile.customHeight = dim.height;
+            folderTile.customDepth = dim.depth;
+            folderTile.customRadius = dim.radius;
+            folderTile.folderChildren.addAll(children);
+            insertAtFirstMember.put(firstMemberId, folderTile);
+            for (Tile child : children) foldedMemberIds.add(child.id);
+        }
+        if (foldedMemberIds.isEmpty()) return;
+        ArrayList<Tile> next = new ArrayList<>(row.tiles.size());
+        for (Tile t : row.tiles) {
+            Tile folderTile = insertAtFirstMember.get(t.id);
+            if (folderTile != null) next.add(folderTile);
+            if (!foldedMemberIds.contains(t.id)) next.add(t);
+        }
+        row.tiles = next;
+    }
+
     private Tile copyTile(Tile source) {
         Tile t = new Tile();
         t.id = source.id;
@@ -409,7 +460,12 @@ final class AppCatalog {
         if (id == null || dim == null) return;
         for (Tile t : host.allTiles) if (id.equals(t.id)) copyDimensions(t, dim);
         for (Row r : host.home.rows) {
-            for (Tile t : r.tiles) if (id.equals(t.id)) copyDimensions(t, dim);
+            for (Tile t : r.tiles) {
+                if (id.equals(t.id)) copyDimensions(t, dim);
+                if (t.isFolder()) {
+                    for (Tile child : t.folderChildren) if (id.equals(child.id)) copyDimensions(child, dim);
+                }
+            }
         }
         host.home.ensureVisible();
         host.home.animateFocus();
@@ -429,7 +485,12 @@ final class AppCatalog {
         if (id == null || bmp == null) return;
         for (Tile t : host.allTiles) if (id.equals(t.id)) assignCoverImage(t, bmp);
         for (Row r : host.home.rows) {
-            for (Tile t : r.tiles) if (id.equals(t.id)) assignCoverImage(t, bmp);
+            for (Tile t : r.tiles) {
+                if (id.equals(t.id)) assignCoverImage(t, bmp);
+                if (t.isFolder()) {
+                    for (Tile child : t.folderChildren) if (id.equals(child.id)) assignCoverImage(child, bmp);
+                }
+            }
         }
         host.home.invalidate();
     }

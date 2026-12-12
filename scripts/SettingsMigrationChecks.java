@@ -100,6 +100,20 @@ public final class SettingsMigrationChecks {
                 &&"b".equals(SettingsCatalog.expectedType("cast","cast_confirm"))
                 &&!SettingsCatalog.allowed("cast","cast_uuid")
                 &&!SettingsCatalog.allowed("menu_order","unknown_page"));
+        check("folder_keys_allowlisted_and_validated_for_backup_and_old_restore",
+                SettingsCatalog.allowed("cards","folders")
+                &&"set".equals(SettingsCatalog.expectedType("cards","folders"))
+                &&SettingsCatalog.allowed("cards","folder:media_1")
+                &&"s".equals(SettingsCatalog.expectedType("cards","folder:media_1"))
+                &&SettingsCatalog.allowed("cards","name:folder:media_1")
+                &&!SettingsCatalog.allowed("cards","folder:")
+                &&!SettingsCatalog.allowed("cards","folder:../bad")
+                &&SettingsCatalog.validFolderId("folder:abc_123-x")
+                &&!SettingsCatalog.validFolderId("folder:UPPER")
+                &&SettingsCatalog.validFolderMembers("com.a|com.b|com.c")
+                &&!SettingsCatalog.validFolderMembers("")
+                &&!SettingsCatalog.validFolderMembers("com.a|com.a")
+                &&!SettingsCatalog.validFolderMembers("com.a|folder:nested"));
         String validCover="cover-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.jpg";
         check("backup_image_name_allowlist_blocks_traversal_and_bad_names",
                 SettingsCatalog.imageName("wallpaper-image")

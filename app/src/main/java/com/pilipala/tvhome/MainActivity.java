@@ -40,9 +40,12 @@ public final class MainActivity extends Activity {
         return localPreview!=null?localPreview:previewPreferences==null?preferences:previewPreferences;
     }
     boolean canShowUpdateNotice(){
-        return foreground&&!dialogs.open()&&(recents==null||!recents.visible)&&(controlCenter==null||!controlCenter.isOpen());
+        return foreground&&!dialogs.open()&&(recents==null||!recents.visible)
+                &&(folderOverlay==null||!folderOverlay.isOpen())
+                &&(controlCenter==null||!controlCenter.isOpen());
     }
     RecentApps recents;
+    FolderOverlay folderOverlay;
     ControlCenter controlCenter;
     boolean controlCenterEnabled(){
         return preferences!=null&&preferences.getBoolean("control_center_enabled",true);
@@ -64,7 +67,19 @@ public final class MainActivity extends Activity {
     }
     void openControlCenter(){
         if(!controlCenterEnabled()||controlCenter==null||home==null||dialogs.open())return;
+        if(folderOverlay!=null)folderOverlay.closeImmediate();
         controlCenter.open(home.captureFocusSnapshot());
+    }
+    void openFolder(Tile folder, RectF anchorRect){
+        if(folder==null||!folder.isFolder()||folderOverlay==null||home==null||dialogs.open())return;
+        if(controlCenter!=null&&controlCenter.isOpen())controlCenter.closeImmediate();
+        folderOverlay.open(folder, anchorRect, () -> {
+            if(home!=null){
+                home.requestFocus();
+                home.describeFocus();
+                home.invalidate();
+            }
+        });
     }
     private final HomePressTracker homePressTracker=new HomePressTracker();
     String focusAfterLoad;
@@ -245,6 +260,7 @@ public final class MainActivity extends Activity {
         home = new HomeView(this);
         home.setFirstFrameListener(this::onHomeFirstFrameDrawn);
         stage = new DesktopStage(this, home);
+        folderOverlay = stage.folderOverlay;
         controlCenter = stage.controlCenter;
         setContentView(stage);
         phone = new PhoneManager(this);
@@ -444,6 +460,7 @@ public final class MainActivity extends Activity {
         handler.removeCallbacks(clock);
         screensaver.pause();
         if(recents!=null)recents.stop();
+        if(folderOverlay!=null)folderOverlay.closeImmediate();
         if(controlCenter!=null)controlCenter.closeImmediate();
         if (home != null) {
             home.cancelLaunchTransition();
@@ -506,6 +523,7 @@ public final class MainActivity extends Activity {
         captureHomeReturnTrace(intent, "new_intent");
         stageAutoLaunchTrigger(intent);
         recents.close();
+        if(folderOverlay!=null)folderOverlay.closeImmediate();
         if(controlCenter!=null)controlCenter.closeImmediate();
         if(cast!=null&&cast.isPlaying())cast.stopPlayback();
         closeMenus();
@@ -730,7 +748,12 @@ public final class MainActivity extends Activity {
     }
 
     void launch(Tile tile) {
-        if (tile == null || tile.intent == null) return;
+        if (tile == null) return;
+        if (tile.isFolder()) {
+            openFolder(tile, home != null ? home.focusedTileScreenRect() : null);
+            return;
+        }
+        if (tile.intent == null) return;
         boolean animateFromHome = launchTransitionEnabled()
                 && home != null
                 && foreground
@@ -798,6 +821,7 @@ public final class MainActivity extends Activity {
         menuEpoch++;
         if(panels!=null)panels.close();
         dialogs.close();
+        if(folderOverlay!=null)folderOverlay.closeImmediate();
         if(controlCenter!=null)controlCenter.closeImmediate();
         if(home!=null)home.preview(null);
     }
