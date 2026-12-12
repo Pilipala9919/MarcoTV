@@ -56,6 +56,7 @@ public final class MainActivity extends Activity {
                 &&PerformanceTier.featuresFor(effectivePerformanceTier()).launchTransitionAllowed;
     }
     private int detectedPerformanceTier=PerformanceTier.TIER_QUALITY;
+    private boolean pendingGlesPerformanceProbe;
     SharedPreferences performanceAutoPrefs(){
         return PerformanceTier.autoPrefs(this);
     }
@@ -248,19 +249,8 @@ public final class MainActivity extends Activity {
         fullscreen();
         wallpaperLibrary = new WallpaperLibrary(this);
         bingWallpapers = new BingWallpaperStore(this);
-        detectedPerformanceTier = PerformanceTier.readCachedOrImmediateFallback(this);
-        if (PerformanceTier.shouldRunFirstLaunchDetection(performanceAutoPrefs())) {
-            loader.execute(() -> {
-                String renderer = PerformanceTier.probeGlesRenderer();
-                int detected = PerformanceTier.detectAndPersistFirstLaunch(MainActivity.this, renderer);
-                handler.post(() -> {
-                    detectedPerformanceTier = detected;
-                    if (!isDestroyed() && home != null) {
-                        home.onPreferencesChanged();
-                    }
-                });
-            });
-        }
+        detectedPerformanceTier = PerformanceTier.readCachedOrInitialFallback(this, firstInstall);
+        pendingGlesPerformanceProbe = PerformanceTier.shouldProbeHardwareAutoTier(performanceAutoPrefs(), firstInstall);
         home = new HomeView(this);
         home.setFirstFrameListener(this::onHomeFirstFrameDrawn);
         stage = new DesktopStage(this, home);
@@ -586,6 +576,24 @@ public final class MainActivity extends Activity {
     private void onHomeFirstFrameDrawn() {
         firstFrameGuard.markFirstFrameDrawn();
         cancelFirstFrameWatchdog();
+        if (pendingGlesPerformanceProbe) {
+            pendingGlesPerformanceProbe = false;
+            Runnable startProbe = () -> {
+                if (isDestroyed()) return;
+                loader.execute(() -> {
+                    String renderer = PerformanceTier.probeGlesRenderer();
+                    int detected = PerformanceTier.detectAndPersistFirstLaunch(MainActivity.this, renderer);
+                    handler.post(() -> {
+                        detectedPerformanceTier = detected;
+                        if (!isDestroyed() && home != null) {
+                            home.onPreferencesChanged();
+                        }
+                    });
+                });
+            };
+            if (home != null) home.post(startProbe);
+            else handler.post(startProbe);
+        }
     }
 
     private void cancelFirstFrameWatchdog() {

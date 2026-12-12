@@ -98,12 +98,31 @@ public final class PerformanceTierChecks {
                         && PerformanceTier.detectTier(false, 512, 3840, 2160, "Mali-G57") == PerformanceTier.TIER_QUALITY
                         && PerformanceTier.detectTier(false, 256, 1920, 1080, "") == PerformanceTier.TIER_QUALITY);
 
-        // 2. First-launch one-shot persistence (does not overwrite after initial detection)
+        // 2. First-launch one-shot persistence & upgrade vs fresh install policy
+        MemoryPrefs existingHome = new MemoryPrefs();
+        existingHome.edit().putInt("card_radius", 32).apply();
+        MemoryPrefs emptyHome = new MemoryPrefs();
+        check("fresh_vs_upgrade_install_detection",
+                PerformanceTier.isFreshInstall(emptyHome)
+                        && !PerformanceTier.isFreshInstall(existingHome));
+
+        MemoryPrefs upgradeAutoPrefs = new MemoryPrefs();
+        check("upgrade_install_defaults_to_quality_without_hardware_probe",
+                !PerformanceTier.shouldProbeHardwareAutoTier(upgradeAutoPrefs, false)
+                        && PerformanceTier.saveUpgradeInstallDefault(upgradeAutoPrefs) == PerformanceTier.TIER_QUALITY
+                        && !PerformanceTier.shouldRunFirstLaunchDetection(upgradeAutoPrefs)
+                        && PerformanceTier.readAutoTier(upgradeAutoPrefs) == PerformanceTier.TIER_QUALITY
+                        && PerformanceTier.REASON_UPGRADE_DEFAULT.equals(upgradeAutoPrefs.getString(PerformanceTier.KEY_AUTO_REASON, ""))
+                        && PerformanceTier.saveFirstLaunchDetection(upgradeAutoPrefs, true, 64, 3840, 2160, "Mali-450 MP") == PerformanceTier.TIER_QUALITY);
+
         MemoryPrefs autoPrefs = new MemoryPrefs();
-        check("first_launch_detection_runs_once_and_persists",
-                PerformanceTier.shouldRunFirstLaunchDetection(autoPrefs)
+        check("fresh_install_runs_hardware_detection_once_and_persists",
+                PerformanceTier.shouldProbeHardwareAutoTier(autoPrefs, true)
+                        && PerformanceTier.shouldRunFirstLaunchDetection(autoPrefs)
                         && PerformanceTier.saveFirstLaunchDetection(autoPrefs, false, 192, 1920, 1080, "Mali-G52") == PerformanceTier.TIER_BALANCED
                         && !PerformanceTier.shouldRunFirstLaunchDetection(autoPrefs)
+                        && !PerformanceTier.shouldProbeHardwareAutoTier(autoPrefs, true)
+                        && PerformanceTier.saveUpgradeInstallDefault(autoPrefs) == PerformanceTier.TIER_BALANCED
                         && PerformanceTier.saveFirstLaunchDetection(autoPrefs, true, 64, 3840, 2160, "Mali-450 MP") == PerformanceTier.TIER_BALANCED
                         && PerformanceTier.readAutoTier(autoPrefs) == PerformanceTier.TIER_BALANCED);
 

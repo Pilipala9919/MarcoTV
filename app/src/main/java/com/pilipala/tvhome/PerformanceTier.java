@@ -41,6 +41,7 @@ final class PerformanceTier {
     static final String KEY_AUTO_TIER = "auto_tier";
     static final String KEY_AUTO_REASON = "auto_reason";
     static final String KEY_AUTO_RENDERER = "gles_renderer";
+    static final String REASON_UPGRADE_DEFAULT = "upgrade_default";
 
     static final String[] TIER_LABELS = {"效果优先", "均衡", "流畅优先"};
     static final String[] OVERRIDE_LABELS = {"自动（按设备推荐）", "效果优先", "均衡", "流畅优先"};
@@ -225,8 +226,35 @@ final class PerformanceTier {
         return clampTier(autoPrefs.getInt(KEY_AUTO_TIER, TIER_QUALITY));
     }
 
+    static boolean isFreshInstall(SharedPreferences homePrefs) {
+        return homePrefs == null || homePrefs.getAll().isEmpty();
+    }
+
     static boolean shouldRunFirstLaunchDetection(SharedPreferences autoPrefs) {
         return autoPrefs == null || !autoPrefs.getBoolean(KEY_AUTO_DETECTED, false);
+    }
+
+    /** Hardware auto-downgrade + GLES probe run strictly on fresh installs, never upgrade installs. */
+    static boolean shouldProbeHardwareAutoTier(SharedPreferences autoPrefs, boolean freshInstall) {
+        return freshInstall && shouldRunFirstLaunchDetection(autoPrefs);
+    }
+
+    /**
+     * Upgrade installs (existing "home" preferences) default their automatic tier to Quality-first
+     * so existing users are never silently downgraded upon upgrading.
+     */
+    static int saveUpgradeInstallDefault(SharedPreferences autoPrefs) {
+        if (autoPrefs == null) return TIER_QUALITY;
+        if (autoPrefs.getBoolean(KEY_AUTO_DETECTED, false)) {
+            return readAutoTier(autoPrefs);
+        }
+        autoPrefs.edit()
+                .putBoolean(KEY_AUTO_DETECTED, true)
+                .putInt(KEY_AUTO_TIER, TIER_QUALITY)
+                .putString(KEY_AUTO_REASON, REASON_UPGRADE_DEFAULT)
+                .putString(KEY_AUTO_RENDERER, "")
+                .apply();
+        return TIER_QUALITY;
     }
 
     /** Runs once on first launch; subsequent calls preserve the recorded auto tier. */
@@ -273,14 +301,25 @@ final class PerformanceTier {
         return context.getSharedPreferences(AUTO_PREFS_NAME, Context.MODE_PRIVATE);
     }
 
-    /** Returns saved first-launch auto tier, or a fast non-GL fallback before background probe finishes. */
-    static int readCachedOrImmediateFallback(Context context) {
+    /**
+     * Returns saved auto tier, persists Quality-first default for upgrade installs, or returns a
+     * fast non-GL hardware fallback for fresh installs before the post-first-frame GLES probe runs.
+     */
+    static int readCachedOrInitialFallback(Context context, boolean freshInstall) {
         SharedPreferences auto = autoPrefs(context);
         if (auto.getBoolean(KEY_AUTO_DETECTED, false)) {
             return readAutoTier(auto);
         }
+        if (!freshInstall) {
+            return saveUpgradeInstallDefault(auto);
+        }
         DeviceHardware hw = readDeviceHardware(context);
         return detectTier(hw.lowRam, hw.memoryClassMb, hw.widthPx, hw.heightPx, "");
+    }
+
+    /** Returns saved first-launch auto tier, or a fast non-GL fallback before background probe finishes. */
+    static int readCachedOrImmediateFallback(Context context) {
+        return readCachedOrInitialFallback(context, true);
     }
 
     /** Persists first-launch auto-detection using hardware metrics and GLES renderer string. */
