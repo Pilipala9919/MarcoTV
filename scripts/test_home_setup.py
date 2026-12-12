@@ -1,27 +1,48 @@
 # Copyright (C) 2026 Pilipala
 # SPDX-License-Identifier: GPL-3.0-only
 """Offline state-policy checks. No device or system settings are modified."""
-import os, subprocess
+import os, subprocess, sys
 from build import ROOT, JDK, ANDROID, executable
 
+
+def run_checked(cmd, *, timeout=None):
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        if exc.stdout:
+            out = exc.stdout.decode('utf-8', 'replace') if isinstance(exc.stdout, bytes) else exc.stdout
+            print(out, end='', flush=True)
+        if exc.stderr:
+            err = exc.stderr.decode('utf-8', 'replace') if isinstance(exc.stderr, bytes) else exc.stderr
+            print(err, end='', file=sys.stderr, flush=True)
+        raise
+    if result.returncode != 0:
+        if result.stdout:
+            print(result.stdout, end='', flush=True)
+        if result.stderr:
+            print(result.stderr, end='', file=sys.stderr, flush=True)
+        raise subprocess.CalledProcessError(result.returncode, result.args, result.stdout, result.stderr)
+    return result
+
+
 folder=ROOT/'build/home-setup-policy';folder.mkdir(parents=True,exist_ok=True)
-subprocess.run([str(executable(JDK/'bin','javac')),'-encoding','UTF-8','-d',str(folder),
+run_checked([str(executable(JDK/'bin','javac')),'-encoding','UTF-8','-d',str(folder),
     str(ROOT/'app/src/main/java/com/pilipala/tvhome/HomeSetupPolicy.java'),
     str(ROOT/'app/src/main/java/com/pilipala/tvhome/HomeInputGate.java'),
     str(ROOT/'app/src/main/java/com/pilipala/tvhome/HomeHeaderMenu.java'),
     str(ROOT/'app/src/main/java/com/pilipala/tvhome/OemLauncherExperimentPolicy.java'),
     str(ROOT/'app/src/main/java/com/pilipala/tvhome/HomeWindowPullPolicy.java'),
     str(ROOT/'app/src/main/java/com/pilipala/tvhome/HomePressTracker.java'),
-    str(ROOT/'scripts/HomeSetupChecks.java')],check=True)
-result=subprocess.run([str(executable(JDK/'bin','java')),'-cp',str(folder),'com.pilipala.tvhome.HomeSetupChecks'],check=True,capture_output=True,text=True)
+    str(ROOT/'scripts/HomeSetupChecks.java')])
+result=run_checked([str(executable(JDK/'bin','java')),'-cp',str(folder),'com.pilipala.tvhome.HomeSetupChecks'],timeout=30)
 (folder/'result.txt').write_text(result.stdout,encoding='utf8');print(result.stdout)
 
 # Only Android Base64 is shimmed; the protocol/key/socket code is compiled unchanged.
 stub=folder/'android/util/Base64.java';stub.parent.mkdir(parents=True,exist_ok=True)
 stub.write_text('package android.util; public class Base64 {public static final int NO_WRAP=2; public static String encodeToString(byte[] b,int flags){return java.util.Base64.getEncoder().encodeToString(b);}}',encoding='utf8')
-subprocess.run([str(executable(JDK/'bin','javac')),'-encoding','UTF-8','-d',str(folder),str(stub),
-    str(ROOT/'app/src/main/java/com/pilipala/tvhome/LocalAdbWire.java'),str(ROOT/'scripts/LocalAdbWireChecks.java')],check=True)
-result=subprocess.run([str(executable(JDK/'bin','java')),'-cp',str(folder),'com.pilipala.tvhome.LocalAdbWireChecks',str(folder/'fixture-key')],check=True,capture_output=True,text=True,timeout=40)
+run_checked([str(executable(JDK/'bin','javac')),'-encoding','UTF-8','-d',str(folder),str(stub),
+    str(ROOT/'app/src/main/java/com/pilipala/tvhome/LocalAdbWire.java'),str(ROOT/'scripts/LocalAdbWireChecks.java')])
+result=run_checked([str(executable(JDK/'bin','java')),'-cp',str(folder),'com.pilipala.tvhome.LocalAdbWireChecks',str(folder/'fixture-key')],timeout=40)
 (folder/'transport-result.txt').write_text(result.stdout,encoding='utf8');print(result.stdout)
 
 # End-to-end production flow checks: compiles real DefaultHomePanel, HomeSetup, SystemIntegration,
@@ -42,7 +63,7 @@ android_stubs={
   public static class VERSION { public static int SDK_INT=28; public static String RELEASE="9"; }
  }''',
  'android/os/SystemClock.java': '''package android.os;
- public class SystemClock { public static long elapsed=10000L; public static long elapsedRealtime(){return elapsed;} }''',
+ public class SystemClock { public static volatile long elapsed=10000L; public static long elapsedRealtime(){return elapsed;} }''',
  'android/os/Looper.java': '''package android.os;
  public class Looper { public static Looper getMainLooper(){return new Looper();} }''',
  'android/os/Handler.java': '''package android.os;
@@ -315,8 +336,8 @@ android_stubs={
   public UserManager userManager=new UserManager();
   public PowerManager powerManager=new PowerManager();
   public boolean secureAuthorized,roleAvailable,startActivityThrows;
-  public final List<Intent> startedActivities=new ArrayList<>();
-  public final List<Integer> startedReqCodes=new ArrayList<>();
+  public final List<Intent> startedActivities=Collections.synchronizedList(new ArrayList<>());
+  public final List<Integer> startedReqCodes=Collections.synchronizedList(new ArrayList<>());
   public Context getApplicationContext(){return this;}
   public Context createDeviceProtectedStorageContext(){return this;}
   public String getPackageName(){return "com.pilipala.tvhome";}
@@ -368,8 +389,8 @@ flow_files += [ROOT/'app/src/main/java/com/pilipala/tvhome'/n for n in prod_name
 flow_files += [ROOT/'app/src/main/java/io/nayuki/qrcodegen'/n for n in ['BitBuffer.java','DataTooLongException.java','QrSegment.java','QrCode.java']]
 flow_files += [ROOT/'scripts/HomeFlowChecks.java']
 flow_cp=os.pathsep.join([str(flow),str(json_jar),str(ANDROID)])
-subprocess.run([str(executable(JDK/'bin','javac')),'-encoding','UTF-8','-cp',flow_cp,'-d',str(flow),*[str(p) for p in flow_files]],check=True)
-result=subprocess.run([str(executable(JDK/'bin','java')),f'-Dfixture.dir={flow}','-cp',flow_cp,'com.pilipala.tvhome.HomeFlowChecks'],check=True,capture_output=True,text=True,timeout=30)
+run_checked([str(executable(JDK/'bin','javac')),'-encoding','UTF-8','-cp',flow_cp,'-d',str(flow),*[str(p) for p in flow_files]])
+result=run_checked([str(executable(JDK/'bin','java')),f'-Dfixture.dir={flow}','-cp',flow_cp,'com.pilipala.tvhome.HomeFlowChecks'],timeout=30)
 (flow/'result.txt').write_text(result.stdout,encoding='utf8');print(result.stdout)
 
 # Verify accessibility service XML never enables key filtering by default while keeping opt-in capability.
@@ -418,9 +439,9 @@ svc_stubs['android/content/Intent.java']=svc_stubs['android/content/Intent.java'
  '  public static final String ACTION_SCREEN_ON="android.intent.action.SCREEN_ON";'
 )
 svc_stubs['android/content/Context.java']=svc_stubs['android/content/Context.java'].replace(
- 'public final List<Integer> startedReqCodes=new ArrayList<>();',
- 'public final List<Integer> startedReqCodes=new ArrayList<>();\n'
- '  public final List<BroadcastReceiver> registeredReceivers=new ArrayList<>();\n'
+ 'public final List<Integer> startedReqCodes=Collections.synchronizedList(new ArrayList<>());',
+ 'public final List<Integer> startedReqCodes=Collections.synchronizedList(new ArrayList<>());\n'
+ '  public final List<BroadcastReceiver> registeredReceivers=Collections.synchronizedList(new ArrayList<>());\n'
  '  public Intent registerReceiver(BroadcastReceiver r,IntentFilter f){registeredReceivers.add(r);return null;}\n'
  '  public void unregisterReceiver(BroadcastReceiver r){registeredReceivers.remove(r);}\n'
  '  public void dispatchBroadcast(Intent i){for(BroadcastReceiver r:new ArrayList<>(registeredReceivers))r.onReceive(this,i);}'
@@ -503,10 +524,6 @@ svc_prod_names=[
 svc_files += [ROOT/'app/src/main/java/com/pilipala/tvhome'/n for n in svc_prod_names]
 svc_files += [ROOT/'scripts/HomeKeyServiceChecks.java']
 svc_cp=os.pathsep.join([str(svc),str(json_jar),str(ANDROID)])
-subprocess.run([str(executable(JDK/'bin','javac')),'-encoding','UTF-8','-cp',svc_cp,'-d',str(svc),*[str(p) for p in svc_files]],check=True)
-result=subprocess.run([str(executable(JDK/'bin','java')),f'-Dfixture.dir={svc}','-cp',svc_cp,'com.pilipala.tvhome.HomeKeyServiceChecks'],capture_output=True,text=True,timeout=30)
-if result.returncode != 0:
-    if result.stdout: print(result.stdout, end='')
-    if result.stderr: print(result.stderr, end='')
-    raise subprocess.CalledProcessError(result.returncode, result.args, result.stdout, result.stderr)
+run_checked([str(executable(JDK/'bin','javac')),'-encoding','UTF-8','-cp',svc_cp,'-d',str(svc),*[str(p) for p in svc_files]])
+result=run_checked([str(executable(JDK/'bin','java')),f'-Dfixture.dir={svc}','-cp',svc_cp,'com.pilipala.tvhome.HomeKeyServiceChecks'],timeout=30)
 (svc/'result.txt').write_text(result.stdout,encoding='utf8');print(result.stdout)

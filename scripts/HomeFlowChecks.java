@@ -36,6 +36,15 @@ public final class HomeFlowChecks {
         ex.submit(() -> { }).get(5, TimeUnit.SECONDS);
     }
 
+    static void awaitAuthorizerWorker(LocalHomeAuthorizer auth) throws Exception {
+        Field f = LocalHomeAuthorizer.class.getDeclaredField("worker");
+        f.setAccessible(true);
+        ExecutorService ex = (ExecutorService) f.get(auth);
+        if (!ex.awaitTermination(5, TimeUnit.SECONDS)) {
+            throw new AssertionError("LocalHomeAuthorizer worker did not terminate within 5s");
+        }
+    }
+
     static ResolveInfo homeEntry(String pkg, String cls, boolean enabled, boolean exported, boolean appEnabled, boolean system) {
         ResolveInfo r = new ResolveInfo();
         r.activityInfo = new ActivityInfo();
@@ -50,6 +59,8 @@ public final class HomeFlowChecks {
     }
 
     static MainActivity freshEnv() {
+        try { drainBridgeSync(); } catch (Exception e) { throw new RuntimeException(e); }
+        LocalHomeAuthorizer.testSleeper = ms -> SystemClock.elapsed += ms;
         BuildEdition.RESTRICTED = false;
         Build.MANUFACTURER = "Xiaomi";
         Build.BRAND = "Xiaomi";
@@ -678,6 +689,8 @@ public final class HomeFlowChecks {
                 && SystemIntegration.authorized(host)
                 && HomeSetup.paused(host)
                 && "prior pause".equals(host.sysPrefs.getString("setup_pause_reason", "")));
+        drainBridgeSync();
+        TaskBridgeClient.resetForTest();
     }
 
     static void testRound2Regressions() throws Exception {
@@ -1273,6 +1286,8 @@ public final class HomeFlowChecks {
                 && !SystemIntegration.homeIsOurs(host)
                 && manualSummary.contains("人工观察记录")
                 && manualSummary.contains("未经自动关联"));
+        drainBridgeSync();
+        TaskBridgeClient.resetForTest();
     }
 
     static void testRound3Counterexamples() throws Exception {
@@ -1647,6 +1662,8 @@ public final class HomeFlowChecks {
                 host.startedActivities.size() == 2
                 && !host.sysPrefs.contains("setup_home_deadline")
                 && host.sysPrefs.getInt("boot_req_boot", -1) == 5);
+        drainBridgeSync();
+        TaskBridgeClient.resetForTest();
     }
 
     static void testRound4EdgeCases() throws Exception {
@@ -1924,6 +1941,8 @@ public final class HomeFlowChecks {
                 !HomeSetup.paused(host)
                 && host.sysPrefs.getBoolean("setup_native_seen", false)
                 && host.sysPrefs.getBoolean("boot_home", false));
+        drainBridgeSync();
+        TaskBridgeClient.resetForTest();
     }
 
     static void testGuardModeAndFilterRefresh() throws Exception {
@@ -2231,9 +2250,10 @@ public final class HomeFlowChecks {
             }
         });
         check("p2_3_window_mode_allows_bridge_wake", TaskBridgeClient.shouldEnableWake(bridgeHost));
+        drainBridgeSync();
+        modeBridgeConfigs.clear();
         SystemIntegration.setGuardMode(bridgeHost, HomeSetupPolicy.GuardMode.NATIVE_KEYS_ONLY);
-        long deadline = System.currentTimeMillis() + 2000;
-        while (modeBridgeConfigs.isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(10);
+        drainBridgeSync();
         check("p2_3_native_keys_only_disables_and_syncs_bridge_wake_off",
                 !TaskBridgeClient.shouldEnableWake(bridgeHost)
                 && !modeBridgeConfigs.isEmpty()
@@ -2241,12 +2261,13 @@ public final class HomeFlowChecks {
 
         int beforeRestoreCfg = modeBridgeConfigs.size();
         SystemIntegration.setGuardMode(bridgeHost, HomeSetupPolicy.GuardMode.WINDOW_PULLBACK);
-        deadline = System.currentTimeMillis() + 2000;
-        while (modeBridgeConfigs.size() <= beforeRestoreCfg && System.currentTimeMillis() < deadline) Thread.sleep(10);
+        drainBridgeSync();
         check("p2_3_switching_back_to_window_syncs_bridge_wake_on",
                 TaskBridgeClient.shouldEnableWake(bridgeHost)
                 && modeBridgeConfigs.size() > beforeRestoreCfg
                 && modeBridgeConfigs.get(modeBridgeConfigs.size() - 1).optBoolean("wake", false));
+        drainBridgeSync();
+        TaskBridgeClient.resetForTest();
 
         // === Round 5 Upgrade Rebind Regressions ===
         // 1A (P1): Only Marco enabled; removal write puts services="" OK but putInt(0) FAILS ->
@@ -3119,6 +3140,7 @@ public final class HomeFlowChecks {
                 && noSnapLatch.await(5, TimeUnit.SECONDS)
                 && noSnapConnects.get() == 0
                 && noSnapAuthRes[0] != null && noSnapAuthRes[0].contains("未执行任何修改"));
+        awaitAuthorizerWorker(noSnapAuth);
 
         // Wrong user ID snapshot (saved for user 0, restore invoked as user 10) -> ZERO writes!
         MainActivity wrongUserHost = freshEnv();
@@ -3193,6 +3215,8 @@ public final class HomeFlowChecks {
         SystemIntegration.saveOemExperimentSnapshot(slowHost, 0, "com.oem.tvhome/com.oem.tvhome.Main",
                 "com.oem.tvhome", PackageManager.COMPONENT_ENABLED_STATE_DEFAULT);
         final boolean[] sawMainThreadInShell = {false};
+        final CountDownLatch slowEnteredShell = new CountDownLatch(1);
+        final CountDownLatch slowReleaseShell = new CountDownLatch(1);
         final CountDownLatch slowDone = new CountDownLatch(1);
         final String[] slowOutcome = {null};
         LocalHomeAuthorizer slowAuth = new LocalHomeAuthorizer(slowHost, () -> new LocalHomeAuthorizer.OemShellSession() {
@@ -3202,8 +3226,9 @@ public final class HomeFlowChecks {
                     if (Handler.inMainPost.get() || Thread.currentThread() == testMainThread) sawMainThreadInShell[0] = true;
                     if ("id -u".equals(cmd)) return "2000";
                     if ("cmd package help".equals(cmd)) return "  set-home-activity TARGET";
-                    Thread.sleep(120); // simulate slow ADB shell response
                     if (cmd.contains("pm default-state --user 0 'com.oem.tvhome'")) {
+                        slowEnteredShell.countDown();
+                        if (!slowReleaseShell.await(5, TimeUnit.SECONDS)) throw new java.io.IOException("release timeout");
                         slowOem.activityInfo.applicationInfo.enabled = true;
                         slowHost.pm.appEnabledStates.put("com.oem.tvhome", PackageManager.COMPONENT_ENABLED_STATE_DEFAULT);
                     }
@@ -3218,8 +3243,13 @@ public final class HomeFlowChecks {
             @Override public void close() {}
         }, OemLauncherExperimentPolicy.VERIFIED_ALLOWLIST);
         slowAuth.restoreOemExperiment(res -> { slowOutcome[0] = res; slowDone.countDown(); });
+        boolean workerStartedWhileMainFree = slowEnteredShell.await(5, TimeUnit.SECONDS);
+        slowReleaseShell.countDown();
+        boolean slowCompleted = slowDone.await(5, TimeUnit.SECONDS);
+        awaitAuthorizerWorker(slowAuth);
         check("codex_3d_slow_oem_restore_runs_off_main_thread_and_succeeds",
-                slowDone.await(5, TimeUnit.SECONDS)
+                workerStartedWhileMainFree
+                && slowCompleted
                 && !sawMainThreadInShell[0]
                 && slowOutcome[0] != null && slowOutcome[0].contains("已按快照恢复原厂桌面")
                 && !SystemIntegration.hasValidOemExperimentSnapshot(slowHost, 0));
@@ -3238,7 +3268,12 @@ public final class HomeFlowChecks {
                     if ("id -u".equals(cmd)) return "2000";
                     if (cmd.contains("pm default-state")) {
                         enteredShell.countDown();
-                        try { Thread.sleep(5000); } catch (InterruptedException ie) { throw new java.io.IOException("cancelled"); }
+                        try {
+                            closedLatch.await(5, TimeUnit.SECONDS);
+                        } catch (InterruptedException ie) {
+                            throw new java.io.IOException("cancelled");
+                        }
+                        throw new java.io.IOException("cancelled");
                     }
                     if (cmd.contains("set-home-activity")) selectHomeCalls.incrementAndGet();
                     return "";
@@ -3250,10 +3285,12 @@ public final class HomeFlowChecks {
         }, OemLauncherExperimentPolicy.VERIFIED_ALLOWLIST);
         cancelAuth.restoreOemExperiment(res -> cancelCallbacks.incrementAndGet());
         check("codex_3d_mid_flight_cancel_closes_session_keeps_snapshot_no_callback",
-                enteredShell.await(3, TimeUnit.SECONDS));
+                enteredShell.await(5, TimeUnit.SECONDS));
         cancelAuth.cancel();
+        boolean cancelClosed = closedLatch.await(5, TimeUnit.SECONDS);
+        awaitAuthorizerWorker(cancelAuth);
         check("codex_3d_mid_flight_cancel_verified",
-                closedLatch.await(3, TimeUnit.SECONDS)
+                cancelClosed
                 && selectHomeCalls.get() == 0
                 && cancelCallbacks.get() == 0
                 && SystemIntegration.hasValidOemExperimentSnapshot(cancelHost, 0));
@@ -3685,6 +3722,7 @@ public final class HomeFlowChecks {
         // (4) No-click control -> 0 retries, write failure preserved!
         // =========================================================================
         for (int entry = 0; entry < 2; entry++) {
+            drainBridgeSync();
             TaskBridgeClient.resetForTest();
             MainActivity sHost = freshEnv();
             sHost.sysPrefs.edit().putBoolean("home_compat", true).commit();
@@ -3694,6 +3732,7 @@ public final class HomeFlowChecks {
             final AtomicInteger clickRetries = new AtomicInteger();
             final boolean[] sWriteFailed = {true};
             final boolean[] sAssist = {false};
+            final CountDownLatch[] statusGate = {null};
             IBinder slowStatusV3 = new IBinder() {
                 @Override public boolean isBinderAlive() { return true; }
                 @Override public void linkToDeath(DeathRecipient r, int flags) { }
@@ -3704,7 +3743,11 @@ public final class HomeFlowChecks {
                         String act = req.optString("action");
                         JSONObject ans = new JSONObject().put("ok", true);
                         if ("status".equals(act)) {
-                            Thread.sleep(2); // matches Codex's 2ms status probe
+                            CountDownLatch gate = statusGate[0];
+                            if (gate != null) {
+                                statusGate[0] = null;
+                                gate.await(5, TimeUnit.SECONDS);
+                            }
                             boolean active = sAssist[0] && !sWriteFailed[0];
                             ans.put("volumeProtocolVersion", 3).put("volumeAssist", sAssist[0])
                                     .put("volumeAssistActive", active).put("volumeAudioReady", !sWriteFailed[0])
@@ -3730,6 +3773,9 @@ public final class HomeFlowChecks {
             for (int c = 0; c < 10; c++) {
                 sWriteFailed[0] = true;
                 clickRetries.set(0);
+                // Alternate deterministic mid-preStatus overlap (latch-gated) and immediate fast path — zero Thread.sleep!
+                CountDownLatch clickDone = (c % 2 == 1) ? new CountDownLatch(1) : null;
+                statusGate[0] = clickDone;
                 if (entry == 0) {
                     sHost.defaultHome.show();
                     sHost.dialogs.active().clickItem(3);
@@ -3738,6 +3784,7 @@ public final class HomeFlowChecks {
                     SystemIntegration.homeGestures(sHost, sHost.dialogs::show);
                     sHost.dialogs.active().clickItem(2);
                 }
+                if (clickDone != null) clickDone.countDown();
                 drainBridgeSync();
                 if (clickRetries.get() != 1) allExactOne = false;
                 sHost.closeMenus();
@@ -3851,6 +3898,7 @@ public final class HomeFlowChecks {
             };
             final boolean[] armedSwap = {false};
             final boolean[] didSwap = {false};
+            final CountDownLatch clickFinished = new CountDownLatch(1);
             final IBinder firstV3 = new IBinder() {
                 @Override public boolean isBinderAlive() { return true; }
                 @Override public void linkToDeath(DeathRecipient r, int flags) { }
@@ -3864,6 +3912,9 @@ public final class HomeFlowChecks {
                         }
                         if (armedSwap[0] && !didSwap[0]) {
                             if (!swapAfterSend && "status".equals(act)) {
+                                // Ensure clickItem(0) finishes arming pendingRetryGeneration on firstV3
+                                // before swapping to secondV3 mid-preStatus (eliminates setGuardMode vs retry race).
+                                clickFinished.await(5, TimeUnit.SECONDS);
                                 didSwap[0] = true;
                                 TaskBridgeClient.attach(swHost, secondV3);
                             } else if (swapAfterSend && "configure".equals(act) && req.optBoolean("retryVolumeAssist", false)) {
@@ -3889,6 +3940,7 @@ public final class HomeFlowChecks {
             swHost.defaultHome.show();
             swHost.dialogs.active().clickItem(3);
             swHost.dialogs.active().clickItem(0);
+            clickFinished.countDown();
             drainBridgeSync();
             TaskBridgeClient.configure(swHost); // subsequent sync on new peer must also send 0 retries
             check("1383c3e_p2_peer_swap_" + (swapAfterSend ? "post_send" : "pre_status") + "_new_peer_zero_retries",
@@ -3897,6 +3949,7 @@ public final class HomeFlowChecks {
                     && secondRetries.get() == 0);
             swHost.closeMenus();
         }
+        drainBridgeSync();
         TaskBridgeClient.resetForTest();
 
         // 3B UI: When system refuses to revoke filter bit, DefaultHomePanel shows one-click release action
@@ -3956,8 +4009,10 @@ public final class HomeFlowChecks {
             @Override public void close() {}
         }, OemLauncherExperimentPolicy.VERIFIED_ALLOWLIST);
         extAuth.restoreOemExperiment(res -> { extOutcome[0] = res; extLatch.countDown(); });
+        boolean extDone = extLatch.await(5, TimeUnit.SECONDS);
+        awaitAuthorizerWorker(extAuth);
         check("codex82_4b_external_restore_clears_snapshot_with_zero_adb_connects",
-                extLatch.await(5, TimeUnit.SECONDS)
+                extDone
                 && extConnects.get() == 0
                 && extOutcome[0] != null && extOutcome[0].contains("未执行 ADB 写入")
                 && !SystemIntegration.hasValidOemExperimentSnapshot(extRestoredHost, 0));
@@ -4093,9 +4148,12 @@ public final class HomeFlowChecks {
             };
         }, testAllowlist);
         cancelAuthHolder[0].disableOemExperiment(res -> oemCancelCallbacks.incrementAndGet());
+        boolean cancelDisabledOk = oemDisabledLatch.await(5, TimeUnit.SECONDS);
+        boolean cancelRollbackOk = oemRollbackDoneLatch.await(5, TimeUnit.SECONDS);
+        awaitAuthorizerWorker(cancelAuthHolder[0]);
         check("f0983a3_oem_cancel_after_disable_rolls_back_via_independent_session",
-                oemDisabledLatch.await(3, TimeUnit.SECONDS)
-                && oemRollbackDoneLatch.await(3, TimeUnit.SECONDS)
+                cancelDisabledOk
+                && cancelRollbackOk
                 && oemCancelSessions.get() >= 2
                 && oemCancelRestoreCmds.get() >= 2
                 && oemCancelCallbacks.get() == 0
@@ -4149,8 +4207,10 @@ public final class HomeFlowChecks {
             };
         }, testAllowlist);
         deadlineAuth.disableOemExperiment(res -> { oemDeadlineOutcome[0] = res; oemDeadlineCallbackLatch.countDown(); });
+        boolean deadlineDone = oemDeadlineCallbackLatch.await(5, TimeUnit.SECONDS);
+        awaitAuthorizerWorker(deadlineAuth);
         check("f0983a3_oem_deadline_after_disable_rolls_back_via_independent_session",
-                oemDeadlineCallbackLatch.await(5, TimeUnit.SECONDS)
+                deadlineDone
                 && oemDeadlineSessions.get() >= 2
                 && oemDeadlineRestoreCmds.get() >= 2
                 && deadlineAuth.issue() == HomeDeviceGuide.Issue.TIMEOUT
@@ -4197,8 +4257,10 @@ public final class HomeFlowChecks {
             @Override public void close() {}
         }, testAllowlist);
         noFgAuth.disableOemExperiment(res -> { noFgOutcome[0] = res; noFgLatch.countDown(); });
+        boolean noFgDone = noFgLatch.await(5, TimeUnit.SECONDS);
+        awaitAuthorizerWorker(noFgAuth);
         check("f0983a3_oem_disable_without_actual_foreground_rolls_back_never_reports_success",
-                noFgLatch.await(5, TimeUnit.SECONDS)
+                noFgDone
                 && noFgRestoreCmds.get() >= 2
                 && noFgOutcome[0] != null
                 && !noFgOutcome[0].contains("已停用原厂桌面")

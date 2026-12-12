@@ -13,6 +13,8 @@ import java.util.concurrent.*;
 /** Explicit local-only setup. No arbitrary commands, boot ADB reconnect or OEM guesses. */
 final class LocalHomeAuthorizer {
     interface Result { void complete(String text); }
+    interface Sleeper { void sleep(long millis) throws InterruptedException; }
+    static volatile Sleeper testSleeper;
     private final Context context;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -242,6 +244,12 @@ final class LocalHomeAuthorizer {
         });
     }
 
+    private static void sleepMs(long millis) throws InterruptedException {
+        Sleeper custom = testSleeper;
+        if (custom != null) custom.sleep(millis);
+        else Thread.sleep(millis);
+    }
+
     private void check() throws IOException {
         if (SystemClock.elapsedRealtime() >= deadline) expired = true;
         if (cancelled || expired)
@@ -367,7 +375,7 @@ final class LocalHomeAuthorizer {
         });
         if (rebind) {
             // Let AccessibilityManager observe the removal before adding our entry back.
-            Thread.sleep(700);
+            sleepMs(700);
             check();
         }
         onMain(() -> {
@@ -379,7 +387,7 @@ final class LocalHomeAuthorizer {
         for (int i=0; i<30; i++) {
             check();
             if (HomeKeyService.connected || !onMain(() -> HomeSetup.serviceEnabled(context))) break;
-            Thread.sleep(100);
+            sleepMs(100);
         }
         return onMain(() -> {
             boolean enabled = HomeSetup.serviceEnabled(context);
