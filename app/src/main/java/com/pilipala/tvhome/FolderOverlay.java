@@ -32,6 +32,8 @@ final class FolderOverlay extends FrameLayout {
     private boolean open;
     private float reveal;
     private Runnable onClosedRestoreFocus;
+    private int lastNavKeyCode = KeyEvent.KEYCODE_DPAD_RIGHT;
+    private boolean suppressFocusSound;
 
     FolderOverlay(MainActivity host) {
         super(host);
@@ -198,9 +200,14 @@ final class FolderOverlay extends FrameLayout {
             revealMotion.snap(0f);
             revealMotion.to(1f);
         }
+        suppressFocusSound = true;
         post(() -> {
-            if (grid.getChildCount() > 0) grid.getChildAt(0).requestFocus();
-            else renameBtn.requestFocus();
+            try {
+                if (grid.getChildCount() > 0) grid.getChildAt(0).requestFocus();
+                else renameBtn.requestFocus();
+            } finally {
+                suppressFocusSound = false;
+            }
         });
     }
 
@@ -330,6 +337,9 @@ final class FolderOverlay extends FrameLayout {
         btn.setOnFocusChangeListener((v, hasFocus) -> {
             if (host.home != null && host.home.appearanceCache.snapFocusScale) focus.snap(hasFocus ? 1f : 0f);
             else focus.to(hasFocus ? 1f : 0f);
+            if (hasFocus && open && !suppressFocusSound) {
+                KeySoundPolicy.playNavigation(FolderOverlay.this, keySoundEnabled(), lastNavKeyCode);
+            }
         });
         btn.setOnClickListener(onClick);
         return btn;
@@ -345,12 +355,11 @@ final class FolderOverlay extends FrameLayout {
             if (event.getAction() == KeyEvent.ACTION_UP) close();
             return true;
         }
-        View before = event.getAction() == KeyEvent.ACTION_DOWN ? findFocus() : null;
-        boolean handled = super.dispatchKeyEvent(event);
-        if (event.getAction() == KeyEvent.ACTION_DOWN && findFocus() != before) {
-            KeySoundPolicy.playNavigation(this, keySoundEnabled(), event.getKeyCode());
+        if (event.getAction() == KeyEvent.ACTION_DOWN
+                && KeySoundPolicy.navigationSoundForKeyCode(event.getKeyCode()) >= 0) {
+            lastNavKeyCode = event.getKeyCode();
         }
-        return handled;
+        return super.dispatchKeyEvent(event);
     }
 
     private final class FolderTileView extends View {
@@ -386,6 +395,9 @@ final class FolderOverlay extends FrameLayout {
             setOnFocusChangeListener((v, hasFocus) -> {
                 if (host.home != null && host.home.appearanceCache.snapFocusScale) focusMotion.snap(hasFocus ? 1f : 0f);
                 else focusMotion.to(hasFocus ? 1f : 0f);
+                if (hasFocus && open && !suppressFocusSound) {
+                    KeySoundPolicy.playNavigation(FolderOverlay.this, keySoundEnabled(), lastNavKeyCode);
+                }
             });
         }
 

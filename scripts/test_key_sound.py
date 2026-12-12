@@ -45,6 +45,11 @@ assert 'KeySoundPolicy.playClick(' in cc_src, 'ControlCenter must play click key
 folder_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/FolderOverlay.java').read_text(encoding='utf-8')
 assert 'KeySoundPolicy.playNavigation(' in folder_src, 'FolderOverlay must play navigation key sounds on focus movement'
 assert 'KeySoundPolicy.playClick(' in folder_src, 'FolderOverlay must play click key sounds on confirm'
+dispatch_block = folder_src[folder_src.index('public boolean dispatchKeyEvent('):folder_src.index('private final class FolderTileView')]
+tile_block = folder_src[folder_src.index('private final class FolderTileView'):]
+assert 'KeySoundPolicy.playNavigation(' not in dispatch_block, 'FolderOverlay.dispatchKeyEvent must not play navigation sound via findFocus diff'
+assert 'setOnFocusChangeListener' in tile_block and 'KeySoundPolicy.playNavigation(' in tile_block, \
+    'FolderTileView must play navigation key sound inside OnFocusChange callback'
 
 settings_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/SettingsScreen.java').read_text(encoding='utf-8')
 assert 'case "key_sound_enabled":' in settings_src, 'SettingsScreen must handle key_sound_enabled toggle'
