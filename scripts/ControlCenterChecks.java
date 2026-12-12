@@ -218,6 +218,32 @@ public final class ControlCenterChecks {
         check("volume_mute_and_media_keys_pass_through_to_system",
                 allPass && nonePass);
 
+        // Screensaver wake via long-press MENU + opening ControlCenter clears wakingKey/menu/longPressed flags
+        ControlCenterModel.HomeKeyWakeState wake = new ControlCenterModel.HomeKeyWakeState();
+        wake.onWakeFromIdle();
+        wake.menuLongPressed = true;
+        wake.menuDownTracking = true;
+        wake.longPressed = true;
+        boolean consumedWake = wake.consumeWakingKeyUp();
+        check("waking_key_up_clears_menu_and_long_press_flags",
+                consumedWake
+                && !wake.wakingKey
+                && !wake.menuLongPressed
+                && !wake.menuDownTracking
+                && !wake.longPressed
+                && !wake.consumeWakingKeyUp());
+
+        wake.onWakeFromIdle();
+        wake.menuLongPressed = true;
+        wake.longPressed = true;
+        wake.resetForOverlayOrPause();
+        check("opening_control_center_resets_waking_and_long_press_so_next_ok_works",
+                !wake.wakingKey
+                && !wake.longPressed
+                && !wake.menuLongPressed
+                && !wake.menuDownTracking
+                && !wake.consumeWakingKeyUp());
+
         // 5. Trigger rules & formatters
         check("invocation_rules_respect_toggle",
                 ControlCenterModel.shouldOpenFromTopBarUp(true, -1)

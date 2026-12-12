@@ -82,8 +82,12 @@ final class HomeView extends View {
         invalidate();
     }
     boolean idleMode;
-    private boolean wakingKey, longPressed, menuLongPressed, menuDownTracking;
+    final ControlCenterModel.HomeKeyWakeState keyWake = new ControlCenterModel.HomeKeyWakeState();
     final CardMover mover;
+    void resetKeyTrackingState() {
+        keyWake.resetForOverlayOrPause();
+        pressSelected(false);
+    }
     boolean isMoving(){
         return mover.active();
     }
@@ -2120,7 +2124,7 @@ final class HomeView extends View {
                 || code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_MENU;
         if (!navigation) return super.onKeyDown(code, event);
         if (idleMode) {
-            wakingKey = true;
+            keyWake.onWakeFromIdle();
             setIdle(false);
             return true;
         }
@@ -2149,12 +2153,12 @@ final class HomeView extends View {
         }
         if (isConfirmKey(code)) {
             if (event.getRepeatCount() == 0) {
-                longPressed = false;
+                keyWake.longPressed = false;
                 event.startTracking();
                 pressSelected(true);
             }
-            else if ((event.isLongPress() || event.getRepeatCount() >= 3) && !longPressed && row >= 0) {
-                longPressed = true;
+            else if ((event.isLongPress() || event.getRepeatCount() >= 3) && !keyWake.longPressed && row >= 0) {
+                keyWake.longPressed = true;
                 pressSelected(false);
                 host.tileOptions();
             }
@@ -2170,12 +2174,12 @@ final class HomeView extends View {
                 return true;
             }
             if (event.getRepeatCount() == 0) {
-                menuLongPressed = false;
-                menuDownTracking = true;
+                keyWake.menuLongPressed = false;
+                keyWake.menuDownTracking = true;
                 event.startTracking();
-            } else if ((event.isLongPress() || event.getRepeatCount() >= 3) && !menuLongPressed) {
-                menuLongPressed = true;
-                menuDownTracking = false;
+            } else if ((event.isLongPress() || event.getRepeatCount() >= 3) && !keyWake.menuLongPressed) {
+                keyWake.menuLongPressed = true;
+                keyWake.menuDownTracking = false;
                 host.openControlCenter();
             }
             return true;
@@ -2282,9 +2286,9 @@ final class HomeView extends View {
     }
 
     @Override public boolean onKeyLongPress(int code, KeyEvent event) {
-        if (code == KeyEvent.KEYCODE_MENU && host.controlCenterEnabled() && !menuLongPressed) {
-            menuLongPressed = true;
-            menuDownTracking = false;
+        if (code == KeyEvent.KEYCODE_MENU && host.controlCenterEnabled() && !keyWake.menuLongPressed) {
+            keyWake.menuLongPressed = true;
+            keyWake.menuDownTracking = false;
             host.openControlCenter();
             return true;
         }
@@ -2295,18 +2299,17 @@ final class HomeView extends View {
         if(host.recents.visible)return host.recents.key(code,event);
         if (launchTransition.isActive()) return true;
         if(mover.swallowKeyUp())return true;
-        if (wakingKey) {
-            wakingKey = false;
+        if (keyWake.consumeWakingKeyUp()) {
             return true;
         }
         if (code == KeyEvent.KEYCODE_MENU) {
-            if (menuLongPressed) {
-                menuLongPressed = false;
-                menuDownTracking = false;
+            if (keyWake.menuLongPressed) {
+                keyWake.menuLongPressed = false;
+                keyWake.menuDownTracking = false;
                 return true;
             }
-            if (menuDownTracking) {
-                menuDownTracking = false;
+            if (keyWake.menuDownTracking) {
+                keyWake.menuDownTracking = false;
                 headerMenu.onLeaveTopRow();
                 animateFocus();
                 host.settings();
@@ -2321,8 +2324,8 @@ final class HomeView extends View {
         }
         if (isConfirmKey(code)) {
             pressSelected(false);
-            if (longPressed) {
-                longPressed = false;
+            if (keyWake.longPressed) {
+                keyWake.longPressed = false;
                 return true;
             }
             if (row == -2) {

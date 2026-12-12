@@ -69,6 +69,7 @@ public final class MainActivity extends Activity {
     void openControlCenter(){
         if(!controlCenterEnabled()||controlCenter==null||home==null||dialogs.open())return;
         if(folderOverlay!=null)folderOverlay.closeImmediate();
+        home.resetKeyTrackingState();
         controlCenter.open(home.captureFocusSnapshot());
     }
     void openFolder(Tile folder, RectF anchorRect){
@@ -464,6 +465,7 @@ public final class MainActivity extends Activity {
         if(folderOverlay!=null)folderOverlay.closeImmediate();
         if(controlCenter!=null)controlCenter.closeImmediate();
         if (home != null) {
+            home.resetKeyTrackingState();
             home.mover.reset();
             home.stopMotion(true);
             if (home.fade != null) home.fade.cancel();

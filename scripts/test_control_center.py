@@ -34,4 +34,12 @@ assert 'ControlCenterModel.shouldPassThroughToSystem(keyCode)' in key_up and 're
 poll_fn = cc_src[cc_src.index('private void sampleLiveStatus('):cc_src.index('private void sampleNetwork(')]
 assert 'model.syncVolumeFromBackend();' in poll_fn, \
     'ControlCenter.sampleLiveStatus must sync volume from backend during polling'
+
+main_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/MainActivity.java').read_text(encoding='utf-8')
+open_cc = main_src[main_src.index('void openControlCenter()'):main_src.index('void openFolder(')]
+assert 'home.resetKeyTrackingState()' in open_cc, \
+    'MainActivity.openControlCenter must reset wakingKey/longPressed/menu flags on HomeView'
+home_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/HomeView.java').read_text(encoding='utf-8')
+assert 'keyWake.onWakeFromIdle()' in home_src and 'keyWake.consumeWakingKeyUp()' in home_src, \
+    'HomeView must clear menu/long-press flags in wakingKey path'
 print('PASS control_center_source_wiring')

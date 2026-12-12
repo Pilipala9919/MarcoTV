@@ -50,6 +50,40 @@ final class ControlCenterModel {
         }
     }
 
+    /**
+     * Tracks HomeView wake-from-screensaver and long-press flags so waking via a held MENU key
+     * and opening ControlCenter never leaves stale wakingKey/longPressed flags that swallow OK.
+     */
+    static final class HomeKeyWakeState {
+        boolean wakingKey;
+        boolean longPressed;
+        boolean menuLongPressed;
+        boolean menuDownTracking;
+
+        void onWakeFromIdle() {
+            wakingKey = true;
+            longPressed = false;
+            menuLongPressed = false;
+            menuDownTracking = false;
+        }
+
+        boolean consumeWakingKeyUp() {
+            if (!wakingKey) return false;
+            wakingKey = false;
+            longPressed = false;
+            menuLongPressed = false;
+            menuDownTracking = false;
+            return true;
+        }
+
+        void resetForOverlayOrPause() {
+            wakingKey = false;
+            longPressed = false;
+            menuLongPressed = false;
+            menuDownTracking = false;
+        }
+    }
+
     interface VolumeBackend {
         int readVolume();
         int readMinVolume();
