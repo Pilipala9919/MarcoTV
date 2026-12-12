@@ -9,6 +9,9 @@ import android.graphics.drawable.Drawable;
 import android.media.tv.TvContract;
 import android.media.tv.TvInputInfo;
 import android.media.tv.TvInputManager;
+import android.os.storage.StorageManager;
+import android.os.storage.StorageVolume;
+import java.io.File;
 import java.util.*;
 
 /** Builds the home shelves from installed launchers, TV inputs and the user's card settings. */
@@ -155,6 +158,11 @@ final class AppCatalog {
             Row inputs = new Row("输入源", "\ue890");
             Row others = new Row("其他应用", "\ue5c3");
             PackageManager pm = host.getPackageManager();
+            StorageManager storageManager = null;
+            try {
+                storageManager = (StorageManager) host.getSystemService(Context.STORAGE_SERVICE);
+            } catch (RuntimeException ignored) {}
+            HashMap<String, String> presentMemberVolumeUuids = new HashMap<>();
             HashSet<String> seen = new HashSet<>();
             HashSet<String> excluded = new HashSet<>(Arrays.asList(host.getPackageName(), "com.spocky.projengmenu", "com.mitv.tvhome"));
             boolean appDiscoverySucceeded = false;
@@ -166,6 +174,7 @@ final class AppCatalog {
                     if (!excluded.contains(id) && !seen.contains(id)) {
                         try {
                             apps.tiles.add(applicationTile(r, autoCompose, pendingCompose));
+                            presentMemberVolumeUuids.put(id, resolveAppVolumeUuid(storageManager, r.activityInfo.applicationInfo));
                             seen.add(id);
                         } catch (Exception | OutOfMemoryError e) {
                             Diagnostics.event("APP_TILE_FAILED");
@@ -179,6 +188,7 @@ final class AppCatalog {
                     if (!excluded.contains(id) && !seen.contains(id)) {
                         try {
                             Tile t = applicationTile(r, autoCompose, pendingCompose);
+                            presentMemberVolumeUuids.put(id, resolveAppVolumeUuid(storageManager, r.activityInfo.applicationInfo));
                             seen.add(id);
                             if (id.equals("com.xiaomi.mitv.tvplayer") || id.equals("com.mitv.tvplayer")) apps.tiles.add(t);
                             else others.tiles.add(t);
@@ -193,6 +203,7 @@ final class AppCatalog {
                         if (r != null && r.activityInfo != null && r.activityInfo.exported && !seen.contains(tvPlayer)) {
                             try {
                                 apps.tiles.add(applicationTile(r, autoCompose, pendingCompose));
+                                presentMemberVolumeUuids.put(tvPlayer, resolveAppVolumeUuid(storageManager, r.activityInfo.applicationInfo));
                                 seen.add(tvPlayer);
                                 break;
                             } catch (Exception | OutOfMemoryError e) {
@@ -213,6 +224,7 @@ final class AppCatalog {
                         for(Iterator<Tile> it=apps.tiles.iterator();it.hasNext();)if(it.next().id.equals(id))it.remove();
                         for(Iterator<Tile> it=others.tiles.iterator();it.hasNext();)if(it.next().id.equals(id))it.remove();
                         apps.tiles.add(applicationTile(resolved, autoCompose, pendingCompose));
+                        presentMemberVolumeUuids.put(id, resolveAppVolumeUuid(storageManager, info.applicationInfo));
                         seen.add(id);
                     } catch(PackageManager.NameNotFoundException|RuntimeException ignored) { }
                 }
@@ -318,8 +330,18 @@ final class AppCatalog {
             for (Tile t : catalog) {
                 if (t != null && t.id != null) existingMemberIds.add(t.id);
             }
+            final StorageManager smRef = storageManager;
+            final HashMap<String, String> volumeStatesByUuid = new HashMap<>();
+            final HashSet<String> mountedVolumeUuids = new HashSet<>();
+            snapshotStorageVolumes(smRef, volumeStatesByUuid, mountedVolumeUuids);
+            long nowElapsedMs = android.os.SystemClock.elapsedRealtime();
+            String bootRoundKey = HomeSetup.currentBootRoundKey(host);
             host.cards.pruneUninstalledFolderMembers(existingMemberIds,
-                    externalStorageMounted, appDiscoverySucceeded, tvInputListNonEmpty);
+                    externalStorageMounted, appDiscoverySucceeded, tvInputListNonEmpty,
+                    nowElapsedMs, bootRoundKey, presentMemberVolumeUuids,
+                    (memberId, rememberedVol) -> isMemberAppVolumeMounted(
+                            pm, smRef, externalStorageMounted, volumeStatesByUuid, mountedVolumeUuids,
+                            memberId, rememberedVol));
             Map<String, List<String>> folders = host.cards.allFolders();
             if (!folders.isEmpty()) {
                 applyFoldersToRow(apps, folders);
@@ -381,6 +403,137 @@ final class AppCatalog {
                 }
             });
         });
+    }
+
+    private static void snapshotStorageVolumes(StorageManager sm,
+                                               Map<String, String> volumeStatesByUuid,
+                                               Set<String> mountedVolumeUuids) {
+        if (sm == null || android.os.Build.VERSION.SDK_INT < 24) return;
+        try {
+            List<StorageVolume> volumes = sm.getStorageVolumes();
+            if (volumes == null) return;
+            for (StorageVolume vol : volumes) {
+                if (vol == null) continue;
+                String uuid = vol.getUuid();
+                String state = vol.getState();
+                if (uuid != null && !uuid.isEmpty()) {
+                    volumeStatesByUuid.put(uuid.toLowerCase(Locale.ROOT), state == null ? "" : state);
+                    if (FolderModel.isVolumeStateMounted(state)) {
+                        mountedVolumeUuids.add(uuid);
+                    }
+                }
+            }
+        } catch (Exception | NoSuchMethodError ignored) {}
+    }
+
+    private static String resolveAppVolumeUuid(StorageManager sm, ApplicationInfo ai) {
+        if (ai == null) return "";
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            try {
+                UUID storageUuid = ai.storageUuid;
+                if (storageUuid != null) {
+                    return StorageManager.UUID_DEFAULT.equals(storageUuid) ? "" : storageUuid.toString();
+                }
+            } catch (Exception | NoSuchFieldError ignored) {}
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 24 && sm != null && ai.sourceDir != null && !ai.sourceDir.isEmpty()) {
+            try {
+                StorageVolume vol = sm.getStorageVolume(new File(ai.sourceDir));
+                if (vol != null && !vol.isPrimary() && vol.getUuid() != null && !vol.getUuid().isEmpty()) {
+                    return vol.getUuid();
+                }
+            } catch (Exception | NoSuchMethodError ignored) {}
+        }
+        return "";
+    }
+
+    private static boolean isMemberAppVolumeMounted(PackageManager pm,
+                                                    StorageManager sm,
+                                                    boolean primaryStorageMounted,
+                                                    Map<String, String> volumeStatesByUuid,
+                                                    Set<String> mountedVolumeUuids,
+                                                    String memberId,
+                                                    String rememberedVolumeUuid) {
+        if (!primaryStorageMounted) return false;
+        ApplicationInfo ai = null;
+        try {
+            int flags = android.os.Build.VERSION.SDK_INT >= 24
+                    ? PackageManager.MATCH_UNINSTALLED_PACKAGES
+                    : PackageManager.GET_UNINSTALLED_PACKAGES;
+            ai = pm.getApplicationInfo(memberId, flags);
+        } catch (Exception ignored) {}
+
+        String defaultUuid = null;
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            try {
+                defaultUuid = StorageManager.UUID_DEFAULT.toString();
+            } catch (Exception | NoSuchFieldError ignored) {}
+        }
+
+        String targetUuid = null;
+        String directState = null;
+        if (ai != null) {
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                try {
+                    if (ai.storageUuid != null && !StorageManager.UUID_DEFAULT.equals(ai.storageUuid)) {
+                        targetUuid = ai.storageUuid.toString();
+                    }
+                } catch (Exception | NoSuchFieldError ignored) {}
+            }
+            if (ai.sourceDir != null && !ai.sourceDir.isEmpty()) {
+                File srcFile = new File(ai.sourceDir);
+                if (android.os.Build.VERSION.SDK_INT >= 24 && sm != null) {
+                    try {
+                        StorageVolume sv = sm.getStorageVolume(srcFile);
+                        if (sv != null) {
+                            directState = sv.getState();
+                            if ((targetUuid == null || targetUuid.isEmpty())
+                                    && !sv.isPrimary() && sv.getUuid() != null && !sv.getUuid().isEmpty()) {
+                                targetUuid = sv.getUuid();
+                            }
+                        }
+                    } catch (Exception | NoSuchMethodError ignored) {}
+                } else if ((ai.flags & ApplicationInfo.FLAG_EXTERNAL_STORAGE) != 0) {
+                    try {
+                        String envState = android.os.Environment.getExternalStorageState(srcFile);
+                        if (envState != null && !android.os.Environment.MEDIA_UNKNOWN.equals(envState)) {
+                            directState = envState;
+                        }
+                    } catch (Exception ignored) {}
+                }
+            }
+            if ((targetUuid == null || targetUuid.isEmpty())
+                    && (ai.flags & ApplicationInfo.FLAG_EXTERNAL_STORAGE) != 0
+                    && rememberedVolumeUuid != null && !rememberedVolumeUuid.isEmpty()) {
+                targetUuid = rememberedVolumeUuid;
+            }
+        } else if (rememberedVolumeUuid != null && !rememberedVolumeUuid.isEmpty()) {
+            targetUuid = rememberedVolumeUuid;
+        }
+
+        if (targetUuid != null && !targetUuid.isEmpty()
+                && (defaultUuid == null || !targetUuid.equalsIgnoreCase(defaultUuid))) {
+            if (directState == null) {
+                String mapped = volumeStatesByUuid.get(targetUuid.toLowerCase(Locale.ROOT));
+                if (mapped != null && !mapped.isEmpty()) {
+                    directState = mapped;
+                }
+            }
+            if (directState == null && android.os.Build.VERSION.SDK_INT >= 26 && sm != null) {
+                try {
+                    File expandRoot = new File("/mnt/expand/" + targetUuid);
+                    if (expandRoot.isDirectory()) {
+                        UUID resolved = sm.getUuidForPath(expandRoot);
+                        if (resolved != null && targetUuid.equalsIgnoreCase(resolved.toString())) {
+                            directState = FolderModel.MEDIA_MOUNTED;
+                        }
+                    }
+                } catch (Exception | NoSuchMethodError ignored) {}
+            }
+        }
+
+        return FolderModel.isMemberVolumeMounted(
+                targetUuid, defaultUuid, primaryStorageMounted, directState, mountedVolumeUuids);
     }
 
     private void probeOemInputFallbacks(PackageManager pm, Row inputs) {

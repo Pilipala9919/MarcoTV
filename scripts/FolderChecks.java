@@ -191,16 +191,41 @@ public final class FolderChecks {
         // 6c. Guarded member pruning: SD unmounted skip, empty TvInputManager skip, 3 consecutive missing threshold, local-only counts
         check("missing_count_prefs_excluded_from_backup_allowlist",
                 !SettingsCatalog.allowed(FolderModel.MISSING_STATE_PREFS, "miss:com.a")
+                        && !SettingsCatalog.allowed(FolderModel.MISSING_STATE_PREFS, "miss_at:com.a")
+                        && !SettingsCatalog.allowed(FolderModel.MISSING_STATE_PREFS, "miss_boot:com.a")
+                        && !SettingsCatalog.allowed(FolderModel.MISSING_STATE_PREFS, "vol:com.a")
                         && !SettingsCatalog.allowed("cards", "miss:com.a")
+                        && FolderModel.MISSING_COUNT_MIN_INTERVAL_MS == 10L * 60_000L
                         && FolderModel.isExternalStorageMounted("mounted")
                         && !FolderModel.isExternalStorageMounted("unmounted")
                         && !FolderModel.isExternalStorageMounted("removed")
                         && !FolderModel.isExternalStorageMounted(null)
+                        && FolderModel.isVolumeStateMounted("mounted")
+                        && FolderModel.isVolumeStateMounted("mounted_ro")
+                        && !FolderModel.isVolumeStateMounted("unmounted")
+                        && !FolderModel.isVolumeStateMounted("checking")
                         && FolderModel.isInputMemberId("com.mediatek.tvinput/.hdmi.HDMIInputService/HW5")
                         && FolderModel.isInputMemberId("oem_input:xiaomi:com.xiaomi.mitv.tvplayer/com.xiaomi.mitv.tvplayer.MainActivity")
                         && !FolderModel.isInputMemberId("com.netflix.ninja"));
 
+        String defaultUuid = "41217664-9172-527a-b3d5-edabb50a7d69";
+        String usbUuid = "e3a10000-1111-2222-3333-444455556666";
+        Set<String> usbMountedSet = new LinkedHashSet<>(Collections.singletonList(usbUuid.toUpperCase(Locale.ROOT)));
+        check("member_volume_mount_policy_checks_primary_default_and_secondary_volumes",
+                FolderModel.isMemberVolumeMounted(defaultUuid, defaultUuid, true, null, Collections.emptySet())
+                        && !FolderModel.isMemberVolumeMounted(defaultUuid, defaultUuid, false, null, usbMountedSet)
+                        && FolderModel.isMemberVolumeMounted(usbUuid, defaultUuid, true, null, usbMountedSet)
+                        && !FolderModel.isMemberVolumeMounted(usbUuid, defaultUuid, true, null, Collections.emptySet())
+                        && FolderModel.isMemberVolumeMounted(usbUuid, defaultUuid, true, "mounted", Collections.emptySet())
+                        && FolderModel.isMemberVolumeMounted(usbUuid, defaultUuid, true, "mounted_ro", Collections.emptySet())
+                        && !FolderModel.isMemberVolumeMounted(usbUuid, defaultUuid, true, "unmounted", usbMountedSet)
+                        && !FolderModel.isMemberVolumeMounted(usbUuid, defaultUuid, true, "removed", usbMountedSet)
+                        && FolderModel.isMemberVolumeMounted("", defaultUuid, true, null, Collections.emptySet())
+                        && !FolderModel.isMemberVolumeMounted("", defaultUuid, true, "unmounted", Collections.emptySet()));
+
         // 6d. Boot scenario: TvInputManager returns empty list -> input members never counted or pruned
+        long step10m = FolderModel.MISSING_COUNT_MIN_INTERVAL_MS;
+        FolderModel.MemberVolumeProbe allVolumesMounted = (id, vol) -> true;
         MemoryPrefs bootInputCards = new MemoryPrefs();
         MemoryPrefs bootInputMissing = new MemoryPrefs();
         String hdmi1 = "com.mediatek.tvinput/.hdmi.HDMIInputService/HW5";
@@ -212,7 +237,8 @@ public final class FolderChecks {
         Set<String> appsOnly = new LinkedHashSet<>(Arrays.asList("com.a", "com.b"));
         boolean bootPruned = false;
         for (int round = 0; round < 5; round++) {
-            bootPruned |= FolderModel.pruneMissingMembers(bootInputCards, bootInputMissing, appsOnly, true, true, false);
+            bootPruned |= FolderModel.pruneMissingMembers(bootInputCards, bootInputMissing, appsOnly,
+                    true, true, false, 10_000L + round * step10m, "bc:" + (round + 1), null, allVolumesMounted);
         }
         check("empty_tv_input_list_at_boot_never_counts_or_prunes_input_members",
                 !bootPruned
@@ -220,15 +246,21 @@ public final class FolderChecks {
                         && FolderModel.missingCount(bootInputMissing, hdmi1) == 0
                         && FolderModel.missingCount(bootInputMissing, hdmi2) == 0);
 
-        // Once TvInputManager returns non-empty list with only hdmi1 present, hdmi2 counts 1 -> 2 -> 3 and dissolves on 3rd
+        // Once TvInputManager returns non-empty list with only hdmi1 present, hdmi2 counts 1 -> 2 -> 3 across 10m intervals and dissolves on 3rd
         Set<String> appsAndHdmi1 = new LinkedHashSet<>(Arrays.asList("com.a", "com.b", hdmi1));
-        boolean inp1 = FolderModel.pruneMissingMembers(bootInputCards, bootInputMissing, appsAndHdmi1, true, true, true);
-        boolean inp2 = FolderModel.pruneMissingMembers(bootInputCards, bootInputMissing, appsAndHdmi1, true, true, true);
+        boolean inp1 = FolderModel.pruneMissingMembers(bootInputCards, bootInputMissing, appsAndHdmi1,
+                true, true, true, 10_000L, "bc:10", null, allVolumesMounted);
+        // Rapid reload 30s later in same boot must NOT advance count
+        boolean inpTooSoon = FolderModel.pruneMissingMembers(bootInputCards, bootInputMissing, appsAndHdmi1,
+                true, true, true, 40_000L, "bc:10", null, allVolumesMounted);
+        boolean inp2 = FolderModel.pruneMissingMembers(bootInputCards, bootInputMissing, appsAndHdmi1,
+                true, true, true, 10_000L + step10m, "bc:10", null, allVolumesMounted);
         boolean inpStillKeptAfter2 = (hdmi1 + "|" + hdmi2).equals(bootInputCards.getString("folder:inputs", ""))
                 && FolderModel.missingCount(bootInputMissing, hdmi2) == 2;
-        boolean inp3 = FolderModel.pruneMissingMembers(bootInputCards, bootInputMissing, appsAndHdmi1, true, true, true);
-        check("non_empty_tv_input_list_prunes_missing_input_only_on_third_consecutive_load",
-                !inp1 && !inp2 && inpStillKeptAfter2
+        boolean inp3 = FolderModel.pruneMissingMembers(bootInputCards, bootInputMissing, appsAndHdmi1,
+                true, true, true, 10_000L + step10m * 2L, "bc:10", null, allVolumesMounted);
+        check("non_empty_tv_input_list_prunes_missing_input_only_on_third_spaced_load",
+                !inp1 && !inpTooSoon && !inp2 && inpStillKeptAfter2
                         && inp3
                         && !bootInputCards.contains("folder:inputs")
                         && FolderModel.missingCount(bootInputMissing, hdmi2) == 0);
@@ -240,19 +272,24 @@ public final class FolderChecks {
                 .putStringSet(FolderModel.PREF_FOLDERS, new LinkedHashSet<>(Arrays.asList("folder:sd")))
                 .putString("folder:sd", "com.a|com.sd.app")
                 .apply();
-        // Pre-miss twice while mounted, then unmount SD card -> must NOT delete or advance on 3rd/4th unmounted rounds
+        // Pre-miss twice while mounted (spaced 10m apart), then unmount SD card -> must NOT delete or advance on 3rd/4th unmounted rounds
         Set<String> withoutSdApp = new LinkedHashSet<>(Arrays.asList("com.a"));
-        FolderModel.pruneMissingMembers(sdCards, sdMissing, withoutSdApp, true, true, true);
-        FolderModel.pruneMissingMembers(sdCards, sdMissing, withoutSdApp, true, true, true);
-        boolean unmountedRound1 = FolderModel.pruneMissingMembers(sdCards, sdMissing, withoutSdApp, false, true, true);
-        boolean unmountedRound2 = FolderModel.pruneMissingMembers(sdCards, sdMissing, withoutSdApp, false, true, true);
+        FolderModel.pruneMissingMembers(sdCards, sdMissing, withoutSdApp,
+                true, true, true, 10_000L, "bc:1", null, allVolumesMounted);
+        FolderModel.pruneMissingMembers(sdCards, sdMissing, withoutSdApp,
+                true, true, true, 10_000L + step10m, "bc:1", null, allVolumesMounted);
+        boolean unmountedRound1 = FolderModel.pruneMissingMembers(sdCards, sdMissing, withoutSdApp,
+                false, true, true, 10_000L + step10m * 2L, "bc:1", null, allVolumesMounted);
+        boolean unmountedRound2 = FolderModel.pruneMissingMembers(sdCards, sdMissing, withoutSdApp,
+                false, true, true, 10_000L, "bc:2", null, allVolumesMounted);
         check("sd_card_unmounted_skips_entire_pruning_round_and_preserves_data",
                 !unmountedRound1 && !unmountedRound2
                         && "com.a|com.sd.app".equals(sdCards.getString("folder:sd", ""))
                         && FolderModel.missingCount(sdMissing, "com.sd.app") == 2);
 
         // App discovery failed must also not count or prune app members
-        boolean discoveryFailedRound = FolderModel.pruneMissingMembers(sdCards, sdMissing, withoutSdApp, true, false, true);
+        boolean discoveryFailedRound = FolderModel.pruneMissingMembers(sdCards, sdMissing, withoutSdApp,
+                true, false, true, 10_000L + step10m * 3L, "bc:2", null, allVolumesMounted);
         check("failed_app_discovery_does_not_count_or_prune_app_members",
                 !discoveryFailedRound
                         && "com.a|com.sd.app".equals(sdCards.getString("folder:sd", ""))
@@ -260,13 +297,135 @@ public final class FolderChecks {
 
         // When SD mounts and app reappears, missing count resets to 0 and data remains intact
         Set<String> withSdApp = new LinkedHashSet<>(Arrays.asList("com.a", "com.sd.app"));
-        boolean reappearedRound = FolderModel.pruneMissingMembers(sdCards, sdMissing, withSdApp, true, true, true);
+        boolean reappearedRound = FolderModel.pruneMissingMembers(sdCards, sdMissing, withSdApp,
+                true, true, true, 10_000L + step10m * 4L, "bc:2", null, allVolumesMounted);
         check("reappearing_member_resets_missing_count_to_zero",
                 !reappearedRound
                         && "com.a|com.sd.app".equals(sdCards.getString("folder:sd", ""))
                         && FolderModel.missingCount(sdMissing, "com.sd.app") == 0);
 
-        // 6f. App member deleted only on 3rd consecutive missing load; single-leftover folder dissolved cleanly
+        // 6e-2. Member-level 10-minute spacing within same boot AND cold-boot bypass
+        MemoryPrefs cadenceCards = new MemoryPrefs();
+        MemoryPrefs cadenceMissing = new MemoryPrefs();
+        cadenceCards.edit()
+                .putStringSet(FolderModel.PREF_FOLDERS, new LinkedHashSet<>(Arrays.asList("folder:interval", "folder:coldboot")))
+                .putString("folder:interval", "com.keep|com.gone.interval")
+                .putString("folder:coldboot", "com.keep2|com.gone.boot")
+                .apply();
+        Set<String> presentKeep = new LinkedHashSet<>(Arrays.asList("com.keep", "com.keep2"));
+        // Same boot: rapid reloads within 9m59.999s NEVER increment beyond 1
+        FolderModel.pruneMissingMembers(cadenceCards, cadenceMissing, presentKeep,
+                true, true, false, 10_000L, "bc:100", null, allVolumesMounted);
+        FolderModel.pruneMissingMembers(cadenceCards, cadenceMissing, presentKeep,
+                true, true, false, 11_000L, "bc:100", null, allVolumesMounted);
+        FolderModel.pruneMissingMembers(cadenceCards, cadenceMissing, presentKeep,
+                true, true, false, 10_000L + 5L * 60_000L, "bc:100", null, allVolumesMounted);
+        FolderModel.pruneMissingMembers(cadenceCards, cadenceMissing, presentKeep,
+                true, true, false, 10_000L + step10m - 1L, "bc:100", null, allVolumesMounted);
+        boolean heldAt1Under10m = FolderModel.missingCount(cadenceMissing, "com.gone.interval") == 1
+                && FolderModel.missingCount(cadenceMissing, "com.gone.boot") == 1
+                && cadenceCards.contains("folder:interval")
+                && cadenceCards.contains("folder:coldboot");
+        // At exactly +10m in same boot, both advance to 2
+        FolderModel.pruneMissingMembers(cadenceCards, cadenceMissing, presentKeep,
+                true, true, false, 10_000L + step10m, "bc:100", null, allVolumesMounted);
+        boolean advancedAt10m = FolderModel.missingCount(cadenceMissing, "com.gone.interval") == 2
+                && FolderModel.missingCount(cadenceMissing, "com.gone.boot") == 2;
+        // Another rapid reload at +10m + 30s stays at 2
+        FolderModel.pruneMissingMembers(cadenceCards, cadenceMissing, presentKeep,
+                true, true, false, 10_000L + step10m + 30_000L, "bc:100", null, allVolumesMounted);
+        boolean heldAt2Under10m = FolderModel.missingCount(cadenceMissing, "com.gone.interval") == 2
+                && cadenceCards.contains("folder:interval");
+        // Now cross a cold boot (bc:101, uptime=15s < 10m): immediately advances to 3 and prunes!
+        boolean prunedOnColdBoot = FolderModel.pruneMissingMembers(cadenceCards, cadenceMissing, presentKeep,
+                true, true, false, 15_000L, "bc:101", null, allVolumesMounted);
+        check("missing_count_enforces_10m_interval_in_same_boot_and_advances_across_cold_boot",
+                heldAt1Under10m && advancedAt10m && heldAt2Under10m
+                        && prunedOnColdBoot
+                        && !cadenceCards.contains("folder:interval")
+                        && !cadenceCards.contains("folder:coldboot")
+                        && FolderModel.missingCount(cadenceMissing, "com.gone.interval") == 0
+                        && FolderModel.missingCount(cadenceMissing, "com.gone.boot") == 0);
+
+        // Monotonic uptime regression alone (when boot key unavailable/identical on API 23) also counts as cold boot
+        check("monotonic_elapsed_regression_counts_as_cold_boot",
+                FolderModel.canIncrementMissingCount(1, 50_000L, "", 5_000L, "")
+                        && !FolderModel.canIncrementMissingCount(1, 50_000L, "", 50_000L + step10m - 1L, "")
+                        && FolderModel.canIncrementMissingCount(1, 50_000L, "", 50_000L + step10m, ""));
+
+        // Legacy pre-0.25.3 miss count without timestamp/boot anchors first instead of pruning immediately
+        MemoryPrefs legacyCards = new MemoryPrefs();
+        MemoryPrefs legacyMissing = new MemoryPrefs();
+        legacyCards.edit()
+                .putStringSet(FolderModel.PREF_FOLDERS, new LinkedHashSet<>(Collections.singletonList("folder:legacy")))
+                .putString("folder:legacy", "com.keep|com.legacy.gone")
+                .apply();
+        legacyMissing.edit().putInt("miss:com.legacy.gone", 2).apply();
+        boolean legacyAnchored = !FolderModel.pruneMissingMembers(legacyCards, legacyMissing, presentKeep,
+                true, true, false, 20_000L, "bc:150", null, allVolumesMounted)
+                && FolderModel.missingCount(legacyMissing, "com.legacy.gone") == 2
+                && legacyCards.contains("folder:legacy");
+        boolean legacyBlockedUnder10m = !FolderModel.pruneMissingMembers(legacyCards, legacyMissing, presentKeep,
+                true, true, false, 20_000L + 60_000L, "bc:150", null, allVolumesMounted)
+                && legacyCards.contains("folder:legacy");
+        boolean legacyPrunedAt10m = FolderModel.pruneMissingMembers(legacyCards, legacyMissing, presentKeep,
+                true, true, false, 20_000L + step10m, "bc:150", null, allVolumesMounted)
+                && !legacyCards.contains("folder:legacy");
+        check("legacy_missing_count_anchors_timestamp_before_advancing_to_prune",
+                legacyAnchored && legacyBlockedUnder10m && legacyPrunedAt10m);
+
+        // 6e-3. Secondary storage volume (ApplicationInfo.storageUuid / StorageManager) unmounted skips ONLY that member
+        MemoryPrefs volCards = new MemoryPrefs();
+        MemoryPrefs volMissing = new MemoryPrefs();
+        volCards.edit()
+                .putStringSet(FolderModel.PREF_FOLDERS, new LinkedHashSet<>(Arrays.asList("folder:usb", "folder:internal")))
+                .putString("folder:usb", "com.keep|com.usb.game")
+                .putString("folder:internal", "com.keep2|com.internal.gone")
+                .apply();
+        // Initial load while both apps are present records com.usb.game's secondary volume UUID
+        Map<String, String> presentVols = new HashMap<>();
+        presentVols.put("com.keep", "");
+        presentVols.put("com.keep2", "");
+        presentVols.put("com.usb.game", usbUuid);
+        presentVols.put("com.internal.gone", "");
+        FolderModel.pruneMissingMembers(volCards, volMissing,
+                new LinkedHashSet<>(Arrays.asList("com.keep", "com.keep2", "com.usb.game", "com.internal.gone")),
+                true, true, false, 10_000L, "bc:200", presentVols, allVolumesMounted);
+        boolean rememberedUsbVol = usbUuid.equals(FolderModel.rememberedMemberVolume(volMissing, "com.usb.game"))
+                && FolderModel.rememberedMemberVolume(volMissing, "com.internal.gone").isEmpty();
+
+        // USB volume is now UNMOUNTED while primary external storage IS mounted; both com.usb.game and com.internal.gone are absent
+        final Set<String> activeMountedVols = new LinkedHashSet<>(); // usbUuid NOT mounted!
+        FolderModel.MemberVolumeProbe volumeAwareProbe = (memberId, rememberedVol) -> {
+            String uuid = "com.usb.game".equals(memberId) && (rememberedVol == null || rememberedVol.isEmpty())
+                    ? usbUuid : rememberedVol;
+            return FolderModel.isMemberVolumeMounted(uuid, defaultUuid, true, null, activeMountedVols);
+        };
+        for (int boot = 201; boot <= 203; boot++) {
+            FolderModel.pruneMissingMembers(volCards, volMissing, presentKeep,
+                    true, true, false, 15_000L, "bc:" + boot, null, volumeAwareProbe);
+        }
+        boolean usbPreservedInternalPruned = !volCards.contains("folder:internal")
+                && "com.keep|com.usb.game".equals(volCards.getString("folder:usb", ""))
+                && FolderModel.missingCount(volMissing, "com.usb.game") == 0;
+
+        // Now USB volume REMOUNTS while com.usb.game is still missing -> counts 1 -> 2 -> 3 and prunes
+        activeMountedVols.add(usbUuid);
+        FolderModel.pruneMissingMembers(volCards, volMissing, presentKeep,
+                true, true, false, 15_000L, "bc:204", null, volumeAwareProbe);
+        FolderModel.pruneMissingMembers(volCards, volMissing, presentKeep,
+                true, true, false, 15_000L + step10m, "bc:204", null, volumeAwareProbe);
+        boolean usbKeptAfter2 = "com.keep|com.usb.game".equals(volCards.getString("folder:usb", ""))
+                && FolderModel.missingCount(volMissing, "com.usb.game") == 2;
+        boolean usbPrunedOn3rd = FolderModel.pruneMissingMembers(volCards, volMissing, presentKeep,
+                true, true, false, 15_000L + step10m * 2L, "bc:204", null, volumeAwareProbe);
+        check("secondary_volume_unmounted_blocks_missing_count_until_volume_remounts",
+                rememberedUsbVol && usbPreservedInternalPruned && usbKeptAfter2 && usbPrunedOn3rd
+                        && !volCards.contains("folder:usb")
+                        && FolderModel.missingCount(volMissing, "com.usb.game") == 0
+                        && FolderModel.rememberedMemberVolume(volMissing, "com.usb.game").isEmpty());
+
+        // 6f. App member deleted only on 3rd spaced/boot-separated missing load; single-leftover folder dissolved cleanly
         MemoryPrefs prunePrefs = new MemoryPrefs();
         MemoryPrefs pruneMissing = new MemoryPrefs();
         prunePrefs.edit()
@@ -278,18 +437,22 @@ public final class FolderChecks {
                 .putString("pin_order", "folder:dissolve|com.a")
                 .apply();
         Set<String> installed = new LinkedHashSet<>(Arrays.asList("com.a", "com.b", "com.c"));
-        boolean miss1 = FolderModel.pruneMissingMembers(prunePrefs, pruneMissing, installed, true, true, false);
+        boolean miss1 = FolderModel.pruneMissingMembers(prunePrefs, pruneMissing, installed,
+                true, true, false, 10_000L, "bc:300", null, allVolumesMounted);
         boolean keptAfter1 = "com.a|com.b|com.gone1".equals(prunePrefs.getString("folder:keep", ""))
                 && "com.c|com.gone2".equals(prunePrefs.getString("folder:dissolve", ""))
                 && FolderModel.missingCount(pruneMissing, "com.gone1") == 1
                 && FolderModel.missingCount(pruneMissing, "com.gone2") == 1;
-        boolean miss2 = FolderModel.pruneMissingMembers(prunePrefs, pruneMissing, installed, true, true, false);
+        boolean miss2 = FolderModel.pruneMissingMembers(prunePrefs, pruneMissing, installed,
+                true, true, false, 10_000L + step10m, "bc:300", null, allVolumesMounted);
         boolean keptAfter2 = "com.a|com.b|com.gone1".equals(prunePrefs.getString("folder:keep", ""))
                 && "com.c|com.gone2".equals(prunePrefs.getString("folder:dissolve", ""))
                 && FolderModel.missingCount(pruneMissing, "com.gone1") == 2
                 && FolderModel.missingCount(pruneMissing, "com.gone2") == 2;
-        boolean pruned = FolderModel.pruneMissingMembers(prunePrefs, pruneMissing, installed, true, true, false);
-        boolean prunedAgain = FolderModel.pruneMissingMembers(prunePrefs, pruneMissing, installed, true, true, false);
+        boolean pruned = FolderModel.pruneMissingMembers(prunePrefs, pruneMissing, installed,
+                true, true, false, 10_000L + step10m * 2L, "bc:300", null, allVolumesMounted);
+        boolean prunedAgain = FolderModel.pruneMissingMembers(prunePrefs, pruneMissing, installed,
+                true, true, false, 10_000L + step10m * 3L, "bc:300", null, allVolumesMounted);
         check("prune_missing_members_deletes_only_after_3_consecutive_misses_and_dissolves_single_leftover",
                 !miss1 && keptAfter1
                         && !miss2 && keptAfter2
@@ -344,7 +507,8 @@ public final class FolderChecks {
             try {
                 Set<String> present = new LinkedHashSet<>(Arrays.asList("com.x", "com.y"));
                 for (int i = 0; i < 20; i++) {
-                    FolderModel.pruneMissingMembers(concurrentCards, concurrentMissing, present, true, true, false);
+                    FolderModel.pruneMissingMembers(concurrentCards, concurrentMissing, present,
+                            true, true, false, 10_000L + i * step10m, "bc:400", null, allVolumesMounted);
                 }
             } catch (Throwable t) {
                 workerError[0] = t;

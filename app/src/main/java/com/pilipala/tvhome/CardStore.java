@@ -195,9 +195,14 @@ final class CardStore {
     boolean pruneUninstalledFolderMembers(Set<String> existingMemberIds,
                                           boolean externalStorageMounted,
                                           boolean appDiscoverySucceeded,
-                                          boolean tvInputListNonEmpty) {
+                                          boolean tvInputListNonEmpty,
+                                          long nowElapsedMs,
+                                          String bootRoundKey,
+                                          Map<String, String> presentMemberVolumeUuids,
+                                          FolderModel.MemberVolumeProbe memberVolumeProbe) {
         return FolderModel.pruneMissingMembers(prefs, missingPrefs, existingMemberIds,
-                externalStorageMounted, appDiscoverySucceeded, tvInputListNonEmpty);
+                externalStorageMounted, appDiscoverySucceeded, tvInputListNonEmpty,
+                nowElapsedMs, bootRoundKey, presentMemberVolumeUuids, memberVolumeProbe);
     }
     void removeUninstalledMember(String memberId) {
         if (memberId == null || memberId.isEmpty()) return;

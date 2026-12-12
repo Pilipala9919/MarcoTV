@@ -20,10 +20,21 @@ final class FolderModel {
     /** Device-local preferences storing consecutive missing-member counts (excluded from BackupStore). */
     static final String MISSING_STATE_PREFS = "folder_missing_state";
     static final String MISSING_COUNT_PREFIX = "miss:";
+    static final String MISSING_TIME_PREFIX = "miss_at:";
+    static final String MISSING_BOOT_PREFIX = "miss_boot:";
+    static final String MEMBER_VOLUME_PREFIX = "vol:";
     static final int MISSING_PRUNE_THRESHOLD = 3;
+    /** Minimum monotonic elapsed interval (10 min) between two missing counts within the same boot. */
+    static final long MISSING_COUNT_MIN_INTERVAL_MS = 10L * 60_000L;
     static final String MEDIA_MOUNTED = "mounted";
+    static final String MEDIA_MOUNTED_READ_ONLY = "mounted_ro";
     /** Shared monitor serializing all folder reads/writes across AppCatalog, CardMover, CardStore, and BackupStore. */
     static final Object FOLDER_LOCK = new Object();
+
+    interface MemberVolumeProbe {
+        /** Returns true iff the member app's storage volume is mounted (or it resides on internal storage). */
+        boolean isMemberVolumeMounted(String memberId, String rememberedVolumeUuid);
+    }
 
     private FolderModel() {}
 
@@ -33,6 +44,77 @@ final class FolderModel {
 
     static boolean isExternalStorageMounted(String externalStorageState) {
         return MEDIA_MOUNTED.equals(externalStorageState);
+    }
+
+    static boolean isVolumeStateMounted(String state) {
+        return MEDIA_MOUNTED.equals(state) || MEDIA_MOUNTED_READ_ONLY.equals(state);
+    }
+
+    /**
+     * Pure storage-volume mount decision for a folder member app:
+     * <ul>
+     *   <li>Primary storage must be mounted.</li>
+     *   <li>Apps on internal/default storage ({@code volumeUuid} empty or equal to {@code defaultStorageUuid})
+     *       follow primary storage mount state unless a non-empty {@code directVolumeState} says otherwise.</li>
+     *   <li>Apps on a non-default volume ({@code ApplicationInfo.storageUuid} or removable volume UUID)
+     *       require either a mounted {@code directVolumeState} or membership in {@code mountedVolumeUuids}.</li>
+     * </ul>
+     */
+    static boolean isMemberVolumeMounted(String volumeUuid,
+                                         String defaultStorageUuid,
+                                         boolean primaryStorageMounted,
+                                         String directVolumeState,
+                                         Set<String> mountedVolumeUuids) {
+        if (!primaryStorageMounted) return false;
+        if (volumeUuid == null || volumeUuid.trim().isEmpty()) {
+            if (directVolumeState != null && !directVolumeState.isEmpty()) {
+                return isVolumeStateMounted(directVolumeState);
+            }
+            return true;
+        }
+        String trimmed = volumeUuid.trim();
+        if (defaultStorageUuid != null && trimmed.equalsIgnoreCase(defaultStorageUuid.trim())) {
+            return true;
+        }
+        if (directVolumeState != null && !directVolumeState.isEmpty()) {
+            return isVolumeStateMounted(directVolumeState);
+        }
+        if (mountedVolumeUuids == null || mountedVolumeUuids.isEmpty()) {
+            return false;
+        }
+        for (String mounted : mountedVolumeUuids) {
+            if (mounted != null && trimmed.equalsIgnoreCase(mounted.trim())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Returns true iff bootRoundKey changed or monotonic elapsedRealtime regressed (indicating a cold reboot). */
+    static boolean hasCrossedColdBoot(long prevElapsedMs, String prevBootKey,
+                                      long nowElapsedMs, String currentBootKey) {
+        if (prevBootKey != null && !prevBootKey.isEmpty()
+                && currentBootKey != null && !currentBootKey.isEmpty()
+                && !prevBootKey.equals(currentBootKey)) {
+            return true;
+        }
+        return prevElapsedMs >= 0L && nowElapsedMs >= 0L && nowElapsedMs < prevElapsedMs;
+    }
+
+    /**
+     * Two consecutive missing counts only advance when either at least {@link #MISSING_COUNT_MIN_INTERVAL_MS}
+     * (10 minutes) has elapsed since the previous count OR a cold boot has occurred between them.
+     */
+    static boolean canIncrementMissingCount(int prevCount, long prevElapsedMs, String prevBootKey,
+                                            long nowElapsedMs, String currentBootKey) {
+        if (prevCount <= 0) return true;
+        if (hasCrossedColdBoot(prevElapsedMs, prevBootKey, nowElapsedMs, currentBootKey)) {
+            return true;
+        }
+        if (prevElapsedMs < 0L || nowElapsedMs < 0L) {
+            return false;
+        }
+        return (nowElapsedMs - prevElapsedMs) >= MISSING_COUNT_MIN_INTERVAL_MS;
     }
 
     /** Returns true for TV input source IDs (TvInputInfo IDs with '/' or oem_input: IDs with ':'). */
@@ -45,12 +127,27 @@ final class FolderModel {
         return Math.max(0, missingPrefs.getInt(MISSING_COUNT_PREFIX + memberId, 0));
     }
 
+    static String rememberedMemberVolume(SharedPreferences missingPrefs, String memberId) {
+        if (missingPrefs == null || memberId == null || memberId.isEmpty()) return "";
+        String val = missingPrefs.getString(MEMBER_VOLUME_PREFIX + memberId, "");
+        return val == null ? "" : val;
+    }
+
     static void clearMissingCount(SharedPreferences missingPrefs, String memberId) {
         if (missingPrefs == null || memberId == null || memberId.isEmpty()) return;
         synchronized (FOLDER_LOCK) {
-            String key = MISSING_COUNT_PREFIX + memberId;
-            if (missingPrefs.contains(key)) {
-                missingPrefs.edit().remove(key).apply();
+            String missKey = MISSING_COUNT_PREFIX + memberId;
+            String timeKey = MISSING_TIME_PREFIX + memberId;
+            String bootKey = MISSING_BOOT_PREFIX + memberId;
+            String volKey = MEMBER_VOLUME_PREFIX + memberId;
+            if (missingPrefs.contains(missKey) || missingPrefs.contains(timeKey)
+                    || missingPrefs.contains(bootKey) || missingPrefs.contains(volKey)) {
+                missingPrefs.edit()
+                        .remove(missKey)
+                        .remove(timeKey)
+                        .remove(bootKey)
+                        .remove(volKey)
+                        .apply();
             }
         }
     }
@@ -196,12 +293,17 @@ final class FolderModel {
     /**
      * Guards folder member pruning against transient boot/storage/input glitches:
      * <ul>
-     *   <li>Skips the entire pruning round when external storage (SD card) is not {@code mounted}.</li>
-     *   <li>Counts an app member as missing only when {@code appDiscoverySucceeded} is true.</li>
+     *   <li>Skips the entire pruning round when primary external storage is not {@code mounted}.</li>
+     *   <li>Counts an app member as missing only when {@code appDiscoverySucceeded} is true AND
+     *       the member app's own storage volume ({@code ApplicationInfo.storageUuid} / {@code StorageManager})
+     *       is mounted.</li>
      *   <li>Counts an input source member as missing only when {@code tvInputListNonEmpty} is true.</li>
-     *   <li>Deletes a member only after {@link #MISSING_PRUNE_THRESHOLD} (3) consecutive missing loads,
-     *       storing counts in device-local {@code missingPrefs} (excluded from backup); temporarily
-     *       missing members remain stored intact and reset to 0 as soon as they reappear.</li>
+     *   <li>Requires at least {@link #MISSING_COUNT_MIN_INTERVAL_MS} (10 minutes) or a cold boot
+     *       between two consecutive missing counts, deleting a member only after
+     *       {@link #MISSING_PRUNE_THRESHOLD} (3) confirmed counts.</li>
+     *   <li>Stores all counters, timestamps, boot keys, and remembered volume UUIDs in device-local
+     *       {@code missingPrefs} (excluded from backup); temporarily missing members remain intact
+     *       and reset to 0 as soon as they reappear.</li>
      * </ul>
      */
     static boolean pruneMissingMembers(SharedPreferences cardsPrefs,
@@ -209,7 +311,11 @@ final class FolderModel {
                                        Set<String> existingMemberIds,
                                        boolean externalStorageMounted,
                                        boolean appDiscoverySucceeded,
-                                       boolean tvInputListNonEmpty) {
+                                       boolean tvInputListNonEmpty,
+                                       long nowElapsedMs,
+                                       String bootRoundKey,
+                                       Map<String, String> presentMemberVolumeUuids,
+                                       MemberVolumeProbe memberVolumeProbe) {
         if (cardsPrefs == null) return false;
         synchronized (FOLDER_LOCK) {
             boolean repaired = sanitizeLocked(cardsPrefs, null);
@@ -238,43 +344,81 @@ final class FolderModel {
             HashSet<String> toPrune = new HashSet<>();
             SharedPreferences.Editor missEdit = missingPrefs == null ? null : missingPrefs.edit();
             boolean missChanged = false;
+            String safeBoot = bootRoundKey == null ? "" : bootRoundKey;
 
             if (missingPrefs != null && missEdit != null) {
                 for (String key : missingPrefs.getAll().keySet()) {
-                    if (key != null && key.startsWith(MISSING_COUNT_PREFIX)) {
-                        String id = key.substring(MISSING_COUNT_PREFIX.length());
-                        if (!trackedMembers.contains(id)) {
-                            missEdit.remove(key);
-                            missChanged = true;
-                        }
+                    if (key == null) continue;
+                    String id = extractTrackedMemberKeyId(key);
+                    if (id != null && !trackedMembers.contains(id)) {
+                        missEdit.remove(key);
+                        missChanged = true;
                     }
                 }
             }
 
             for (String memberId : trackedMembers) {
                 String missKey = MISSING_COUNT_PREFIX + memberId;
+                String timeKey = MISSING_TIME_PREFIX + memberId;
+                String bootKey = MISSING_BOOT_PREFIX + memberId;
+                String volKey = MEMBER_VOLUME_PREFIX + memberId;
                 int prevCount = missingPrefs == null ? 0 : Math.max(0, missingPrefs.getInt(missKey, 0));
                 if (present.contains(memberId)) {
-                    if (prevCount != 0 && missEdit != null) {
-                        missEdit.remove(missKey);
-                        missChanged = true;
+                    if (missingPrefs != null && missEdit != null) {
+                        if (prevCount != 0 || missingPrefs.contains(missKey)
+                                || missingPrefs.contains(timeKey) || missingPrefs.contains(bootKey)) {
+                            missEdit.remove(missKey).remove(timeKey).remove(bootKey);
+                            missChanged = true;
+                        }
+                        if (presentMemberVolumeUuids != null && presentMemberVolumeUuids.containsKey(memberId)) {
+                            String volUuid = presentMemberVolumeUuids.get(memberId);
+                            String existingVol = missingPrefs.getString(volKey, "");
+                            if (volUuid != null && !volUuid.isEmpty()) {
+                                if (!volUuid.equals(existingVol)) {
+                                    missEdit.putString(volKey, volUuid);
+                                    missChanged = true;
+                                }
+                            } else if (missingPrefs.contains(volKey)) {
+                                missEdit.remove(volKey);
+                                missChanged = true;
+                            }
+                        }
                     }
                     continue;
                 }
                 boolean isInput = isInputMemberId(memberId);
                 boolean canCountMissing = isInput ? tvInputListNonEmpty : appDiscoverySucceeded;
-                if (!canCountMissing || missingPrefs == null) {
+                if (!canCountMissing || missingPrefs == null || missEdit == null) {
+                    continue;
+                }
+                if (!isInput && memberVolumeProbe != null) {
+                    String rememberedVol = missingPrefs.getString(volKey, "");
+                    if (!memberVolumeProbe.isMemberVolumeMounted(memberId, rememberedVol)) {
+                        continue;
+                    }
+                }
+                boolean hasPrevTime = missingPrefs.contains(timeKey);
+                long prevElapsed = hasPrevTime ? missingPrefs.getLong(timeKey, -1L) : -1L;
+                String prevBoot = missingPrefs.getString(bootKey, "");
+                if (prevCount > 0 && !hasPrevTime && (prevBoot == null || prevBoot.isEmpty())) {
+                    // Legacy pre-0.25.3 count without timestamp/boot marker: anchor it now without advancing.
+                    missEdit.putLong(timeKey, nowElapsedMs);
+                    missEdit.putString(bootKey, safeBoot);
+                    missChanged = true;
+                    continue;
+                }
+                if (!canIncrementMissingCount(prevCount, prevElapsed, prevBoot, nowElapsedMs, safeBoot)) {
                     continue;
                 }
                 int nextCount = prevCount + 1;
                 if (nextCount >= MISSING_PRUNE_THRESHOLD) {
                     toPrune.add(memberId);
-                    if (prevCount != 0 && missEdit != null) {
-                        missEdit.remove(missKey);
-                        missChanged = true;
-                    }
-                } else if (missEdit != null) {
+                    missEdit.remove(missKey).remove(timeKey).remove(bootKey).remove(volKey);
+                    missChanged = true;
+                } else {
                     missEdit.putInt(missKey, nextCount);
+                    missEdit.putLong(timeKey, nowElapsedMs);
+                    missEdit.putString(bootKey, safeBoot);
                     missChanged = true;
                 }
             }
@@ -288,6 +432,14 @@ final class FolderModel {
             boolean pruned = sanitizeLocked(cardsPrefs, toPrune);
             return repaired || pruned;
         }
+    }
+
+    private static String extractTrackedMemberKeyId(String key) {
+        if (key.startsWith(MISSING_COUNT_PREFIX)) return key.substring(MISSING_COUNT_PREFIX.length());
+        if (key.startsWith(MISSING_TIME_PREFIX)) return key.substring(MISSING_TIME_PREFIX.length());
+        if (key.startsWith(MISSING_BOOT_PREFIX)) return key.substring(MISSING_BOOT_PREFIX.length());
+        if (key.startsWith(MEMBER_VOLUME_PREFIX)) return key.substring(MEMBER_VOLUME_PREFIX.length());
+        return null;
     }
 
     private static boolean sanitizeLocked(SharedPreferences cardsPrefs, Set<String> membersToRemove) {

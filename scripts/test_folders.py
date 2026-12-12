@@ -79,6 +79,11 @@ assert 'pruneUninstalledFolderMembers(' in catalog_src, \
     'AppCatalog must prune uninstalled members from stored folders'
 assert 'getExternalStorageState()' in catalog_src and 'FolderModel.isExternalStorageMounted(' in catalog_src, \
     'AppCatalog must check external storage MOUNTED state before pruning folder members'
+assert 'ai.storageUuid' in catalog_src and 'StorageManager' in catalog_src \
+    and 'getStorageVolumes()' in catalog_src and 'FolderModel.isMemberVolumeMounted(' in catalog_src, \
+    'AppCatalog must check member app storage volume (ApplicationInfo.storageUuid / StorageManager) before counting missing'
+assert 'HomeSetup.currentBootRoundKey(' in catalog_src and 'SystemClock.elapsedRealtime()' in catalog_src, \
+    'AppCatalog must pass monotonic elapsed time and boot round key to enforce 10m interval / cold-boot gating'
 assert 'tvInputListNonEmpty' in catalog_src, \
     'AppCatalog must track whether TvInputManager returned a non-empty list'
 assert 'removeUninstalledMember(pkg)' in main_src, \
