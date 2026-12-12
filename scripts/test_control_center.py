@@ -42,4 +42,6 @@ assert 'home.resetKeyTrackingState()' in open_cc, \
 home_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/HomeView.java').read_text(encoding='utf-8')
 assert 'keyWake.onWakeFromIdle()' in home_src and 'keyWake.consumeWakingKeyUp()' in home_src, \
     'HomeView must clear menu/long-press flags in wakingKey path'
+assert 'shouldOpenFromTopBarUp(host.controlCenterEnabled(), row, event.getRepeatCount())' in home_src, \
+    'HomeView must pass event.getRepeatCount() so held DPAD_UP auto-repeat does not open ControlCenter'
 print('PASS control_center_source_wiring')

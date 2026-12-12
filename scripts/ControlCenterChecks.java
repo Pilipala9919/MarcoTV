@@ -246,9 +246,11 @@ public final class ControlCenterChecks {
 
         // 5. Trigger rules & formatters
         check("invocation_rules_respect_toggle",
-                ControlCenterModel.shouldOpenFromTopBarUp(true, -1)
-                && !ControlCenterModel.shouldOpenFromTopBarUp(false, -1)
-                && !ControlCenterModel.shouldOpenFromTopBarUp(true, 0)
+                ControlCenterModel.shouldOpenFromTopBarUp(true, -1, 0)
+                && !ControlCenterModel.shouldOpenFromTopBarUp(true, -1, 1)
+                && !ControlCenterModel.shouldOpenFromTopBarUp(true, -1, 3)
+                && !ControlCenterModel.shouldOpenFromTopBarUp(false, -1, 0)
+                && !ControlCenterModel.shouldOpenFromTopBarUp(true, 0, 0)
                 && ControlCenterModel.shouldOpenFromWifiConfirm(true, -1, HomeHeaderMenu.SLOT_WIFI)
                 && !ControlCenterModel.shouldOpenFromWifiConfirm(true, -1, HomeHeaderMenu.SLOT_BRAND)
                 && !ControlCenterModel.shouldOpenFromWifiConfirm(false, -1, HomeHeaderMenu.SLOT_WIFI));

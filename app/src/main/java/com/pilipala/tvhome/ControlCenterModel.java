@@ -132,8 +132,12 @@ final class ControlCenterModel {
         return canWriteSystemSettings || hasWriteSecureSettings;
     }
 
+    static boolean shouldOpenFromTopBarUp(boolean controlCenterEnabled, int currentRow, int repeatCount) {
+        return controlCenterEnabled && currentRow == -1 && repeatCount == 0;
+    }
+
     static boolean shouldOpenFromTopBarUp(boolean controlCenterEnabled, int currentRow) {
-        return controlCenterEnabled && currentRow == -1;
+        return shouldOpenFromTopBarUp(controlCenterEnabled, currentRow, 0);
     }
 
     static boolean shouldOpenFromWifiConfirm(boolean controlCenterEnabled, int currentRow, int headerSlot) {

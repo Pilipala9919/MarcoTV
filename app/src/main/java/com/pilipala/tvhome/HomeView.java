@@ -2201,7 +2201,7 @@ final class HomeView extends View {
         }
         if (row == -1) {
             if (code == KeyEvent.KEYCODE_DPAD_UP
-                    && ControlCenterModel.shouldOpenFromTopBarUp(host.controlCenterEnabled(), row)) {
+                    && ControlCenterModel.shouldOpenFromTopBarUp(host.controlCenterEnabled(), row, event.getRepeatCount())) {
                 KeySoundPolicy.playNavigation(this, appearanceCache.keySoundEnabled, code);
                 host.openControlCenter();
                 return true;
