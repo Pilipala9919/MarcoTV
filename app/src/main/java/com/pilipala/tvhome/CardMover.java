@@ -67,6 +67,7 @@ final class CardMover {
         moveOriginalIndex = movingRow.selected;
         view.describeFocus();
         boolean canFolderHere = !"order_favorites".equals(movingRow.orderKey)
+                && (movingRow.orderKey == null || !movingRow.orderKey.startsWith("order_group:"))
                 && !movingRow.tiles.get(movingRow.selected).isFolder();
         host.toast(canFolderHere
                 ? "左右换位 · 停留 0.6 秒进入合并预备 · 确定放下 · 返回取消"

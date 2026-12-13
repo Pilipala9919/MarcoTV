@@ -200,6 +200,8 @@ final class BackupStore {
                     if(key.startsWith("icon:")&&!InputSourcePolicy.isValidIconKey((String)value))throw new IOException("icon");
                     if(key.startsWith("size:")&&!SettingsCatalog.validCardSize((String)value))throw new IOException("size");
                     if(key.startsWith("folder:")&&!SettingsCatalog.validFolderMembers((String)value))throw new IOException("folder");
+                    if(ShelfGroupModel.isCustomGroupId(key)&&!ShelfGroupModel.validMembers((String)value))throw new IOException("group");
+                    if(ShelfGroupModel.PREF_ORDER.equals(key)&&!ShelfGroupModel.validOrder((String)value))throw new IOException("shelf_order");
                     if(key.startsWith("manual:")){
                         ComponentName component=ComponentName.unflattenFromString((String)value);
                         if(component==null||!component.getPackageName().equals(key.substring(7)))throw new IOException("component");
@@ -209,11 +211,17 @@ final class BackupStore {
                 if(type.equals("set")){
                     if(!(value instanceof JSONArray)||((JSONArray)value).length()>2000)throw new IOException("set");
                     boolean isFoldersSet="cards".equals(group)&&FolderModel.PREF_FOLDERS.equals(key);
+                    boolean isCustomGroupsSet="cards".equals(group)&&ShelfGroupModel.PREF_CUSTOM_IDS.equals(key);
+                    boolean isHiddenShelvesSet="cards".equals(group)&&ShelfGroupModel.PREF_HIDDEN.equals(key);
                     for(int i=0;i<((JSONArray)value).length();i++){
                         Object id=((JSONArray)value).get(i);
                         if(!(id instanceof String)||((String)id).length()>500)throw new IOException("id");
                         if(isFoldersSet){
                             if(!SettingsCatalog.validFolderId((String)id))throw new IOException("folder");
+                        }else if(isCustomGroupsSet){
+                            if(!ShelfGroupModel.isCustomGroupId((String)id))throw new IOException("group");
+                        }else if(isHiddenShelvesSet){
+                            if(!ShelfGroupModel.isBuiltinGroupId((String)id))throw new IOException("shelf_hidden");
                         }else if(!((String)id).contains("/")&&!SettingsCatalog.validFolderId((String)id)){
                             packages.add((String)id);
                         }

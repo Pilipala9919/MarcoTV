@@ -33,6 +33,7 @@ SUITES = [
     'test_stability_guards.py',
     'test_performance_tier.py',
     'test_folders.py',
+    'test_shelf_groups.py',
     'test_photo_bing.py',
     'test_key_sound.py',
     'test_notification_revive.py',

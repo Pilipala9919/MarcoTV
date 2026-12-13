@@ -32,6 +32,8 @@ final class Tile {
     int customRadius = -1;
     int kind;
     // 0 installed application, 1 TV input, 2 home folder
+    int defaultShelf;
+    // 0 default My Apps, 1 default Inputs, 2 default Other Apps
     final ArrayList<Tile> folderChildren = new ArrayList<>();
 
     boolean isFolder() {
@@ -50,6 +52,11 @@ final class Row {
         this.symbol = symbol;
         orderKey = (title.equals("我的应用") || title.equals("TV 应用")) ? "order_tv" : title.equals("输入源") ? "order_inputs"
                 : title.equals("收藏") ? "order_favorites" : "order_other";
+    }
+    Row(String title, String symbol, String orderKey) {
+        this.title = title;
+        this.symbol = symbol;
+        this.orderKey = orderKey;
     }
 }
 
@@ -406,7 +413,7 @@ final class HomeView extends View {
     private final Paint magicPaint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.DITHER_FLAG);
     private boolean edgeOpen;
     private int edgeSelected;
-    private final String[] edgeItems={"添加应用","编辑当前卡片","卡片外观","时钟与屏保","桌面设置"};
+    private final String[] edgeItems={"添加应用","分组管理","编辑当前卡片","卡片外观","时钟与屏保","桌面设置"};
     void edge(boolean open){
         if(open&&headerMenu.isExpanded()){
             headerMenu.collapseToBrand();
@@ -421,9 +428,10 @@ final class HomeView extends View {
         int action=edgeSelected;
         edge(false);
         if(action==0)host.library.show();
-        else if(action==1)host.tileOptions();
-        else if(action==2)host.appearanceSettings();
-        else if(action==3)host.ambientSettings();
+        else if(action==1)host.navigator.shelfGroups();
+        else if(action==2)host.tileOptions();
+        else if(action==3)host.appearanceSettings();
+        else if(action==4)host.ambientSettings();
         else host.settings();
     }
     private String previewKey;
@@ -1193,11 +1201,11 @@ final class HomeView extends View {
         canvas.save();
         canvas.translate(-80*(1-edge.value),0);
         paint.setColor(alphaColor(DesignTokens.EDGE_PANEL_BG,a));
-        rect.set(70,390,438,953);
+        rect.set(70,350,438,962);
         canvas.drawRoundRect(rect,28,28,paint);
-        text(canvas,rows.get(Math.max(0,row)).title,100,438,25,bold,alphaColor(DesignTokens.EDGE_TITLE,a),Paint.Align.LEFT);
+        text(canvas,rows.get(Math.max(0,row)).title,100,398,25,bold,alphaColor(DesignTokens.EDGE_TITLE,a),Paint.Align.LEFT);
         for(int i=0;i<edgeItems.length;i++){
-            float y=465+i*78;
+            float y=425+i*78;
             if(i==edgeSelected){
                 paint.setColor(alphaColor(DesignTokens.EDGE_FOCUS_BG,a));
                 rect.set(88,y,420,y+65);
@@ -1205,7 +1213,7 @@ final class HomeView extends View {
             }
             text(canvas,edgeItems[i],110,y+42,25,normal,alphaColor(i==edgeSelected?DesignTokens.EDGE_FOCUS_TEXT:DesignTokens.EDGE_REST_TEXT,a),Paint.Align.LEFT);
         }
-        text(canvas,"右键返回卡片",100,916,19,normal,alphaColor(DesignTokens.EDGE_HINT,a),Paint.Align.LEFT);
+        text(canvas,"右键返回卡片",100,928,19,normal,alphaColor(DesignTokens.EDGE_HINT,a),Paint.Align.LEFT);
         canvas.restore();
     }
 
@@ -1531,6 +1539,18 @@ final class HomeView extends View {
             canvas.drawLine(-1,-4,3,0,paint);
             canvas.drawLine(-1,4,3,0,paint);
             paint.setStyle(Paint.Style.FILL);
+        }else if(orderKey!=null&&orderKey.startsWith("order_group:")){
+            // Rounded folder / custom group icon with subtle accent tab
+            int accent=alphaColor(desktopBrightShelf?DesignTokens.ACCENT_DEEP:DesignTokens.ACCENT_LIGHT,opacity);
+            paint.setColor(accent);
+            rect.set(-9,-8.5f,-0.5f,-4f);
+            canvas.drawRoundRect(rect,2f,2f,paint);
+            paint.setColor(alphaColor(glyphInk,opacity));
+            rect.set(-9,-5.5f,9,8.5f);
+            canvas.drawRoundRect(rect,3f,3f,paint);
+            paint.setColor(accent);
+            rect.set(-5.5f,0.5f,5.5f,3.5f);
+            canvas.drawRoundRect(rect,1.5f,1.5f,paint);
         }else{
             // Clean 3x3 mini grid for other apps
             paint.setColor(alphaColor(glyphInk,opacity));
@@ -1689,7 +1709,12 @@ final class HomeView extends View {
         drawShelfIcon(canvas, r.orderKey, 130, y - rowMaxH/2 - titleLift, rowTitleOpacity);
         int shelfInk = desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE;
         shadowText(canvas, r.title, 166, y - rowMaxH/2 - titleLift + 11f, HomeHierarchyPolicy.ROW_TITLE_SIZE, medium, alphaColor(shelfInk, rowTitleOpacity), Paint.Align.LEFT, rowTitleOpacity);
-        if(r.tiles.isEmpty())shadowText(canvas,"暂无应用，按左键展开菜单添加",112,y,DesignTokens.TEXT_BODY,normal,alphaColor(desktopBrightShelf?DesignTokens.HOME_EMPTY_DARK:DesignTokens.HOME_EMPTY_LIGHT,opacity*launchOther),Paint.Align.LEFT,opacity*launchOther);
+        if(r.tiles.isEmpty()){
+            String emptyHint=(r.orderKey!=null&&r.orderKey.startsWith("order_group:"))
+                    ?"该分组暂无应用，按左键进入「分组管理」配置应用"
+                    :"暂无应用，按左键展开菜单添加";
+            shadowText(canvas,emptyHint,112,y,DesignTokens.TEXT_BODY,normal,alphaColor(desktopBrightShelf?DesignTokens.HOME_EMPTY_DARK:DesignTokens.HOME_EMPTY_LIGHT,opacity*launchOther),Paint.Align.LEFT,opacity*launchOther);
+        }
         boolean rowHovering = mover.isMergeReady() && mover.movingRow == r;
         int hoverTargetIdx = rowHovering ? mover.hoverTargetIndex() : -1;
         int hoverMovingIdx = rowHovering ? mover.movingIndex() : -1;
@@ -2445,8 +2470,8 @@ final class HomeView extends View {
         float x = (event.getX() - (getWidth() - 1920 * scale) / 2) / scale;
         float y = (event.getY() - offsetY) / scale;
         if(edgeOpen){
-            if(x>=88&&x<=420&&y>=465&&y<465+edgeItems.length*78){
-                edgeSelected=Math.min(edgeItems.length-1,(int)((y-465)/78));
+            if(x>=88&&x<=420&&y>=425&&y<425+edgeItems.length*78){
+                edgeSelected=Math.min(edgeItems.length-1,(int)((y-425)/78));
                 edgeAction();
             }
             else edge(false);

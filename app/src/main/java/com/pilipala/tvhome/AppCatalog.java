@@ -283,6 +283,9 @@ final class AppCatalog {
                 //     com.tpv.source/com.tpv.source.SourceActivity（待实测）
                 probeOemInputFallbacks(pm, inputs);
             }
+            for (Tile t : apps.tiles) t.defaultShelf = 0;
+            for (Tile t : inputs.tiles) t.defaultShelf = 1;
+            for (Tile t : others.tiles) t.defaultShelf = 2;
             ArrayList<Tile> catalog = new ArrayList<>();
             catalog.addAll(apps.tiles);
             catalog.addAll(inputs.tiles);
@@ -298,6 +301,7 @@ final class AppCatalog {
                 } catch (RuntimeException ignored) {}
             }
             Row favorites = new Row("收藏", "\ue838");
+            LinkedHashMap<String, Tile> catalogById = new LinkedHashMap<>();
             for (Tile tile : catalog) {
                 tile.label = host.cards.name(tile.id, tile.label);
                 tile.pinned=host.cards.contains("pinned",tile.id);
@@ -320,7 +324,35 @@ final class AppCatalog {
                     tile.tint = style.equals("blue") ? 0xFF183857 : style.equals("green") ? 0xFF194A43 : style.equals("amber") ? 0xFF63432C : 0xFF302D45;
                     tile.glyph = tile.kind == 1 ? "\ue333" : "\ue5c3";
                 }
+                if (!catalogById.containsKey(tile.id)) catalogById.put(tile.id, tile);
                 if (host.cards.contains("favorites", tile.id) && !host.cards.contains("hidden", tile.id)) favorites.tiles.add(copyTile(tile));
+            }
+            Set<String> tvAdd = host.cards.set(ShelfGroupModel.PREF_TV_ADD);
+            Set<String> tvRemove = host.cards.set(ShelfGroupModel.PREF_TV_REMOVE);
+            Set<String> otherRemove = host.cards.set(ShelfGroupModel.PREF_OTHER_REMOVE);
+            if (!tvRemove.isEmpty()) {
+                for (Iterator<Tile> it = apps.tiles.iterator(); it.hasNext(); ) {
+                    String tid = it.next().id;
+                    if (tvRemove.contains(tid) && !tvAdd.contains(tid)) it.remove();
+                }
+            }
+            if (!tvAdd.isEmpty()) {
+                HashSet<String> inApps = new HashSet<>();
+                for (Tile t : apps.tiles) inApps.add(t.id);
+                for (String addId : tvAdd) {
+                    if (!inApps.contains(addId)) {
+                        Tile src = catalogById.get(addId);
+                        if (src != null) {
+                            apps.tiles.add(copyTile(src));
+                            inApps.add(addId);
+                        }
+                    }
+                }
+            }
+            if (!otherRemove.isEmpty()) {
+                for (Iterator<Tile> it = others.tiles.iterator(); it.hasNext(); ) {
+                    if (otherRemove.contains(it.next().id)) it.remove();
+                }
             }
             for (Row r : Arrays.asList(apps, inputs, others)) {
                 Iterator<Tile> iterator = r.tiles.iterator();
@@ -354,10 +386,33 @@ final class AppCatalog {
             sortSaved(favorites);
             sortSaved(others);
             AppOrder.sort(apps.tiles,host.preferences,host.cards);
-            result.add(apps);
-            if (!favorites.tiles.isEmpty()) result.add(favorites);
-            if (!inputs.tiles.isEmpty()) result.add(inputs);
-            if (!others.tiles.isEmpty()) result.add(others);
+            LinkedHashMap<String, Row> rowsById = new LinkedHashMap<>();
+            rowsById.put(ShelfGroupModel.GROUP_MY_APPS, apps);
+            rowsById.put(ShelfGroupModel.GROUP_FAVORITES, favorites);
+            rowsById.put(ShelfGroupModel.GROUP_INPUTS, inputs);
+            rowsById.put(ShelfGroupModel.GROUP_OTHER, others);
+            for (String gid : host.cards.customGroupIds()) {
+                Row custom = new Row(host.cards.shelfGroupTitle(gid), "\ue2c7", ShelfGroupModel.rowOrderKey(gid));
+                for (String memberId : host.cards.customGroupMembers(gid)) {
+                    if (host.cards.contains("hidden", memberId)) continue;
+                    Tile src = catalogById.get(memberId);
+                    if (src != null) custom.tiles.add(copyTile(src));
+                }
+                sortSaved(custom);
+                rowsById.put(gid, custom);
+            }
+            Set<String> hiddenShelves = host.cards.hiddenBuiltins();
+            for (String gid : host.cards.shelfOrder()) {
+                if (ShelfGroupModel.isBuiltinGroupId(gid) && hiddenShelves.contains(gid)) continue;
+                Row candidate = rowsById.get(gid);
+                if (candidate == null) continue;
+                if (ShelfGroupModel.GROUP_MY_APPS.equals(gid)
+                        || ShelfGroupModel.isCustomGroupId(gid)
+                        || !candidate.tiles.isEmpty()) {
+                    result.add(candidate);
+                }
+            }
+            if (result.isEmpty()) result.add(apps);
             host.handler.post(() -> {
                 if (!host.isDestroyed() && generation == loadGeneration) {
                     host.allTiles.clear();
@@ -617,6 +672,7 @@ final class AppCatalog {
         t.artwork = source.artwork;
         t.banner = source.banner;
         t.kind = source.kind;
+        t.defaultShelf = source.defaultShelf;
         t.tint = source.tint;
         t.glyph = source.glyph;
         t.inputIcon = source.inputIcon;

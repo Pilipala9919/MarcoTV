@@ -71,15 +71,20 @@ final class SettingsCatalog {
     }
     static boolean allowed(String group,String key){
         if(group==null||key==null)return false;
-        if(group.equals("home"))return HOME_KEYS.contains(key)||(key.startsWith("opened:")&&key.length()>7&&key.length()<=507);
-        if(group.equals("cards"))return Arrays.asList("favorites","hidden","pinned","manual_apps","pin_order","folders").contains(key)
-                ||key.matches("(name|cover|manual|size|icon):.{1,500}")||validFolderId(key);
+        if(group.equals("home"))return HOME_KEYS.contains(key)
+                ||(key.startsWith("opened:")&&key.length()>7&&key.length()<=507)
+                ||key.matches("order_group:[a-z0-9_-]{1,64}");
+        if(group.equals("cards"))return Arrays.asList("favorites","hidden","pinned","manual_apps","pin_order","folders",
+                "shelf_order","shelf_hidden","shelf_custom_ids",
+                "shelf_tv_add","shelf_tv_remove","shelf_other_remove").contains(key)
+                ||key.matches("(name|cover|manual|size|icon):.{1,500}")||validFolderId(key)
+                ||validCustomGroupId(key)||key.matches("gname:group:[a-z0-9_-]{1,64}");
         if(group.equals("cast"))return key.equals("cast_mode")||key.equals("cast_confirm");
         return group.equals("menu_order")&&ORDER_KEYS.contains(key);
     }
     static String expectedType(String group,String key){
         if(group.equals("menu_order"))return "s";
-        if(group.equals("cards"))return (key.contains(":")||key.equals("pin_order"))?"s":"set";
+        if(group.equals("cards"))return (key.contains(":")||key.equals("pin_order")||key.equals("shelf_order"))?"s":"set";
         if(group.equals("cast"))return key.equals("cast_confirm")?"b":"i";
         if(key.startsWith("opened:"))return "l";
         if(key.equals("auto_compose_tiles")||key.equals("control_center_enabled")||key.equals("launch_transition_enabled")||key.equals("key_sound_enabled")||key.equals("ambient_enabled")||key.equals("ambient_pure_wallpaper")||key.equals("ambient_weather")
@@ -109,6 +114,9 @@ final class SettingsCatalog {
     }
     static boolean validFolderId(String id){
         return id!=null&&id.matches("folder:[a-z0-9_-]{1,64}");
+    }
+    static boolean validCustomGroupId(String id){
+        return id!=null&&id.matches("group:[a-z0-9_-]{1,64}");
     }
     static boolean validFolderMembers(String raw){
         if(raw==null||raw.isEmpty()||raw.length()>16384)return false;

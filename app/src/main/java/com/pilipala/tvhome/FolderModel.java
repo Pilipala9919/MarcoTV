@@ -574,7 +574,8 @@ final class FolderModel {
     static boolean canMerge(String movingId, boolean movingIsFolder, boolean movingPinned,
                             String targetId, boolean targetIsFolder, boolean targetPinned,
                             String rowOrderKey) {
-        if ("order_favorites".equals(rowOrderKey)) return false;
+        if ("order_favorites".equals(rowOrderKey)
+                || (rowOrderKey != null && rowOrderKey.startsWith("order_group:"))) return false;
         if (movingPinned != targetPinned) return false;
         if (movingIsFolder) return false;
         if (movingId == null || movingId.isEmpty() || targetId == null || targetId.isEmpty()) return false;

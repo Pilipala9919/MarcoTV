@@ -192,6 +192,201 @@ final class CardStore {
     void sanitizeFolders() {
         FolderModel.migrateAndSanitize(prefs);
     }
+
+    // ── Custom & Built-in Shelf Group Management ────────────────────────────────
+    Set<String> customGroupIds() {
+        synchronized (ShelfGroupModel.SHELF_LOCK) {
+            LinkedHashSet<String> out = new LinkedHashSet<>();
+            for (String id : set(ShelfGroupModel.PREF_CUSTOM_IDS)) {
+                if (ShelfGroupModel.isCustomGroupId(id)) out.add(id);
+            }
+            return out;
+        }
+    }
+
+    List<String> shelfOrder() {
+        synchronized (ShelfGroupModel.SHELF_LOCK) {
+            return ShelfGroupModel.resolveOrder(prefs.getString(ShelfGroupModel.PREF_ORDER, ""), customGroupIds());
+        }
+    }
+
+    void setShelfOrder(List<String> order) {
+        synchronized (ShelfGroupModel.SHELF_LOCK) {
+            List<String> normalized = ShelfGroupModel.resolveOrder(ShelfGroupModel.encodeList(order), customGroupIds());
+            prefs.edit().putString(ShelfGroupModel.PREF_ORDER, ShelfGroupModel.encodeList(normalized)).apply();
+        }
+    }
+
+    boolean moveShelfGroup(String groupId, int delta) {
+        synchronized (ShelfGroupModel.SHELF_LOCK) {
+            List<String> before = shelfOrder();
+            List<String> after = ShelfGroupModel.moveGroup(before, groupId, delta);
+            if (before.equals(after)) return false;
+            prefs.edit().putString(ShelfGroupModel.PREF_ORDER, ShelfGroupModel.encodeList(after)).apply();
+            return true;
+        }
+    }
+
+    Set<String> hiddenBuiltins() {
+        synchronized (ShelfGroupModel.SHELF_LOCK) {
+            LinkedHashSet<String> out = new LinkedHashSet<>();
+            for (String id : set(ShelfGroupModel.PREF_HIDDEN)) {
+                if (ShelfGroupModel.isBuiltinGroupId(id)) out.add(id);
+            }
+            return out;
+        }
+    }
+
+    boolean isShelfHidden(String groupId) {
+        return ShelfGroupModel.isBuiltinGroupId(groupId) && hiddenBuiltins().contains(groupId);
+    }
+
+    boolean setShelfHidden(String groupId, boolean hidden) {
+        if (!ShelfGroupModel.isBuiltinGroupId(groupId)) return false;
+        synchronized (ShelfGroupModel.SHELF_LOCK) {
+            Set<String> hiddenSet = hiddenBuiltins();
+            if (hidden) {
+                if (!ShelfGroupModel.canHideBuiltin(hiddenSet, customGroupIds(), groupId)) return false;
+                hiddenSet.add(groupId);
+            } else {
+                hiddenSet.remove(groupId);
+            }
+            prefs.edit().putStringSet(ShelfGroupModel.PREF_HIDDEN, hiddenSet).apply();
+            return true;
+        }
+    }
+
+    String shelfGroupTitle(String groupId) {
+        if (ShelfGroupModel.isCustomGroupId(groupId)) {
+            String saved = ShelfGroupModel.sanitizeTitle(prefs.getString(ShelfGroupModel.nameKey(groupId), ""));
+            return saved.isEmpty() ? ShelfGroupModel.defaultTitle(groupId) : saved;
+        }
+        return ShelfGroupModel.defaultTitle(groupId);
+    }
+
+    String createCustomGroup(String rawTitle, List<String> initialMembers) {
+        String title = ShelfGroupModel.sanitizeTitle(rawTitle);
+        if (title.isEmpty()) title = ShelfGroupModel.defaultTitle("");
+        synchronized (ShelfGroupModel.SHELF_LOCK) {
+            Set<String> ids = customGroupIds();
+            if (ids.size() >= ShelfGroupModel.MAX_CUSTOM_GROUPS) return null;
+            long now = System.currentTimeMillis();
+            int seq = 0;
+            String id = ShelfGroupModel.makeCustomGroupId(now, seq);
+            while (ids.contains(id) || prefs.contains(id)) {
+                id = ShelfGroupModel.makeCustomGroupId(now, ++seq);
+            }
+            ids.add(id);
+            List<String> order = ShelfGroupModel.resolveOrder(prefs.getString(ShelfGroupModel.PREF_ORDER, ""), ids);
+            // Place newly created custom group right after "我的应用" if currently at tail, so user sees it immediately.
+            int myAppsIdx = order.indexOf(ShelfGroupModel.GROUP_MY_APPS);
+            if (myAppsIdx >= 0 && order.indexOf(id) > myAppsIdx + 1) {
+                order.remove(id);
+                order.add(myAppsIdx + 1, id);
+            }
+            prefs.edit()
+                    .putStringSet(ShelfGroupModel.PREF_CUSTOM_IDS, ids)
+                    .putString(ShelfGroupModel.nameKey(id), title)
+                    .putString(id, ShelfGroupModel.encodeList(initialMembers))
+                    .putString(ShelfGroupModel.PREF_ORDER, ShelfGroupModel.encodeList(order))
+                    .apply();
+            return id;
+        }
+    }
+
+    boolean renameCustomGroup(String groupId, String rawTitle) {
+        if (!ShelfGroupModel.isCustomGroupId(groupId)) return false;
+        String title = ShelfGroupModel.sanitizeTitle(rawTitle);
+        if (title.isEmpty()) return false;
+        synchronized (ShelfGroupModel.SHELF_LOCK) {
+            if (!customGroupIds().contains(groupId)) return false;
+            prefs.edit().putString(ShelfGroupModel.nameKey(groupId), title).apply();
+            return true;
+        }
+    }
+
+    boolean deleteCustomGroup(String groupId) {
+        if (!ShelfGroupModel.isCustomGroupId(groupId)) return false;
+        synchronized (ShelfGroupModel.SHELF_LOCK) {
+            Set<String> ids = customGroupIds();
+            if (!ids.remove(groupId)) return false;
+            List<String> order = ShelfGroupModel.resolveOrder(prefs.getString(ShelfGroupModel.PREF_ORDER, ""), ids);
+            prefs.edit()
+                    .putStringSet(ShelfGroupModel.PREF_CUSTOM_IDS, ids)
+                    .remove(groupId)
+                    .remove(ShelfGroupModel.nameKey(groupId))
+                    .putString(ShelfGroupModel.PREF_ORDER, ShelfGroupModel.encodeList(order))
+                    .apply();
+            return true;
+        }
+    }
+
+    List<String> customGroupMembers(String groupId) {
+        if (!ShelfGroupModel.isCustomGroupId(groupId)) return Collections.emptyList();
+        synchronized (ShelfGroupModel.SHELF_LOCK) {
+            return ShelfGroupModel.decodeMembers(prefs.getString(groupId, ""));
+        }
+    }
+
+    void setCustomGroupMembers(String groupId, List<String> members) {
+        if (!ShelfGroupModel.isCustomGroupId(groupId)) return;
+        synchronized (ShelfGroupModel.SHELF_LOCK) {
+            if (!customGroupIds().contains(groupId)) return;
+            prefs.edit().putString(groupId, ShelfGroupModel.encodeList(members)).apply();
+        }
+    }
+
+    boolean toggleCustomGroupMember(String groupId, String tileId) {
+        if (!ShelfGroupModel.isCustomGroupId(groupId) || tileId == null || tileId.isEmpty()) return false;
+        synchronized (ShelfGroupModel.SHELF_LOCK) {
+            if (!customGroupIds().contains(groupId)) return false;
+            List<String> members = customGroupMembers(groupId);
+            boolean added;
+            if (members.contains(tileId)) {
+                members.remove(tileId);
+                added = false;
+            } else {
+                if (members.size() >= ShelfGroupModel.MAX_MEMBERS) return false;
+                members.add(tileId);
+                added = true;
+            }
+            prefs.edit().putString(groupId, ShelfGroupModel.encodeList(members)).apply();
+            return added;
+        }
+    }
+
+    boolean toggleMyAppsMember(String tileId, boolean currentlyInMyApps) {
+        if (tileId == null || tileId.isEmpty()) return false;
+        synchronized (ShelfGroupModel.SHELF_LOCK) {
+            Set<String> added = set(ShelfGroupModel.PREF_TV_ADD);
+            Set<String> removed = set(ShelfGroupModel.PREF_TV_REMOVE);
+            boolean nextIn = !currentlyInMyApps;
+            if (nextIn) {
+                removed.remove(tileId);
+                added.add(tileId);
+            } else {
+                added.remove(tileId);
+                removed.add(tileId);
+            }
+            prefs.edit()
+                    .putStringSet(ShelfGroupModel.PREF_TV_ADD, added)
+                    .putStringSet(ShelfGroupModel.PREF_TV_REMOVE, removed)
+                    .apply();
+            return nextIn;
+        }
+    }
+
+    boolean toggleOtherAppsMember(String tileId, boolean currentlyInOther) {
+        if (tileId == null || tileId.isEmpty()) return false;
+        synchronized (ShelfGroupModel.SHELF_LOCK) {
+            Set<String> removed = set(ShelfGroupModel.PREF_OTHER_REMOVE);
+            boolean nextIn = !currentlyInOther;
+            if (nextIn) removed.remove(tileId);
+            else removed.add(tileId);
+            prefs.edit().putStringSet(ShelfGroupModel.PREF_OTHER_REMOVE, removed).apply();
+            return nextIn;
+        }
+    }
     boolean pruneUninstalledFolderMembers(Set<String> existingMemberIds,
                                           boolean externalStorageMounted,
                                           boolean appDiscoverySucceeded,

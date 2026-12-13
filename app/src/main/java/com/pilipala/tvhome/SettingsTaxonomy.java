@@ -85,6 +85,8 @@ final class SettingsTaxonomy {
                 new Section("应用与排序",
                         new Item("add_app", "添加应用到桌面", Item.DRILL,
                                 "浏览已安装应用并手动添加到桌面，适合未自动显示的 TV 或手机应用。"),
+                        new Item("shelf_groups", "桌面分组管理", Item.DRILL,
+                                "新增、删除或隐藏桌面分组，自由配置各分组内的应用，并上下调整首页各分组的显示顺序。"),
                         new Item("all_apps", "全部应用", Item.DRILL,
                                 "全屏毛玻璃 5 列 16:9 磁贴网格，支持全部/TV/手机/已隐藏筛选；按确定打开，长按管理、卸载或添加到桌面，按菜单键查找其他入口。"),
                         new Item("app_manager", "应用管理与卸载", Item.DRILL,

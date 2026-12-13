@@ -24,7 +24,9 @@ import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /** Builds and navigates every settings panel; the activity only hosts dialogs. */
 final class SettingsNavigator {
@@ -316,8 +318,8 @@ final class SettingsNavigator {
         String pinLabel = pinned && atFirst ? "取消置顶" : "置顶到首位";
         String autoLaunchLabel = AutoLaunchPolicy.menuLabel(isAutoLaunch);
         String[] options = tile.kind == 1
-                ? new String[]{pinLabel,"移动卡片","重命名","设备图标","自定义长宽高","更换封面",favorite?"取消收藏":"加入收藏",autoLaunchLabel,"单独卡片设置","恢复默认外观","打开输入源"}
-                : new String[]{pinLabel,"移动卡片","重命名","自定义长宽高","更换封面",favorite?"取消收藏":"加入收藏",autoLaunchLabel,"单独卡片设置","卸载应用","恢复默认外观","应用信息"};
+                ? new String[]{pinLabel,"移动卡片","重命名","设备图标","自定义长宽高","更换封面",favorite?"取消收藏":"加入收藏","加入 / 移出分组",autoLaunchLabel,"单独卡片设置","恢复默认外观","打开输入源"}
+                : new String[]{pinLabel,"移动卡片","重命名","自定义长宽高","更换封面",favorite?"取消收藏":"加入收藏","加入 / 移出分组",autoLaunchLabel,"单独卡片设置","卸载应用","恢复默认外观","应用信息"};
         host.showDialog(new TvDialog.Builder(host).setPageId(SettingsCatalog.scope("tile",tile.id)).setTitle(tile.label)
                 .setItems(options,(d,w)->{
             if (tile.kind == 1) {
@@ -326,7 +328,7 @@ final class SettingsNavigator {
                     return;
                 }
                 if (w > 3) w--;
-                if (w >= 8) w++;
+                if (w >= 9) w++;
             }
             switch(w){
                 case 0:
@@ -361,6 +363,9 @@ final class SettingsNavigator {
                     host.toast(favorite?"已取消收藏":"已加入收藏");
                     break;
                 case 6:
+                    assignTileToGroups(tile, 0);
+                    break;
+                case 7:
                     if (isAutoLaunch) {
                         AutoLaunchPolicy.clear(host.preferences);
                         host.toast("已取消开机打开");
@@ -369,17 +374,17 @@ final class SettingsNavigator {
                         host.toast("已设为开机打开：" + tile.label);
                     }
                     break;
-                case 7:
+                case 8:
                     cardSettings(tile);
                     break;
-                case 8:
+                case 9:
                     uninstall(tile);
                     break;
-                case 9:
+                case 10:
                     host.cards.reset(tile.id);
                     host.loadApplications();
                     break;
-                case 10:
+                case 11:
                     if(tile.kind==1)host.launch(tile);
                     else{
                         String pkg=packageNameOf(tile.id);
@@ -955,5 +960,428 @@ final class SettingsNavigator {
             });
         }
         host.showDialog(b.create());
+    }
+
+    // ── Custom & Built-in Shelf Group Management ────────────────────────────────
+    private boolean isTileInShelfGroup(String groupId, Tile tile) {
+        if (groupId == null || tile == null || tile.id == null) return false;
+        if (ShelfGroupModel.isCustomGroupId(groupId)) {
+            return host.cards.customGroupMembers(groupId).contains(tile.id);
+        }
+        if (ShelfGroupModel.GROUP_FAVORITES.equals(groupId)) {
+            return host.cards.contains("favorites", tile.id);
+        }
+        if (ShelfGroupModel.GROUP_MY_APPS.equals(groupId)) {
+            if (host.cards.contains(ShelfGroupModel.PREF_TV_ADD, tile.id)) return true;
+            return tile.defaultShelf == 0 && !host.cards.contains(ShelfGroupModel.PREF_TV_REMOVE, tile.id);
+        }
+        if (ShelfGroupModel.GROUP_OTHER.equals(groupId)) {
+            return tile.defaultShelf == 2 && !host.cards.contains(ShelfGroupModel.PREF_OTHER_REMOVE, tile.id);
+        }
+        if (ShelfGroupModel.GROUP_INPUTS.equals(groupId)) {
+            return tile.defaultShelf == 1;
+        }
+        return false;
+    }
+
+    private int shelfGroupMemberCount(String groupId) {
+        int count = 0;
+        HashSet<String> seen = new HashSet<>();
+        for (Tile t : host.allTiles) {
+            if (t == null || t.id == null || !seen.add(t.id)) continue;
+            if (host.cards.contains("hidden", t.id)) continue;
+            if (isTileInShelfGroup(groupId, t)) count++;
+        }
+        return count;
+    }
+
+    private String[] buildShelfGroupLabels(List<String> order) {
+        String[] labels = new String[order.size() + 1];
+        int customCount = host.cards.customGroupIds().size();
+        labels[0] = customCount >= ShelfGroupModel.MAX_CUSTOM_GROUPS
+                ? "自定义分组已达上限（" + ShelfGroupModel.MAX_CUSTOM_GROUPS + "）"
+                : "＋ 新增自定义分组";
+        for (int i = 0; i < order.size(); i++) {
+            String gid = order.get(i);
+            String title = host.cards.shelfGroupTitle(gid);
+            int count = shelfGroupMemberCount(gid);
+            String tag = "";
+            if (host.cards.isShelfHidden(gid)) tag = " · 已隐藏";
+            else if (ShelfGroupModel.isCustomGroupId(gid)) tag = " · 自定义";
+            labels[i + 1] = (i + 1) + ". " + title + "（" + count + " 项" + tag + "）";
+        }
+        return labels;
+    }
+
+    void shelfGroups() {
+        @SuppressWarnings("unchecked")
+        final List<String>[] orderRef = new List[]{host.cards.shelfOrder()};
+        String[] labels = buildShelfGroupLabels(orderRef[0]);
+        final TvDialog[] pageRef = {null};
+        TvDialog page = new TvDialog.Builder(host)
+                .setPageId("shelf_groups")
+                .setTitle("桌面分组管理")
+                .setMessage("新增、删除或隐藏桌面分组，配置每个分组内的应用，并上下调整首页各分组的显示顺序。")
+                .setItems(labels, (d, w) -> {
+                    if (w == 0) {
+                        if (host.cards.customGroupIds().size() >= ShelfGroupModel.MAX_CUSTOM_GROUPS) {
+                            host.toast("自定义分组最多支持 " + ShelfGroupModel.MAX_CUSTOM_GROUPS + " 个");
+                            shelfGroups();
+                            return;
+                        }
+                        createShelfGroupDialog(null);
+                        return;
+                    }
+                    int idx = w - 1;
+                    List<String> cur = orderRef[0];
+                    if (idx >= 0 && idx < cur.size()) {
+                        shelfGroupDetail(cur.get(idx), null);
+                    }
+                })
+                .setNeutralButton("恢复默认顺序", (d, w) -> {
+                    for (String builtin : ShelfGroupModel.DEFAULT_ORDER) {
+                        host.cards.setShelfHidden(builtin, false);
+                    }
+                    host.cards.setShelfOrder(ShelfGroupModel.DEFAULT_ORDER);
+                    host.loadApplications();
+                    host.toast("已恢复默认分组顺序与显示");
+                    shelfGroups();
+                })
+                .setNegativeButton("返回", null)
+                .create();
+        pageRef[0] = page;
+        page.onReturn(() -> {
+            orderRef[0] = host.cards.shelfOrder();
+            if (pageRef[0] != null) {
+                pageRef[0].updateItems(buildShelfGroupLabels(orderRef[0]));
+            }
+        });
+        host.showDialog(page);
+    }
+
+    private void createShelfGroupDialog(final Tile initialTile) {
+        String[] choices = new String[ShelfGroupModel.PRESET_NAMES.length + 1];
+        choices[0] = "自定义输入名称…";
+        System.arraycopy(ShelfGroupModel.PRESET_NAMES, 0, choices, 1, ShelfGroupModel.PRESET_NAMES.length);
+        String msg = initialTile != null
+                ? "选择常用分组名称，或自定义输入；创建后将自动把「" + initialTile.label + "」加入该分组。"
+                : "选择常用分组名称，或自定义输入新分组名；创建后可直接挑选分组内的应用。";
+        host.showDialog(new TvDialog.Builder(host)
+                .setPageId("shelf_group_create")
+                .setTitle("新增自定义分组")
+                .setMessage(msg)
+                .setItems(choices, (d, w) -> {
+                    if (w == 0) {
+                        promptCustomGroupName(null, initialTile);
+                    } else {
+                        finishCreateCustomGroup(ShelfGroupModel.PRESET_NAMES[w - 1], initialTile);
+                    }
+                })
+                .setNegativeButton("返回", null)
+                .create());
+    }
+
+    private void promptCustomGroupName(final String renameGroupId, final Tile initialTile) {
+        final boolean isRename = renameGroupId != null;
+        EditText input = new EditText(host);
+        input.setSingleLine(true);
+        if (isRename) {
+            input.setText(host.cards.shelfGroupTitle(renameGroupId));
+            input.selectAll();
+        }
+        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(24)});
+        input.setHint("例如：影音追剧、游戏大厅");
+        input.setContentDescription("分组名称");
+        int padding = Math.round(24 * host.getResources().getDisplayMetrics().density);
+        input.setPadding(padding, padding / 2, padding, padding / 2);
+        host.showDialog(new TvDialog.Builder(host)
+                .setPageId(isRename ? SettingsCatalog.scope("shelf_rename", renameGroupId) : "shelf_group_name")
+                .setTitle(isRename ? "重命名分组" : "输入新分组名称")
+                .setView(input)
+                .setPositiveButton("确定", (d, w) -> {
+                    String title = ShelfGroupModel.sanitizeTitle(input.getText().toString());
+                    if (title.isEmpty()) {
+                        host.toast("分组名称不能为空");
+                        return;
+                    }
+                    if (isRename) {
+                        if (host.cards.renameCustomGroup(renameGroupId, title)) {
+                            host.loadApplications();
+                            host.toast("已重命名为「" + title + "」");
+                        }
+                        shelfGroupDetail(renameGroupId, null);
+                    } else {
+                        finishCreateCustomGroup(title, initialTile);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .create());
+    }
+
+    private void finishCreateCustomGroup(String name, Tile initialTile) {
+        List<String> members = initialTile != null ? Collections.singletonList(initialTile.id) : Collections.emptyList();
+        String newId = host.cards.createCustomGroup(name, members);
+        if (newId == null) {
+            host.toast("自定义分组最多支持 " + ShelfGroupModel.MAX_CUSTOM_GROUPS + " 个");
+            if (initialTile != null) assignTileToGroups(initialTile, 0);
+            else shelfGroups();
+            return;
+        }
+        if (initialTile != null && host.cards.contains("hidden", initialTile.id)) {
+            host.cards.toggle("hidden", initialTile.id, false);
+        }
+        host.loadApplications();
+        String title = host.cards.shelfGroupTitle(newId);
+        if (initialTile != null) {
+            host.toast("已创建分组「" + title + "」并加入「" + initialTile.label + "」");
+            host.dialogs.popTo(SettingsCatalog.scope("tile_groups", initialTile.id));
+            assignTileToGroups(initialTile, 0);
+        } else {
+            host.toast("已新增分组「" + title + "」，请勾选要显示的应用");
+            host.dialogs.popTo("shelf_groups");
+            configureGroupMembers(newId, 0);
+        }
+    }
+
+    private void shelfGroupDetail(final String groupId, String focusAction) {
+        final List<String> order = host.cards.shelfOrder();
+        final int idx = order.indexOf(groupId);
+        if (idx < 0) {
+            if (!host.dialogs.popTo("shelf_groups")) shelfGroups();
+            return;
+        }
+        final boolean custom = ShelfGroupModel.isCustomGroupId(groupId);
+        final boolean hidden = host.cards.isShelfHidden(groupId);
+        final String title = host.cards.shelfGroupTitle(groupId);
+        final ArrayList<String> keys = new ArrayList<>();
+        final ArrayList<String> labels = new ArrayList<>();
+        final boolean canConfigure = !ShelfGroupModel.GROUP_INPUTS.equals(groupId);
+        if (canConfigure) {
+            keys.add("configure");
+            labels.add("配置分组内应用（当前 " + shelfGroupMemberCount(groupId) + " 项）");
+        }
+        if (idx > 0) {
+            keys.add("up");
+            labels.add("上移一位（移至第 " + idx + " 位）");
+        }
+        if (idx < order.size() - 1) {
+            keys.add("down");
+            labels.add("下移一位（移至第 " + (idx + 2) + " 位）");
+        }
+        if (custom) {
+            keys.add("rename");
+            labels.add("重命名分组");
+            keys.add("delete");
+            labels.add("删除此分组");
+        } else {
+            keys.add(hidden ? "show" : "hide");
+            labels.add(hidden ? "恢复在桌面显示此分组" : "从桌面隐藏此分组");
+        }
+        String statusText = "当前顺序：第 " + (idx + 1) + " / " + order.size() + " 位 · "
+                + (custom ? "自定义分组" : (hidden ? "系统分组（已隐藏）" : "系统分组"));
+        final TvDialog[] detailRef = {null};
+        TvDialog page = new TvDialog.Builder(host)
+                .setPageId(SettingsCatalog.scope("shelf_group", groupId))
+                .setTitle("分组 · " + title)
+                .setMessage(statusText)
+                .setItems(labels.toArray(new String[0]), (d, w) -> {
+                    if (w < 0 || w >= keys.size()) return;
+                    String action = keys.get(w);
+                    if ("configure".equals(action)) {
+                        configureGroupMembers(groupId, 0);
+                    } else if ("up".equals(action)) {
+                        if (host.cards.moveShelfGroup(groupId, -1)) {
+                            host.loadApplications();
+                            host.toast("已将「" + title + "」上移一位");
+                        }
+                        shelfGroupDetail(groupId, "up");
+                    } else if ("down".equals(action)) {
+                        if (host.cards.moveShelfGroup(groupId, 1)) {
+                            host.loadApplications();
+                            host.toast("已将「" + title + "」下移一位");
+                        }
+                        shelfGroupDetail(groupId, "down");
+                    } else if ("rename".equals(action)) {
+                        promptCustomGroupName(groupId, null);
+                    } else if ("delete".equals(action)) {
+                        host.showDialog(new TvDialog.Builder(host)
+                                .setPageId(SettingsCatalog.scope("shelf_delete", groupId))
+                                .setTitle("删除分组「" + title + "」？")
+                                .setMessage("仅移除此桌面分组，不会卸载或删除任何应用。")
+                                .setPositiveButton("确认删除", (cd, cw) -> {
+                                    host.cards.deleteCustomGroup(groupId);
+                                    host.loadApplications();
+                                    host.toast("已删除分组「" + title + "」");
+                                    if (!host.dialogs.popTo("shelf_groups")) shelfGroups();
+                                })
+                                .setNegativeButton("取消", null)
+                                .create());
+                    } else if ("hide".equals(action)) {
+                        if (!host.cards.setShelfHidden(groupId, true)) {
+                            host.toast("桌面至少需要保留一个可见分组");
+                        } else {
+                            host.loadApplications();
+                            host.toast("已隐藏分组「" + title + "」");
+                        }
+                        shelfGroupDetail(groupId, "show");
+                    } else if ("show".equals(action)) {
+                        host.cards.setShelfHidden(groupId, false);
+                        host.loadApplications();
+                        host.toast("已恢复显示「" + title + "」");
+                        shelfGroupDetail(groupId, "hide");
+                    }
+                })
+                .setNegativeButton("返回", null)
+                .create();
+        detailRef[0] = page;
+        if (canConfigure) {
+            page.onReturn(() -> {
+                if (detailRef[0] != null && !labels.isEmpty()) {
+                    labels.set(0, "配置分组内应用（当前 " + shelfGroupMemberCount(groupId) + " 项）");
+                    detailRef[0].updateItems(labels.toArray(new String[0]));
+                }
+            });
+        }
+        host.showDialog(page);
+        if (focusAction != null) {
+            int targetIdx = keys.indexOf(focusAction);
+            if (targetIdx < 0 && "up".equals(focusAction)) targetIdx = keys.indexOf("down");
+            if (targetIdx < 0 && "down".equals(focusAction)) targetIdx = keys.indexOf("up");
+            if (targetIdx >= 0 && targetIdx < labels.size()) {
+                page.focusItem(targetIdx);
+                page.restoreFocus();
+            }
+        }
+    }
+
+    private void configureGroupMembers(final String groupId, int focusIdx) {
+        final String title = host.cards.shelfGroupTitle(groupId);
+        final ArrayList<Tile> candidates = new ArrayList<>();
+        HashSet<String> seen = new HashSet<>();
+        boolean otherOnly = ShelfGroupModel.GROUP_OTHER.equals(groupId);
+        for (Tile t : host.allTiles) {
+            if (t == null || t.id == null || !seen.add(t.id)) continue;
+            if (otherOnly && t.defaultShelf != 2) continue;
+            candidates.add(t);
+        }
+        final Collator collator = Collator.getInstance(Locale.CHINA);
+        Collections.sort(candidates, (a, b) -> {
+            String la = a.label == null ? "" : a.label;
+            String lb = b.label == null ? "" : b.label;
+            return collator.compare(la, lb);
+        });
+        if (candidates.isEmpty()) {
+            host.toast("暂无可配置的应用");
+            return;
+        }
+        String[] labels = new String[candidates.size()];
+        int selectedCount = 0;
+        for (int i = 0; i < candidates.size(); i++) {
+            Tile t = candidates.get(i);
+            boolean inGroup = !host.cards.contains("hidden", t.id) && isTileInShelfGroup(groupId, t);
+            if (inGroup) selectedCount++;
+            String suffix = t.kind == 1 ? " [信号源]" : "";
+            labels[i] = (inGroup ? "[✓] " : "[ ] ") + t.label + suffix;
+        }
+        TvDialog page = new TvDialog.Builder(host)
+                .setPageId(SettingsCatalog.scope("shelf_members", groupId))
+                .setTitle("配置应用 · " + title + "（" + selectedCount + "）")
+                .setMessage("按确定键立即勾选或取消该分组内的应用；修改即时生效。")
+                .setItems(labels, (d, w) -> {
+                    if (w < 0 || w >= candidates.size()) return;
+                    Tile chosen = candidates.get(w);
+                    boolean currentlyIn = !host.cards.contains("hidden", chosen.id) && isTileInShelfGroup(groupId, chosen);
+                    boolean nextIn;
+                    if (ShelfGroupModel.isCustomGroupId(groupId)) {
+                        if (!currentlyIn && host.cards.customGroupMembers(groupId).size() >= ShelfGroupModel.MAX_MEMBERS) {
+                            host.toast("单个分组最多支持 " + ShelfGroupModel.MAX_MEMBERS + " 项");
+                            configureGroupMembers(groupId, w);
+                            return;
+                        }
+                        nextIn = host.cards.toggleCustomGroupMember(groupId, chosen.id);
+                    } else if (ShelfGroupModel.GROUP_FAVORITES.equals(groupId)) {
+                        nextIn = !currentlyIn;
+                        host.cards.toggle("favorites", chosen.id, nextIn);
+                    } else if (ShelfGroupModel.GROUP_MY_APPS.equals(groupId)) {
+                        nextIn = host.cards.toggleMyAppsMember(chosen.id, currentlyIn);
+                    } else {
+                        nextIn = host.cards.toggleOtherAppsMember(chosen.id, currentlyIn);
+                    }
+                    if (nextIn && host.cards.contains("hidden", chosen.id)) {
+                        host.cards.toggle("hidden", chosen.id, false);
+                    }
+                    host.loadApplications();
+                    configureGroupMembers(groupId, w);
+                })
+                .setNegativeButton("完成", null)
+                .create();
+        host.showDialog(page);
+        if (focusIdx >= 0 && focusIdx < labels.length) {
+            page.focusItem(focusIdx);
+            page.restoreFocus();
+        }
+    }
+
+    void assignTileToGroups(final Tile tile, int focusIdx) {
+        if (tile == null || tile.id == null) return;
+        final ArrayList<String> targetGroups = new ArrayList<>();
+        for (String gid : host.cards.shelfOrder()) {
+            if (ShelfGroupModel.GROUP_INPUTS.equals(gid)) continue;
+            if (ShelfGroupModel.GROUP_OTHER.equals(gid) && tile.defaultShelf != 2) continue;
+            targetGroups.add(gid);
+        }
+        String[] labels = new String[targetGroups.size() + 1];
+        labels[0] = "＋ 新增分组并加入此卡片";
+        for (int i = 0; i < targetGroups.size(); i++) {
+            String gid = targetGroups.get(i);
+            boolean inGroup = isTileInShelfGroup(gid, tile);
+            String title = host.cards.shelfGroupTitle(gid);
+            String suffix = ShelfGroupModel.isCustomGroupId(gid) ? " · 自定义" : "";
+            labels[i + 1] = (inGroup ? "[✓] " : "[ ] ") + title + suffix;
+        }
+        TvDialog page = new TvDialog.Builder(host)
+                .setPageId(SettingsCatalog.scope("tile_groups", tile.id))
+                .setTitle("分组归属 · " + tile.label)
+                .setMessage("按确定键将该卡片加入或移出对应桌面分组。")
+                .setItems(labels, (d, w) -> {
+                    if (w == 0) {
+                        if (host.cards.customGroupIds().size() >= ShelfGroupModel.MAX_CUSTOM_GROUPS) {
+                            host.toast("自定义分组最多支持 " + ShelfGroupModel.MAX_CUSTOM_GROUPS + " 个");
+                            assignTileToGroups(tile, 0);
+                            return;
+                        }
+                        createShelfGroupDialog(tile);
+                        return;
+                    }
+                    int idx = w - 1;
+                    if (idx < 0 || idx >= targetGroups.size()) return;
+                    String gid = targetGroups.get(idx);
+                    boolean currentlyIn = isTileInShelfGroup(gid, tile);
+                    boolean nextIn;
+                    if (ShelfGroupModel.isCustomGroupId(gid)) {
+                        nextIn = host.cards.toggleCustomGroupMember(gid, tile.id);
+                    } else if (ShelfGroupModel.GROUP_FAVORITES.equals(gid)) {
+                        nextIn = !currentlyIn;
+                        host.cards.toggle("favorites", tile.id, nextIn);
+                    } else if (ShelfGroupModel.GROUP_MY_APPS.equals(gid)) {
+                        nextIn = host.cards.toggleMyAppsMember(tile.id, currentlyIn);
+                    } else {
+                        nextIn = host.cards.toggleOtherAppsMember(tile.id, currentlyIn);
+                    }
+                    if (nextIn && host.cards.contains("hidden", tile.id)) {
+                        host.cards.toggle("hidden", tile.id, false);
+                    }
+                    host.loadApplications();
+                    String gTitle = host.cards.shelfGroupTitle(gid);
+                    host.toast(nextIn ? "已加入「" + gTitle + "」" : "已移出「" + gTitle + "」");
+                    assignTileToGroups(tile, w);
+                })
+                .setNegativeButton("完成", null)
+                .create();
+        host.showDialog(page);
+        if (focusIdx >= 0 && focusIdx < labels.length) {
+            page.focusItem(focusIdx);
+            page.restoreFocus();
+        }
     }
 }

@@ -735,6 +735,11 @@ final class SettingsScreen extends LinearLayout {
                 return "立即查看";
             case "add_app":
                 return "查找入口";
+            case "shelf_groups": {
+                int total = host.cards.shelfOrder().size();
+                int custom = host.cards.customGroupIds().size();
+                return custom > 0 ? total + " 个分组（含 " + custom + " 个自定义）" : total + " 个分组";
+            }
             case "all_apps":
                 return "全部已安装";
             case "app_manager":
@@ -911,6 +916,9 @@ final class SettingsScreen extends LinearLayout {
                 break;
             case "add_app":
                 host.library.show();
+                break;
+            case "shelf_groups":
+                host.navigator.shelfGroups();
                 break;
             case "all_apps":
                 host.drawer.show();
