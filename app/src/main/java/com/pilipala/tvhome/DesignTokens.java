@@ -204,11 +204,27 @@ final class DesignTokens {
     static final int[] TILE_DEPTH_GRADIENT = {0x38FFFFFF, 0x0CFFFFFF, 0x22FFFFFF, 0x08FFFFFF, 0x34FFFFFF};
     static final int[] SHELF_FADE_MASK_GRADIENT = {0x00000000, 0xFF000000};
 
-    // AllAppsDrawer card & fullscreen blurred drawer tokens
+    // AllAppsDrawer card & frosted-glass sheet tokens (0.22.3 style)
     static final int DRAWER_TILE_TOP = 0xFF304657;
     static final int DRAWER_TILE_BOTTOM = 0xFF202D3C;
     static final int DRAWER_TILE_FOCUS_STROKE = 0xFFC4E9F0;
     static final int DRAWER_BACKDROP_DIM = 0x99000000;
+    static final int DRAWER_BG_BASE = 0xFF172431;
+    static final int DRAWER_WALLPAPER_VEIL = 0x38080E18;
+    static final int[] DRAWER_GLASS_GLAZE = {0x42FFFFFF, 0x22C9D9E8, 0x460F1F31};
+    static final int DRAWER_GLASS_STROKE = 0x68F2F9FF;
+    static final int DRAWER_TITLE_SHADOW = 0x98000000;
+    static final int DRAWER_SUBTITLE_SHADOW = 0xCC000000;
+    static final int DRAWER_HELP_SHADOW = 0xC0000000;
+    static final int DRAWER_CAPTION_SHADOW = 0x90000000;
+    static final int DRAWER_COUNT_TEXT = 0xFFEDF2F6;
+    static final int DRAWER_STATUS_TEXT = 0xFFE6ECF1;
+    static final int DRAWER_HELP_TEXT = 0xFFE6EDF2;
+    static final int DRAWER_ACTION_BG_REST = 0x700D1721;
+    static final int DRAWER_ACTION_BG_FOCUS = 0xFF446576;
+    static final int DRAWER_CARD_RIM = 0xDDEBF6FF;
+    static final int DRAWER_CARD_FALLBACK_TOP = 0xFF496678;
+    static final int DRAWER_CARD_FALLBACK_BOTTOM = 0xFF293746;
     static final int DRAWER_CHIP_BG = 0x26FFFFFF;
     static final int DRAWER_CHIP_ACTIVE_BG = 0x409E7DF3;
     static final int DRAWER_CHIP_ACTIVE_STROKE = 0x99B694F6;

@@ -98,12 +98,15 @@ public class Bitmap {
     public boolean isRecycled() { return recycled; }
     public void setHasMipMap(boolean m) { mipMap = m; }
     public boolean hasMipMap() { return mipMap; }
+    public void setHasAlpha(boolean a) {}
     public boolean compress(CompressFormat fmt, int quality, OutputStream out) { return true; }
 }
 ''',
     'android/graphics/BitmapFactory.java': '''package android.graphics;
 public class BitmapFactory {
+    public static class Options { public boolean inMutable; }
     public static Bitmap decodeFile(String path) { return null; }
+    public static Bitmap decodeFile(String path, Options opts) { return null; }
 }
 ''',
 }
@@ -136,19 +139,26 @@ print(result.stdout, end='')
 drawer_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/AllAppsDrawer.java').read_text(encoding='utf-8')
 fallback_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/DrawerFallbackCache.java').read_text(encoding='utf-8')
 artwork_cache_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/ArtworkCache.java').read_text(encoding='utf-8')
+home_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/HomeView.java').read_text(encoding='utf-8')
 
+assert 'case OPEN_APP_MANAGER:\n                host.drawer.show();' in home_src or (
+    'case OPEN_APP_MANAGER:' in home_src
+    and 'host.drawer.show();' in home_src[home_src.index('case OPEN_APP_MANAGER:'):home_src.index('case OPEN_WIFI:')]
+), 'Collapsible header menu App Manager entry must open AllAppsDrawer'
 assert '.fullscreen()' in drawer_src, 'AllAppsDrawer must render fullscreen, not card dialog'
-assert 'drawBackdrop(canvas, DesignTokens.DRAWER_BACKDROP_DIM)' in drawer_src, 'AllAppsDrawer must draw blurred wallpaper + 60% dim'
+assert 'drawGlassMask(c, glassMask, w, h)' in drawer_src and 'DRAWER_GLASS_GLAZE' in drawer_src, \
+    'AllAppsDrawer must render 0.22.3 floating frosted-glass sheet over sharp wallpaper'
 assert 'TileComposer.composeAsync' in drawer_src and 'TileComposer.cacheKey' in drawer_src, 'AllAppsDrawer must reuse V2 TileComposer tiles'
 assert 'new ChoiceMenu(' in drawer_src and 'KeyEvent.KEYCODE_MENU' in drawer_src, 'AllAppsDrawer must open ChoiceMenu on Menu key'
-assert 'setPositiveButton' not in drawer_src and 'setNeutralButton' not in drawer_src and 'setNegativeButton' not in drawer_src, \
-    'AllAppsDrawer must remove bottom full-width buttons'
+assert 'setPositiveButton' not in drawer_src and 'setNeutralButton' not in drawer_src, \
+    'AllAppsDrawer must keep 0.22.3 sleek pill footer instead of alert buttons'
 assert 'host.navigator.managePackage(' in drawer_src, 'AllAppsDrawer must preserve long-press manage/uninstall/add-to-home flow'
 entry_block = drawer_src[drawer_src.index('static final class Entry'):drawer_src.index('int dp(')]
 assert 'Bitmap' not in entry_block, 'AllAppsDrawer.Entry must not hold per-entry Bitmap references'
 cell_block = drawer_src[drawer_src.index('final class TileCellView'):]
 assert 'BitmapShader' not in cell_block and 'shaderBitmap' not in cell_block, \
     'TileCellView must not retain strong BitmapShader/Bitmap copies per cell'
+assert 'setClipToOutline(true)' in cell_block, 'TileCellView must use hardware rounded outline clipping'
 assert 'ArtworkCache.get(' in drawer_src, 'AllAppsDrawer must reuse shared ArtworkCache'
 assert 'DrawerFallbackCache' in drawer_src and 'AllAppsDrawerModel.lowMemoryFallbackCacheMaxBytes(' in drawer_src, \
     'AllAppsDrawer must bound low-memory fallback cache by byte cap min(4MB + visible*tileBytes, maxMemory/8)'
@@ -175,8 +185,8 @@ assert 'e.artworkKey =' not in scan_block, 'AllAppsDrawer initial background sca
 print('PASS all_apps_drawer_source_wiring')
 
 checks_src = (ROOT / 'scripts/DrawerHomeChecks.java').read_text(encoding='utf-8')
-assert 'drawer_has_six_columns' in checks_src and 'AllAppsDrawerModel.COLUMNS' in checks_src, \
-    'DrawerHomeChecks must assert 6-column fullscreen drawer'
+assert 'drawer_has_five_columns' in checks_src and 'AllAppsDrawerModel.COLUMNS' in checks_src, \
+    'DrawerHomeChecks must assert 5-column fullscreen drawer'
 assert 'drawer_packages_unique' in checks_src and 'drawer_names_visible' in checks_src \
     and 'drawer_cells_focusable' in checks_src and 'drawer_right_navigation_points_to_next' in checks_src \
     and 'drawer_back_skips_loading_page' in checks_src, \

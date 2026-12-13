@@ -12,10 +12,11 @@ import java.util.List;
 final class AllAppsDrawerModel {
     private AllAppsDrawerModel() {}
 
-    static final int COLUMNS = 6;
+    static final int COLUMNS = 5;
     static final float ASPECT_W = 16f;
     static final float ASPECT_H = 9f;
-    static final int BACKDROP_DIM_PERCENT = 60;
+    static final float CARD_CORNER_RADIUS_RATIO = 0.24f;
+    static final int GLASS_SHEET_RADIUS_PX = 48;
     /** Low-memory tile cache keeps at least one full screen plus 1 buffer row above and 1 below. */
     static final int CACHE_BUFFER_ROWS_EACH_SIDE = 1;
     /** Default visible row estimate before initial viewport measurement. */
@@ -87,7 +88,11 @@ final class AllAppsDrawerModel {
     }
 
     static String titleText(int visibleCount) {
-        return "全部应用 · " + Math.max(0, visibleCount);
+        return Math.max(0, visibleCount) + " 个应用";
+    }
+
+    static float cardCornerRadius(int artHeightPx) {
+        return Math.max(1f, artHeightPx * CARD_CORNER_RADIUS_RATIO);
     }
 
     static int tileHeightForWidth(int tileWidth) {

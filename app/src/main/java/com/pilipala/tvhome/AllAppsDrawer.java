@@ -2,21 +2,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.pilipala.tvhome;
 
-import android.animation.ArgbEvaluator;
 import android.content.*;
 import android.content.pm.*;
 import android.graphics.*;
 import android.graphics.drawable.*;
 import android.text.TextUtils;
+import android.util.TypedValue;
 import android.view.*;
 import android.widget.*;
 import java.text.Collator;
 import java.util.*;
 
 /**
- * Fullscreen blurred-backdrop All Apps drawer with 6-column 16:9 tiles reusing ArtworkCache and
- * V2 TileComposer caches (never retaining per-Entry 640x360 Bitmap copies) and HomeView-consistent
- * focus effects, top filter capsules, and Menu-key ChoiceMenu.
+ * Wallpaper-backed fullscreen All Apps drawer matching the 0.22.3 frosted-glass sheet design:
+ * sharp full-screen wallpaper behind a floating rounded frosted-glass sheet containing 5-column
+ * wide 16:9 cards, while reusing ArtworkCache, TileComposer, and the byte-bounded DrawerFallbackCache.
  */
 final class AllAppsDrawer {
     final MainActivity host;
@@ -77,22 +77,8 @@ final class AllAppsDrawer {
         activeFilter = AllAppsDrawerModel.FILTER_ALL;
         final int request = ++generation;
         final int epoch = host.menuEpoch;
-        FrameLayout loadingView = new FrameLayout(host) {
-            @Override protected void onDraw(Canvas canvas) {
-                super.onDraw(canvas);
-                drawBlurredBackdrop(canvas);
-            }
-        };
+        LoadingSheetView loadingView = new LoadingSheetView();
         activeLoadingView = loadingView;
-        loadingView.setWillNotDraw(false);
-        TextView loadingText = new TextView(host);
-        loadingText.setText("全部应用 · 正在读取…");
-        loadingText.setTextColor(DesignTokens.TEXT_PRIMARY_DRAWER);
-        loadingText.setTextSize(18f);
-        loadingText.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
-        loadingView.addView(loadingText, lp);
         TvDialog loadingDialog = new TvDialog.Builder(host)
                 .setPageId("all_apps")
                 .fullscreen()
@@ -194,11 +180,19 @@ final class AllAppsDrawer {
         }
     }
 
+    private float layoutUnit() {
+        android.util.DisplayMetrics dm = host.getResources().getDisplayMetrics();
+        return Math.min(dm.widthPixels / 1920f, dm.heightPixels / 1080f);
+    }
+
     private int computeDisplayedTileWidthPx() {
-        int screenW = host.getResources().getDisplayMetrics().widthPixels;
-        int usableW = Math.max(dp(480), screenW - dp(76));
-        int colGap = dp(10);
-        return Math.max(dp(96), (usableW - colGap * AllAppsDrawerModel.COLUMNS) / AllAppsDrawerModel.COLUMNS);
+        android.util.DisplayMetrics dm = host.getResources().getDisplayMetrics();
+        float unit = layoutUnit();
+        int outerPad = Math.round(unit * 82f) * 2;
+        int gridPad = Math.round(unit * 29f) * 2;
+        int usable = Math.max(Math.round(unit * 640f), dm.widthPixels - outerPad - gridPad);
+        int slotW = usable / AllAppsDrawerModel.COLUMNS;
+        return Math.max(Math.round(unit * 120f), slotW - Math.round(unit * 23f) * 2);
     }
 
     /** Resolves and assigns artworkKey/composedKey/iconKey strictly on the main thread. */
@@ -310,18 +304,41 @@ final class AllAppsDrawer {
         }
     }
 
-    private void drawBlurredBackdrop(Canvas canvas) {
-        if (host.home != null) {
+    /** Draws the sharp full-screen wallpaper + subtle veil + floating frosted-glass sheet mask. */
+    private void drawFrostedGlassSheet(Canvas c, int w, int h, Path glassMask, LinearGradient glaze,
+                                       Paint paint, RectF imageRect, float unit) {
+        c.drawColor(DesignTokens.DRAWER_BG_BASE);
+        Bitmap wall = host.home != null ? host.home.wallpaper : null;
+        if (wall != null && !wall.isRecycled() && w > 0 && h > 0) {
+            float fit = Math.max(w / (float) wall.getWidth(), h / (float) wall.getHeight());
+            float x = (w - wall.getWidth() * fit) * 0.5f;
+            float y = (h - wall.getHeight() * fit) * 0.5f;
+            imageRect.set(x, y, w - x, h - y);
+            paint.setShader(null);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(DesignTokens.TEXT_WHITE);
+            c.drawBitmap(wall, null, imageRect, paint);
+        }
+        c.drawColor(DesignTokens.DRAWER_WALLPAPER_VEIL);
+        if (host.home != null && glassMask != null && !glassMask.isEmpty() && w > 0 && h > 0) {
             int gen = host.wallpaperGeneration();
-            int w = canvas.getWidth();
-            int h = canvas.getHeight();
             if (backdropTracker.needsRegeneration(gen, w, h)) {
                 host.home.overviewRenderer.syncWallpaperGeneration(gen);
                 backdropTracker.markGenerated(gen, w, h);
             }
-            host.home.overviewRenderer.drawBackdrop(canvas, DesignTokens.DRAWER_BACKDROP_DIM);
-        } else {
-            canvas.drawColor(DesignTokens.BG_LAYER_0);
+            host.home.overviewRenderer.drawGlassMask(c, glassMask, w, h);
+            if (glaze != null) {
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(DesignTokens.TEXT_WHITE);
+                paint.setShader(glaze);
+                c.drawPath(glassMask, paint);
+                paint.setShader(null);
+            }
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(1f, unit * 1.5f));
+            paint.setColor(DesignTokens.DRAWER_GLASS_STROKE);
+            c.drawPath(glassMask, paint);
+            paint.setStyle(Paint.Style.FILL);
         }
     }
 
@@ -333,7 +350,7 @@ final class AllAppsDrawer {
         TvDialog dialog = new TvDialog.Builder(host)
                 .setPageId("all_apps")
                 .fullscreen()
-                .setTitle(AllAppsDrawerModel.titleText(entries.size()))
+                .setTitle("全部应用")
                 .setView(root)
                 .setBackHandler(root::handleBack)
                 .setKeyHandler(root::handleKey)
@@ -351,30 +368,106 @@ final class AllAppsDrawer {
         host.showDialog(dialog);
     }
 
+    /** Instant placeholder reusing the exact same 0.22.3 frosted-glass sheet frame while apps scan. */
+    private final class LoadingSheetView extends LinearLayout {
+        private final float unit;
+        private final FrameLayout viewport;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private final RectF image = new RectF();
+        private final RectF glass = new RectF();
+        private final Path glassMask = new Path();
+        private LinearGradient glaze;
+
+        private int px(float value) {
+            return Math.round(unit * value);
+        }
+
+        LoadingSheetView() {
+            super(host);
+            unit = layoutUnit();
+            setOrientation(VERTICAL);
+            setWillNotDraw(false);
+            setPadding(px(82), px(40), px(82), px(28));
+
+            LinearLayout header = new LinearLayout(host);
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            header.setPadding(px(16), 0, px(16), 0);
+            TextView title = new TextView(host);
+            title.setText("全部应用");
+            title.setTextColor(DesignTokens.TEXT_WHITE);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(54));
+            title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            title.setIncludeFontPadding(false);
+            title.setShadowLayer(px(5), 0, px(2), DesignTokens.DRAWER_TITLE_SHADOW);
+            header.addView(title, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            addView(header, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(98)));
+
+            viewport = new FrameLayout(host);
+            LayoutParams shelf = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            shelf.topMargin = px(16);
+            addView(viewport, shelf);
+
+            TextView status = new TextView(host);
+            status.setText("正在读取应用…");
+            status.setTextColor(DesignTokens.DRAWER_STATUS_TEXT);
+            status.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(30));
+            status.setIncludeFontPadding(false);
+            status.setGravity(Gravity.CENTER);
+            viewport.addView(status, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            View footerSpacer = new View(host);
+            addView(footerSpacer, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(84)));
+        }
+
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            super.onLayout(changed, l, t, r, b);
+            glass.set(viewport.getLeft(), viewport.getTop(), viewport.getRight(), viewport.getBottom());
+            glassMask.reset();
+            glassMask.addRoundRect(glass, px(AllAppsDrawerModel.GLASS_SHEET_RADIUS_PX),
+                    px(AllAppsDrawerModel.GLASS_SHEET_RADIUS_PX), Path.Direction.CW);
+            glaze = new LinearGradient(glass.left, glass.top, glass.right, glass.bottom,
+                    DesignTokens.DRAWER_GLASS_GLAZE, null, Shader.TileMode.CLAMP);
+        }
+
+        @Override protected void onDraw(Canvas c) {
+            super.onDraw(c);
+            drawFrostedGlassSheet(c, getWidth(), getHeight(), glassMask, glaze, paint, image, unit);
+        }
+    }
+
     final class DrawerRootView extends FrameLayout {
-        private final ArgbEvaluator colors = new ArgbEvaluator();
+        private final float unit;
         private final ArrayList<Entry> allEntries;
-        private final TextView titleView;
-        private final TextView[] filterChips = new TextView[AllAppsDrawerModel.FILTER_LABELS.length];
-        private final GradientDrawable[] chipBgs = new GradientDrawable[AllAppsDrawerModel.FILTER_LABELS.length];
-        private final int[] chipIds = new int[AllAppsDrawerModel.FILTER_LABELS.length];
+        private final TextView countView;
+        private final FrameLayout viewport;
         private final MotionScrollView scrollView;
-        private final FrameLayout gridHost;
         final GridLayout grid;
         private final TextView emptyView;
+        private final TextView filterButton;
         private final FrameLayout menuOverlay;
         private final ChoiceMenu moreMenu;
         private final HashMap<String, TileCellView> visibleCells = new HashMap<>();
         private final HashSet<String> loadingArtworkIds = new HashSet<>();
         private final HashSet<String> missingArtworkIds = new HashSet<>();
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private final RectF image = new RectF();
+        private final RectF glass = new RectF();
+        private final Path glassMask = new Path();
+        private LinearGradient glaze;
         private final int requestId;
         private final int requestEpoch;
         private int rowHeightPx;
         private int displayedTileWidthPx;
         private View focusBeforeMenu;
 
+        private int px(float value) {
+            return Math.round(unit * value);
+        }
+
         DrawerRootView(ArrayList<Entry> entries, int requestId, int requestEpoch) {
             super(host);
+            this.unit = layoutUnit();
             this.allEntries = entries;
             this.requestId = requestId;
             this.requestEpoch = requestEpoch;
@@ -383,120 +476,58 @@ final class AllAppsDrawer {
             setClipToPadding(false);
             setDescendantFocusability(FOCUS_AFTER_DESCENDANTS);
 
-            LinearLayout content = new LinearLayout(host);
-            content.setOrientation(LinearLayout.VERTICAL);
-            content.setClipChildren(false);
-            content.setClipToPadding(false);
-            content.setPadding(dp(34), dp(22), dp(34), dp(22));
-            addView(content, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            LinearLayout page = new LinearLayout(host);
+            page.setOrientation(LinearLayout.VERTICAL);
+            page.setClipChildren(false);
+            page.setClipToPadding(false);
+            page.setPadding(px(82), px(40), px(82), px(28));
+            addView(page, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-            // Top header bar: Title ("全部应用 · N") + Filter capsules + top-right hint ("菜单键：更多")
-            LinearLayout topBar = new LinearLayout(host);
-            topBar.setOrientation(LinearLayout.HORIZONTAL);
-            topBar.setGravity(Gravity.CENTER_VERTICAL);
-            topBar.setClipChildren(false);
-            topBar.setClipToPadding(false);
-            LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            barLp.bottomMargin = dp(16);
-            content.addView(topBar, barLp);
+            // Top header matching 0.22.3 AllAppsPage: crisp 54px title left + count right
+            LinearLayout header = new LinearLayout(host);
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            header.setPadding(px(16), 0, px(16), 0);
+            TextView title = labelText("全部应用", 54, DesignTokens.TEXT_WHITE);
+            title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            title.setShadowLayer(px(5), 0, px(2), DesignTokens.DRAWER_TITLE_SHADOW);
+            header.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            countView = labelText("", 24, DesignTokens.DRAWER_COUNT_TEXT);
+            countView.setShadowLayer(px(4), 0, px(1), DesignTokens.DRAWER_SUBTITLE_SHADOW);
+            header.addView(countView);
+            page.addView(header, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(98)));
 
-            titleView = new TextView(host);
-            titleView.setTextColor(DesignTokens.TEXT_WHITE);
-            titleView.setTextSize(21f);
-            titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            titleView.setIncludeFontPadding(false);
-            LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            titleLp.rightMargin = dp(22);
-            topBar.addView(titleView, titleLp);
+            // Central frosted-glass sheet viewport with 5-column wide 16:9 Apple TV cards
+            viewport = new FrameLayout(host);
+            LinearLayout.LayoutParams shelfLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            shelfLp.topMargin = px(16);
+            page.addView(viewport, shelfLp);
 
-            LinearLayout chipsRow = new LinearLayout(host);
-            chipsRow.setOrientation(LinearLayout.HORIZONTAL);
-            chipsRow.setGravity(Gravity.CENTER_VERTICAL);
-            chipsRow.setClipChildren(false);
-            for (int i = 0; i < AllAppsDrawerModel.FILTER_LABELS.length; i++) {
-                final int filterIndex = i;
-                chipIds[i] = View.generateViewId();
-                TextView chip = new TextView(host);
-                chip.setId(chipIds[i]);
-                chip.setText(AllAppsDrawerModel.FILTER_LABELS[i]);
-                chip.setTextSize(13f);
-                chip.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-                chip.setIncludeFontPadding(false);
-                chip.setGravity(Gravity.CENTER);
-                chip.setPadding(dp(14), dp(7), dp(14), dp(7));
-                chip.setFocusable(true);
-                chip.setFocusableInTouchMode(true);
-                chip.setClickable(true);
-                chip.setContentDescription("筛选：" + AllAppsDrawerModel.FILTER_LABELS[i]);
-                GradientDrawable bg = TvDialog.background(DesignTokens.DRAWER_CHIP_BG, dp(18));
-                bg.setStroke(dp(1), DesignTokens.DRAWER_CHIP_STROKE);
-                chip.setBackground(bg);
-                chipBgs[i] = bg;
-                filterChips[i] = chip;
-                UiMotion focusMotion = new UiMotion(chip, 0, 28, progress -> updateChipStyle(filterIndex, progress));
-                chip.setOnFocusChangeListener((v, focused) -> focusMotion.to(focused ? 1f : 0f));
-                chip.setOnClickListener(v -> {
-                    if (activeFilter != filterIndex) {
-                        activeFilter = filterIndex;
-                        refreshChips();
-                        rebuildGrid(false);
-                    }
-                });
-                chip.setOnTouchListener((v, event) -> {
-                    if (event.getActionMasked() == MotionEvent.ACTION_DOWN) { v.requestFocus(); return true; }
-                    if (event.getActionMasked() == MotionEvent.ACTION_UP) { v.performClick(); return true; }
-                    return true;
-                });
-                LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                cLp.rightMargin = dp(8);
-                chipsRow.addView(chip, cLp);
-            }
-            for (int i = 0; i < filterChips.length; i++) {
-                if (i > 0) filterChips[i].setNextFocusLeftId(chipIds[i - 1]);
-                if (i + 1 < filterChips.length) filterChips[i].setNextFocusRightId(chipIds[i + 1]);
-            }
-            topBar.addView(chipsRow, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-            TextView menuHint = new TextView(host);
-            menuHint.setText(AllAppsDrawerModel.MENU_HINT);
-            menuHint.setTextColor(DesignTokens.TEXT_SECONDARY_HINT);
-            menuHint.setTextSize(12.5f);
-            menuHint.setIncludeFontPadding(false);
-            topBar.addView(menuHint, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-            // Scrollable 6-column 16:9 tile grid
-            scrollView = new MotionScrollView(host);
+            scrollView = new MotionScrollView(host, 20f, false);
             scrollView.setVerticalScrollBarEnabled(false);
-            scrollView.setFillViewport(true);
-            scrollView.setClipChildren(false);
-            scrollView.setClipToPadding(false);
-            scrollView.setPadding(dp(4), dp(8), dp(4), dp(14));
+            scrollView.setFocusable(false);
+            scrollView.setOverScrollMode(OVER_SCROLL_NEVER);
+            viewport.addView(scrollView, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-            gridHost = new FrameLayout(host);
-            gridHost.setClipChildren(false);
-            gridHost.setClipToPadding(false);
-
-            grid = new GridLayout(host);
+            grid = new GridLayout(host) {
+                @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                    int usable = MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight();
+                    int cols = AllAppsDrawerModel.COLUMNS;
+                    for (int i = 0; i < getChildCount(); i++) {
+                        int col = i % cols;
+                        // Preserve 5 equal slots even when a filtered result has fewer than 5 apps.
+                        getChildAt(i).getLayoutParams().width = usable * (col + 1) / cols - usable * col / cols;
+                    }
+                    super.onMeasure(widthSpec, heightSpec);
+                }
+            };
             grid.setColumnCount(AllAppsDrawerModel.COLUMNS);
             grid.setOrientation(GridLayout.HORIZONTAL);
-            grid.setFocusable(false);
             grid.setClipChildren(false);
             grid.setClipToPadding(false);
-            gridHost.addView(grid, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-            emptyView = new TextView(host);
-            emptyView.setText("当前筛选下暂无应用");
-            emptyView.setTextColor(DesignTokens.TEXT_SECONDARY);
-            emptyView.setTextSize(15f);
-            emptyView.setGravity(Gravity.CENTER);
-            emptyView.setVisibility(GONE);
-            gridHost.addView(emptyView, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(180), Gravity.CENTER));
-
-            scrollView.addView(gridHost, new ViewGroup.LayoutParams(
+            grid.setFocusable(false);
+            grid.setPadding(px(29), px(16), px(29), px(8));
+            scrollView.addView(grid, new ScrollView.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             scrollView.setScrollListener(this::scheduleVisibleArtworkLoads);
             scrollView.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
@@ -506,8 +537,24 @@ final class AllAppsDrawer {
                     scheduleVisibleArtworkLoads();
                 }
             });
-            content.addView(scrollView, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+            emptyView = labelText("没有符合此筛选条件的应用", 30, DesignTokens.DRAWER_STATUS_TEXT);
+            emptyView.setGravity(Gravity.CENTER);
+            emptyView.setVisibility(GONE);
+            viewport.addView(emptyView, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            // Bottom action bar matching 0.22.3 AllAppsPage
+            LinearLayout footer = new LinearLayout(host);
+            footer.setGravity(Gravity.CENTER_VERTICAL);
+            footer.setPadding(px(16), 0, px(8), 0);
+            TextView help = labelText("确定打开   ·   长按管理", 23, DesignTokens.DRAWER_HELP_TEXT);
+            help.setShadowLayer(px(4), 0, px(2), DesignTokens.DRAWER_HELP_SHADOW);
+            footer.addView(help, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            filterButton = actionButton(footer, "筛选 · " + AllAppsDrawerModel.FILTER_LABELS[activeFilter], this::showFilters);
+            actionButton(footer, "查找其他入口", () -> host.library.show());
+            actionButton(footer, "返回", () -> host.panelWindow().onBackPressed());
+            page.addView(footer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(84)));
 
             // Menu-key ChoiceMenu overlay anchored top-right
             menuOverlay = new FrameLayout(host);
@@ -536,28 +583,51 @@ final class AllAppsDrawer {
 
             LayoutParams cardLp = new LayoutParams(dp(250), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.RIGHT);
             cardLp.topMargin = dp(64);
-            cardLp.rightMargin = dp(34);
+            cardLp.rightMargin = dp(42);
             menuOverlay.addView(menuCard, cardLp);
             addView(menuOverlay, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-            refreshChips();
             rebuildGrid(true);
         }
 
-        private void updateChipStyle(int index, float focusProgress) {
-            boolean active = index == activeFilter;
-            int restBg = active ? DesignTokens.DRAWER_CHIP_ACTIVE_BG : DesignTokens.DRAWER_CHIP_BG;
-            int restStroke = active ? DesignTokens.DRAWER_CHIP_ACTIVE_STROKE : DesignTokens.DRAWER_CHIP_STROKE;
-            int restText = active ? DesignTokens.TEXT_WHITE : DesignTokens.TEXT_PRIMARY_DRAWER;
-            chipBgs[index].setColor((Integer) colors.evaluate(focusProgress, restBg, DesignTokens.FOCUS_WHITE));
-            chipBgs[index].setStroke(dp(1), (Integer) colors.evaluate(focusProgress, restStroke, DesignTokens.FOCUS_STROKE));
-            filterChips[index].setTextColor((Integer) colors.evaluate(focusProgress, restText, DesignTokens.FOCUS_INK));
+        private TextView labelText(String value, int sizePx, int color) {
+            TextView v = new TextView(host);
+            v.setText(value);
+            v.setTextColor(color);
+            v.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(sizePx));
+            v.setIncludeFontPadding(false);
+            return v;
         }
 
-        private void refreshChips() {
-            for (int i = 0; i < filterChips.length; i++) {
-                updateChipStyle(i, filterChips[i].hasFocus() ? 1f : 0f);
-            }
+        private TextView actionButton(LinearLayout row, String label, Runnable callback) {
+            TextView button = labelText(label, 22, DesignTokens.TEXT_WHITE);
+            button.setGravity(Gravity.CENTER);
+            button.setPadding(px(24), 0, px(24), 0);
+            button.setId(View.generateViewId());
+            button.setFocusable(true);
+            button.setFocusableInTouchMode(true);
+            button.setOnClickListener(v -> callback.run());
+            StateListDrawable states = new StateListDrawable();
+            states.addState(new int[]{android.R.attr.state_focused}, TvDialog.background(DesignTokens.DRAWER_ACTION_BG_FOCUS, px(27)));
+            states.addState(new int[]{}, TvDialog.background(DesignTokens.DRAWER_ACTION_BG_REST, px(27)));
+            button.setBackground(states);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, px(52));
+            lp.leftMargin = px(14);
+            row.addView(button, lp);
+            return button;
+        }
+
+        private void showFilters() {
+            host.showDialog(new TvDialog.Builder(host)
+                    .setPageId("all_apps_filter")
+                    .setTitle("筛选应用")
+                    .setSingleChoiceItems(AllAppsDrawerModel.FILTER_LABELS, activeFilter, (d, index) -> {
+                        activeFilter = AllAppsDrawerModel.clampFilter(index);
+                        host.dialogs.popTo("all_apps");
+                        rebuildGrid(true);
+                    })
+                    .setNegativeButton("返回", null)
+                    .create());
         }
 
         void refreshHiddenFlags() {
@@ -569,7 +639,7 @@ final class AllAppsDrawer {
                     changed = true;
                 }
             }
-            if (changed && activeFilter == AllAppsDrawerModel.FILTER_HIDDEN) {
+            if (changed) {
                 rebuildGrid(false);
             }
         }
@@ -577,20 +647,20 @@ final class AllAppsDrawer {
         void invalidateArtworkForPackage(String packageName) {
             TileCellView cell = visibleCells.get(packageName);
             if (cell != null) {
-                cell.invalidate();
+                cell.refreshArtwork();
             }
         }
 
         private int effectiveViewportHeight() {
             int measured = scrollView.getHeight();
             if (measured > 0) return measured;
-            return Math.max(Math.max(1, rowHeightPx), host.getResources().getDisplayMetrics().heightPixels - dp(96));
+            return Math.max(Math.max(1, rowHeightPx), host.getResources().getDisplayMetrics().heightPixels - px(266));
         }
 
         boolean isCellVisible(TileCellView cell) {
             if (cell == null || cell.getParent() != grid) return false;
             int viewportH = effectiveViewportHeight();
-            int baseOffset = gridHost.getTop() + grid.getTop();
+            int baseOffset = grid.getTop();
             int cellTop = baseOffset + cell.getTop();
             int cellBottom = baseOffset + cell.getBottom();
             if (cellBottom <= cellTop) return false;
@@ -772,53 +842,47 @@ final class AllAppsDrawer {
                     filtered.add(e);
                 }
             }
-            titleView.setText(AllAppsDrawerModel.titleText(filtered.size()));
+            filterButton.setText("筛选 · " + AllAppsDrawerModel.FILTER_LABELS[AllAppsDrawerModel.clampFilter(activeFilter)]);
+            countView.setText(AllAppsDrawerModel.titleText(filtered.size()));
+            emptyView.setText(activeFilter == AllAppsDrawerModel.FILTER_ALL
+                    ? "没有可启动的应用，可选择「查找其他入口」。"
+                    : "没有符合此筛选条件的应用");
             emptyView.setVisibility(filtered.isEmpty() ? VISIBLE : GONE);
 
             int tileW = computeDisplayedTileWidthPx();
             int artH = AllAppsDrawerModel.tileHeightForWidth(tileW);
-            int labelH = dp(24);
-            int cellH = artH + labelH + dp(10);
             displayedTileWidthPx = tileW;
-            rowHeightPx = cellH + dp(10);
+            rowHeightPx = px(42) + artH + px(41) + px(9);
             ensureLowRamFallbackCacheCapacity(effectiveViewportHeight(), rowHeightPx, tileW);
 
             int[] ids = new int[filtered.size()];
             for (int i = 0; i < ids.length; i++) ids[i] = View.generateViewId();
 
-            int activeChipId = chipIds[AllAppsDrawerModel.clampFilter(activeFilter)];
-            for (int i = 0; i < filterChips.length; i++) {
-                filterChips[i].setNextFocusDownId(ids.length > 0 ? ids[0] : View.NO_ID);
-            }
-
-            float focusScale = Math.min(0.10f, Math.max(0.04f, host.home.appearanceCache.focusScale * 0.55f));
-            float surfaceStrength = host.home.appearanceCache.surfaceStrength;
-            float baseRadius = Math.max(dp(6), Math.min(dp(16), host.home.appearanceCache.cardRadius * 0.42f * host.getResources().getDisplayMetrics().density / 2f));
-
+            int cols = AllAppsDrawerModel.COLUMNS;
             for (int i = 0; i < filtered.size(); i++) {
                 final Entry e = filtered.get(i);
-                TileCellView cell = new TileCellView(this, e, artH, baseRadius, focusScale, surfaceStrength);
+                TileCellView cell = new TileCellView(this, e, unit);
                 cell.setId(ids[i]);
-                cell.setTag(e.id);
-                cell.setContentDescription(e.label + "，确定打开，长按管理或卸载");
                 visibleCells.put(e.id, cell);
 
-                GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
-                lp.width = 0;
-                lp.height = cellH;
-                lp.columnSpec = GridLayout.spec(i % AllAppsDrawerModel.COLUMNS, 1f);
-                lp.rowSpec = GridLayout.spec(i / AllAppsDrawerModel.COLUMNS);
-                lp.setMargins(dp(5), dp(5), dp(5), dp(5));
+                GridLayout.LayoutParams lp = new GridLayout.LayoutParams(
+                        GridLayout.spec(i / cols), GridLayout.spec(i % cols));
+                lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
                 grid.addView(cell, lp);
 
                 int leftIdx = AllAppsDrawerModel.leftNeighbor(i);
                 int rightIdx = AllAppsDrawerModel.rightNeighbor(i, ids.length);
                 int upIdx = AllAppsDrawerModel.upNeighbor(i);
                 int downIdx = AllAppsDrawerModel.downNeighbor(i, ids.length);
-                if (leftIdx >= 0) cell.setNextFocusLeftId(ids[leftIdx]);
-                if (rightIdx >= 0) cell.setNextFocusRightId(ids[rightIdx]);
-                cell.setNextFocusUpId(upIdx >= 0 ? ids[upIdx] : activeChipId);
-                if (downIdx >= 0) cell.setNextFocusDownId(ids[downIdx]);
+                cell.setNextFocusLeftId(leftIdx >= 0 ? ids[leftIdx] : ids[i]);
+                cell.setNextFocusRightId(rightIdx >= 0 ? ids[rightIdx] : ids[i]);
+                cell.setNextFocusUpId(upIdx >= 0 ? ids[upIdx] : ids[i]);
+                if (downIdx >= 0) {
+                    cell.setNextFocusDownId(ids[downIdx]);
+                } else {
+                    int nextRowStart = ((i / cols) + 1) * cols;
+                    cell.setNextFocusDownId(nextRowStart < ids.length ? ids[ids.length - 1] : filterButton.getId());
+                }
 
                 cell.setOnClickListener(v -> {
                     Tile tile = new Tile();
@@ -836,8 +900,9 @@ final class AllAppsDrawer {
             if (focusFirstTile && grid.getChildCount() > 0) {
                 grid.getChildAt(0).requestFocus();
             } else if (filtered.isEmpty()) {
-                filterChips[AllAppsDrawerModel.clampFilter(activeFilter)].requestFocus();
+                filterButton.requestFocus();
             }
+            scrollView.snapTop();
             scrollView.post(this::scheduleVisibleArtworkLoads);
         }
 
@@ -858,7 +923,7 @@ final class AllAppsDrawer {
             } else if (grid.getChildCount() > 0) {
                 grid.getChildAt(0).requestFocus();
             } else {
-                filterChips[AllAppsDrawerModel.clampFilter(activeFilter)].requestFocus();
+                filterButton.requestFocus();
             }
             focusBeforeMenu = null;
         }
@@ -882,83 +947,100 @@ final class AllAppsDrawer {
             return false;
         }
 
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            super.onLayout(changed, l, t, r, b);
+            glass.set(viewport.getLeft(), viewport.getTop(), viewport.getRight(), viewport.getBottom());
+            glassMask.reset();
+            glassMask.addRoundRect(glass, px(AllAppsDrawerModel.GLASS_SHEET_RADIUS_PX),
+                    px(AllAppsDrawerModel.GLASS_SHEET_RADIUS_PX), Path.Direction.CW);
+            glaze = new LinearGradient(glass.left, glass.top, glass.right, glass.bottom,
+                    DesignTokens.DRAWER_GLASS_GLAZE, null, Shader.TileMode.CLAMP);
+        }
+
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            drawBlurredBackdrop(canvas);
+            drawFrostedGlassSheet(canvas, getWidth(), getHeight(), glassMask, glaze, paint, image, unit);
         }
     }
 
     /**
-     * 16:9 tile cell drawn with HomeView.drawTile-consistent floating shadow, specular surface
-     * gradient, sheen, inner rim bevel, and MotionSpring/UiMotion focus lift.
+     * Wide 16:9 rounded drawer card faithfully matching 0.22.3 DrawerCard:
+     * hardware outline clipping (zero per-cell BitmapShader/Bitmap retention), ice-white focus rim,
+     * desktop focus zoom + lift + elevation, and clean focus-revealed centered caption.
      */
-    final class TileCellView extends View {
+    final class TileCellView extends ViewGroup {
         private final DrawerRootView owner;
-        private final Entry entry;
-        private final int artworkHeight;
-        private final float cornerRadius;
-        private final float focusScale;
-        private final float surfaceStrength;
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
-        private final Paint surfacePaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
-        private final android.text.TextPaint textPaint = new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
-        private CharSequence cachedClippedLabel;
-        private float cachedLabelWidth = -1f;
-        private boolean cachedLabelBold;
-        private final RectF cardRect = new RectF();
-        private final RectF drawRect = new RectF();
-        private final RectF iconRect = new RectF();
-        private final RectF rimRect = new RectF();
-        private final Path cardClipPath = new Path();
-        private final Matrix surfaceMatrix = new Matrix();
-        private final LinearGradient surfaceGradient = new LinearGradient(0, 0, 0, 1,
-                DesignTokens.TILE_SURFACE_GRADIENT, new float[]{0f, .14f, .28f, .62f, 1f}, Shader.TileMode.CLAMP);
-        private final LinearGradient sheenGradient = new LinearGradient(0, 0, .78f, .56f,
-                DesignTokens.TILE_SHEEN_GRADIENT, new float[]{0f, .34f, 1f}, Shader.TileMode.CLAMP);
-        private final LinearGradient rimGradient = new LinearGradient(0, 0, 0, 1,
-                DesignTokens.TILE_RIM_GRADIENT, new float[]{0f, .45f, 1f}, Shader.TileMode.CLAMP);
-        private final Typeface medium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
-        private final Typeface bold = Typeface.create("sans-serif", Typeface.BOLD);
+        final Entry entry;
+        private final float unit;
+        private final CardFaceView face;
+        private final TextView caption;
+        private final GradientDrawable rim = new GradientDrawable();
+        private final UiMotion focusMotion;
+        private final UiMotion pressMotion;
         private float emphasis;
-        private UiMotion focusMotion;
+        private float compression;
+        private boolean pressedTarget;
 
-        TileCellView(DrawerRootView owner, Entry entry, int artworkHeight, float cornerRadius, float focusScale, float surfaceStrength) {
+        private int px(float n) {
+            return Math.round(n * unit);
+        }
+
+        TileCellView(DrawerRootView owner, Entry entry, float unit) {
             super(host);
             this.owner = owner;
             this.entry = entry;
-            this.artworkHeight = artworkHeight;
-            this.cornerRadius = cornerRadius;
-            this.focusScale = focusScale;
-            this.surfaceStrength = surfaceStrength;
+            this.unit = unit;
+            setTag(entry.id);
             setFocusable(true);
             setFocusableInTouchMode(true);
             setClickable(true);
             setLongClickable(true);
-            setLayerType(LAYER_TYPE_NONE, null);
+            setClipChildren(false);
+            setClipToPadding(false);
+
+            String state = (host.cards.contains("pinned", entry.id) ? " · 已置顶" : "")
+                    + (host.cards.contains("hidden", entry.id) ? " · 已隐藏" : "");
+            setContentDescription(entry.label + state + "，确定打开，长按管理");
+
+            face = new CardFaceView();
+            face.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            face.setOutlineProvider(new ViewOutlineProvider() {
+                @Override public void getOutline(View v, Outline outline) {
+                    outline.setRoundRect(0, 0, v.getWidth(), v.getHeight(),
+                            AllAppsDrawerModel.cardCornerRadius(v.getHeight()));
+                }
+            });
+            face.setClipToOutline(true);
+            rim.setColor(Color.TRANSPARENT);
+            rim.setStroke(Math.max(1, px(2)), DesignTokens.DRAWER_CARD_RIM);
+            face.setForeground(rim);
+            addView(face, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
+            caption = new TextView(host);
+            caption.setGravity(Gravity.CENTER);
+            caption.setText(entry.label + state);
+            caption.setTextColor(DesignTokens.TEXT_WHITE);
+            caption.setSingleLine(true);
+            caption.setEllipsize(TextUtils.TruncateAt.END);
+            caption.setIncludeFontPadding(false);
+            caption.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(24));
+            caption.setShadowLayer(px(3), 0, px(1), DesignTokens.DRAWER_CAPTION_SHADOW);
+            caption.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            addView(caption, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
             focusMotion = new UiMotion(this, 0f, 22f, value -> {
-                emphasis = Math.max(0f, Math.min(1f, value));
-                float zoom = 1f + focusScale * emphasis;
-                setScaleX(zoom);
-                setScaleY(zoom);
-                setTranslationY(-dp(4) * emphasis);
-                setZ(dp(8) * emphasis);
-                invalidate();
+                emphasis = value;
+                applyMotion();
             });
-            setOnFocusChangeListener((v, focused) -> {
-                if (host.home.appearanceCache.snapFocusScale) {
-                    focusMotion.snap(focused ? 1f : 0f);
-                } else {
-                    focusMotion.to(focused ? 1f : 0f);
-                }
-                if (focused) {
-                    v.requestRectangleOnScreen(new Rect(0, 0, v.getWidth(), v.getHeight()));
-                }
+            pressMotion = new UiMotion(this, 0f, 32f, value -> {
+                compression = value;
+                applyMotion();
             });
+            applyMotion();
+
             setOnTouchListener((v, event) -> {
                 if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
                     v.requestFocus();
-                    return false;
                 }
                 return false;
             });
@@ -968,134 +1050,144 @@ final class AllAppsDrawer {
             return entry.label == null ? "" : entry.label;
         }
 
+        void refreshArtwork() {
+            face.invalidate();
+            applyMotion();
+        }
+
+        private boolean hasVisibleArtwork() {
+            return lookupCachedBitmap(entry.artworkKey, false) != null
+                    || lookupCachedBitmap(entry.iconKey, true) != null;
+        }
+
+        @Override protected void onMeasure(int widthSpec, int heightSpec) {
+            int width = MeasureSpec.getSize(widthSpec);
+            int artWidth = Math.max(1, width - 2 * px(23));
+            int artHeight = Math.max(1, AllAppsDrawerModel.tileHeightForWidth(artWidth));
+            int titleHeight = px(41);
+            face.measure(MeasureSpec.makeMeasureSpec(artWidth, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(artHeight, MeasureSpec.EXACTLY));
+            caption.measure(MeasureSpec.makeMeasureSpec(Math.max(1, width - px(8)), MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(titleHeight, MeasureSpec.EXACTLY));
+            setMeasuredDimension(width, px(42) + artHeight + titleHeight + px(9));
+        }
+
+        @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+            int w = getWidth();
+            int fw = face.getMeasuredWidth();
+            int fh = face.getMeasuredHeight();
+            int y = px(42);
+            face.layout((w - fw) / 2, y, (w + fw) / 2, y + fh);
+            rim.setCornerRadius(AllAppsDrawerModel.cardCornerRadius(fh));
+            face.invalidateOutline();
+            int cw = caption.getMeasuredWidth();
+            caption.layout((w - cw) / 2, y + fh + px(6), (w + cw) / 2, y + fh + px(6) + caption.getMeasuredHeight());
+        }
+
+        @Override protected void onFocusChanged(boolean gained, int direction, Rect previous) {
+            super.onFocusChanged(gained, direction, previous);
+            if (focusMotion != null) {
+                if (host.home != null && host.home.appearanceCache.snapFocusScale) {
+                    focusMotion.snap(gained ? 1f : 0f);
+                } else {
+                    focusMotion.to(gained ? 1f : 0f);
+                }
+            }
+            if (gained) {
+                requestRectangleOnScreen(new Rect(0, 0, getWidth(), getHeight()));
+            }
+        }
+
+        @Override protected void drawableStateChanged() {
+            super.drawableStateChanged();
+            if (pressMotion != null && pressedTarget != isPressed()) {
+                pressedTarget = isPressed();
+                pressMotion.to(pressedTarget ? 1f : 0f);
+            }
+        }
+
         @Override protected void onDetachedFromWindow() {
             if (focusMotion != null) focusMotion.dispose();
+            if (pressMotion != null) pressMotion.dispose();
             super.onDetachedFromWindow();
         }
 
-        @Override protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            int vw = getWidth();
-            int vh = getHeight();
-            if (vw <= 0 || vh <= 0) return;
-
-            float padX = dp(4);
-            float padTop = dp(4);
-            float artW = Math.max(1f, vw - padX * 2f);
-            float artH = Math.min(artworkHeight, Math.max(1f, vh - dp(24)));
-            cardRect.set(padX, padTop, padX + artW, padTop + artH);
-            float rad = Math.min(cornerRadius, Math.min(artW, artH) * 0.45f);
-
-            // Soft floating elevation shadow (skipped on Smooth-first performance tier)
-            paint.setShader(null);
-            paint.setStyle(Paint.Style.FILL);
-            if (host.home.appearanceCache.shadowLayers > 0) {
-                float shadowDy = dp(3) + dp(5) * emphasis;
-                rimRect.set(cardRect.left + dp(2), cardRect.top + shadowDy, cardRect.right - dp(2), cardRect.bottom + shadowDy);
-                paint.setColor(withAlpha(DesignTokens.TILE_SHADOW_AMBIENT, 0.35f + 0.45f * emphasis));
-                canvas.drawRoundRect(rimRect, rad, rad, paint);
-            }
-
-            // Base fill
-            int baseColor = entry.tint != 0 ? entry.tint : (entry.banner ? Color.BLACK : DesignTokens.DRAWER_TILE_BG);
-            paint.setColor(baseColor);
-            canvas.drawRoundRect(cardRect, rad, rad, paint);
-
-            // 16:9 artwork resolved directly from shared ArtworkCache/TileComposer caches (no per-Entry/per-Cell copy)
-            Bitmap bannerBmp = lookupCachedBitmap(entry.artworkKey, false);
-            if (bannerBmp == null && entry.artworkKey != null && owner.isCellVisible(this)) {
-                owner.requestArtworkIfNeeded(this, entry);
-            }
-            if (bannerBmp != null && entry.banner) {
-                float fit = Math.max(artW / bannerBmp.getWidth(), artH / bannerBmp.getHeight()) * (1f + 0.028f * emphasis);
-                float dw = bannerBmp.getWidth() * fit;
-                float dh = bannerBmp.getHeight() * fit;
-                drawRect.set(
-                        cardRect.centerX() - dw * 0.5f,
-                        cardRect.centerY() - dh * 0.5f,
-                        cardRect.centerX() + dw * 0.5f,
-                        cardRect.centerY() + dh * 0.5f);
-                int clipSave = canvas.save();
-                cardClipPath.reset();
-                cardClipPath.addRoundRect(cardRect, rad, rad, Path.Direction.CW);
-                canvas.clipPath(cardClipPath);
-                paint.setShader(null);
-                paint.setAlpha(255);
-                canvas.drawBitmap(bannerBmp, null, drawRect, paint);
-                canvas.restoreToCount(clipSave);
-            } else {
-                Bitmap iconBmp = lookupCachedBitmap(entry.iconKey, true);
-                if (iconBmp != null) {
-                    float iconSide = Math.min(artW, artH) * 0.54f;
-                    iconRect.set(cardRect.centerX() - iconSide * 0.5f, cardRect.centerY() - iconSide * 0.5f,
-                            cardRect.centerX() + iconSide * 0.5f, cardRect.centerY() + iconSide * 0.5f);
-                    paint.setShader(null);
-                    paint.setAlpha(255);
-                    canvas.drawBitmap(iconBmp, null, iconRect, paint);
-                }
-            }
-
-            // Specular surface + focus sheen + crisp tvOS inner rim matching HomeView.drawTile
-            if (surfaceStrength > 0f) {
-                surfaceMatrix.setScale(cardRect.width(), cardRect.height());
-                surfaceMatrix.postTranslate(cardRect.left, cardRect.top);
-                surfaceGradient.setLocalMatrix(surfaceMatrix);
-                surfacePaint.setStyle(Paint.Style.FILL);
-                surfacePaint.setShader(surfaceGradient);
-                surfacePaint.setAlpha(Math.round(255f * surfaceStrength));
-                canvas.drawRoundRect(cardRect, rad, rad, surfacePaint);
-
-                if (host.home.appearanceCache.sheenEnabled && emphasis > 0.01f) {
-                    sheenGradient.setLocalMatrix(surfaceMatrix);
-                    surfacePaint.setShader(sheenGradient);
-                    surfacePaint.setAlpha(Math.round(255f * surfaceStrength * emphasis));
-                    canvas.drawRoundRect(cardRect, rad, rad, surfacePaint);
-                }
-                surfacePaint.setShader(null);
-
-                float stroke = dp(1) + dp(1.2f) * emphasis;
-                float inset = stroke * 0.5f;
-                rimRect.set(cardRect);
-                rimRect.inset(inset, inset);
-                rimGradient.setLocalMatrix(surfaceMatrix);
-                surfacePaint.setShader(rimGradient);
-                surfacePaint.setStyle(Paint.Style.STROKE);
-                surfacePaint.setStrokeWidth(stroke);
-                surfacePaint.setAlpha(Math.round(255f * Math.max(0.26f, surfaceStrength * (0.28f + 0.72f * emphasis))));
-                canvas.drawRoundRect(rimRect, Math.max(0f, rad - inset), Math.max(0f, rad - inset), surfacePaint);
-                surfacePaint.setShader(null);
-                surfacePaint.setStyle(Paint.Style.FILL);
-            } else if (emphasis > 0.01f) {
-                paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(dp(2));
-                paint.setColor(withAlpha(DesignTokens.FOCUS_STROKE, emphasis));
-                canvas.drawRoundRect(cardRect, rad, rad, paint);
-                paint.setStyle(Paint.Style.FILL);
-            }
-
-            // Tile title below card
-            String name = labelText();
-            if (!name.isEmpty()) {
-                boolean isBold = emphasis > 0.5f;
-                textPaint.setTypeface(isBold ? bold : medium);
-                textPaint.setTextSize(dp(11.5f));
-                textPaint.setColor(isBold ? DesignTokens.TEXT_WHITE : DesignTokens.TEXT_PRIMARY_DRAWER);
-                textPaint.setAlpha(Math.round(255f * (0.76f + 0.24f * emphasis)));
-                float availW = Math.max(dp(24), artW - dp(4));
-                if (cachedClippedLabel == null || Math.abs(cachedLabelWidth - availW) > 1f || cachedLabelBold != isBold) {
-                    cachedLabelWidth = availW;
-                    cachedLabelBold = isBold;
-                    cachedClippedLabel = TextUtils.ellipsize(name, textPaint, availW, TextUtils.TruncateAt.END);
-                }
-                float textX = cardRect.left + dp(2);
-                float textY = cardRect.bottom + dp(16);
-                canvas.drawText(cachedClippedLabel, 0, cachedClippedLabel.length(), textX, textY, textPaint);
-            }
+        void applyMotion() {
+            float e = Math.max(0f, Math.min(1f, emphasis));
+            float p = Math.max(0f, Math.min(1f, compression));
+            float scaleBoost = host.home != null ? host.home.appearanceCache.focusScale : 0.16f;
+            float zoom = (1f + scaleBoost * e) * (1f - 0.035f * p);
+            face.setScaleX(zoom);
+            face.setScaleY(zoom);
+            face.setTranslationY(-16f * e * unit);
+            face.setElevation(px(4) + unit * 12f * e);
+            setTranslationZ(unit * e);
+            rim.setAlpha(Math.round(38f + 172f * e));
+            caption.setAlpha(hasVisibleArtwork() ? e : 1f);
         }
 
-        private int withAlpha(int color, float alpha) {
-            float c = Math.max(0f, Math.min(1f, alpha));
-            return (color & DesignTokens.RGB_MASK) | (Math.round(Color.alpha(color) * c) << 24);
+        /** Hardware outline-clipped card surface resolving artwork on demand from shared caches. */
+        private final class CardFaceView extends View {
+            private final Paint drawPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
+            private final RectF drawRect = new RectF();
+            private final RectF iconRect = new RectF();
+            private final GradientDrawable fallbackBg = new GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    new int[]{DesignTokens.DRAWER_CARD_FALLBACK_TOP, DesignTokens.DRAWER_CARD_FALLBACK_BOTTOM});
+            private final Typeface letterFace = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+
+            CardFaceView() {
+                super(host);
+                setLayerType(LAYER_TYPE_NONE, null);
+            }
+
+            @Override protected void onDraw(Canvas canvas) {
+                super.onDraw(canvas);
+                int vw = getWidth();
+                int vh = getHeight();
+                if (vw <= 0 || vh <= 0) return;
+
+                Bitmap bannerBmp = lookupCachedBitmap(entry.artworkKey, false);
+                if (bannerBmp == null && entry.artworkKey != null && owner.isCellVisible(TileCellView.this)) {
+                    owner.requestArtworkIfNeeded(TileCellView.this, entry);
+                }
+                if (bannerBmp != null && !bannerBmp.isRecycled() && entry.banner) {
+                    if (bannerBmp.hasAlpha()) {
+                        canvas.drawColor(Color.BLACK);
+                    }
+                    float fit = Math.max(vw / (float) bannerBmp.getWidth(), vh / (float) bannerBmp.getHeight());
+                    float dw = bannerBmp.getWidth() * fit;
+                    float dh = bannerBmp.getHeight() * fit;
+                    drawRect.set((vw - dw) * 0.5f, (vh - dh) * 0.5f, (vw + dw) * 0.5f, (vh + dh) * 0.5f);
+                    drawPaint.setAlpha(255);
+                    canvas.drawBitmap(bannerBmp, null, drawRect, drawPaint);
+                    return;
+                }
+
+                if (entry.tint != 0) {
+                    canvas.drawColor(entry.tint);
+                } else {
+                    fallbackBg.setBounds(0, 0, vw, vh);
+                    fallbackBg.draw(canvas);
+                }
+
+                Bitmap iconBmp = lookupCachedBitmap(entry.iconKey, true);
+                if (iconBmp != null && !iconBmp.isRecycled()) {
+                    float side = Math.min(vw, vh) * 0.54f;
+                    iconRect.set((vw - side) * 0.5f, (vh - side) * 0.5f, (vw + side) * 0.5f, (vh + side) * 0.5f);
+                    drawPaint.setAlpha(255);
+                    canvas.drawBitmap(iconBmp, null, iconRect, drawPaint);
+                } else if (entry.label != null && !entry.label.isEmpty()) {
+                    String initial = entry.label.substring(0, entry.label.offsetByCodePoints(0, 1));
+                    drawPaint.setColor(DesignTokens.TEXT_WHITE);
+                    drawPaint.setTypeface(letterFace);
+                    drawPaint.setTextSize(px(58));
+                    drawPaint.setTextAlign(Paint.Align.CENTER);
+                    Paint.FontMetrics fm = drawPaint.getFontMetrics();
+                    float baseline = vh * 0.5f - (fm.ascent + fm.descent) * 0.5f;
+                    canvas.drawText(initial, vw * 0.5f, baseline, drawPaint);
+                }
+            }
         }
     }
 }

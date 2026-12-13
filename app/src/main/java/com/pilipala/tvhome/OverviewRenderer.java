@@ -63,6 +63,12 @@ final class OverviewRenderer {
         overviewBackdrop.drawWithScrim(canvas,view.wallpaper,view.getWidth(),view.getHeight(),scrimColor,wallpaperGeneration);
     }
 
+    /** Renders the cached wallpaper blur clipped strictly inside a frosted-glass sheet path. */
+    void drawGlassMask(Canvas canvas, Path mask, int width, int height){
+        overviewBackdrop.prepare(view.wallpaper, width, height, wallpaperGeneration);
+        overviewBackdrop.drawMask(canvas, mask, width, height);
+    }
+
     /** Updates overviewMatrix and applies GPU-native 3D transform to DesktopStage without forcing HomeView redraws. */
     void applyStage(float overview){
         if(overview<=0.001f){

@@ -2123,7 +2123,7 @@ final class HomeView extends View {
                 host.navigator.personalization("cards");
                 break;
             case OPEN_APP_MANAGER:
-                host.navigator.appManager();
+                host.drawer.show();
                 break;
             case OPEN_WIFI:
                 if (host.controlCenterEnabled()) host.openControlCenter();

@@ -16,14 +16,17 @@ public final class AllAppsDrawerChecks {
     }
 
     public static void main(String[] args) {
-        check("six_columns_and_16_9_aspect",
-                AllAppsDrawerModel.COLUMNS == 6
+        check("five_columns_and_16_9_aspect",
+                AllAppsDrawerModel.COLUMNS == 5
                         && AllAppsDrawerModel.tileHeightForWidth(320) == 180
                         && AllAppsDrawerModel.tileHeightForWidth(160) == 90);
 
-        check("backdrop_dim_is_60_percent",
-                AllAppsDrawerModel.BACKDROP_DIM_PERCENT == 60
-                        && ((DesignTokens.DRAWER_BACKDROP_DIM >>> 24) & 0xFF) == 0x99);
+        check("frosted_glass_sheet_and_wide_card_radius_match_0223_design",
+                AllAppsDrawerModel.GLASS_SHEET_RADIUS_PX == 48
+                        && Math.abs(AllAppsDrawerModel.cardCornerRadius(100) - 24f) < 0.001f
+                        && DesignTokens.DRAWER_GLASS_GLAZE.length == 3
+                        && DesignTokens.DRAWER_GLASS_STROKE != 0
+                        && DesignTokens.DRAWER_CARD_RIM != 0);
 
         check("filter_capsules_match_spec",
                 Arrays.equals(AllAppsDrawerModel.FILTER_LABELS, new String[]{"全部", "TV", "手机", "已隐藏"}));
@@ -49,22 +52,22 @@ public final class AllAppsDrawerChecks {
         check("filter_tv_returns_only_tv_apps", tv.size() == 2 && tv.get(0).tvApp && tv.get(1).tvApp);
         check("filter_phone_returns_only_phone_apps", phone.size() == 2 && !phone.get(0).tvApp && !phone.get(1).tvApp);
         check("filter_hidden_returns_only_hidden_apps", hidden.size() == 2 && hidden.get(0).hidden && hidden.get(1).hidden);
-        check("title_format_matches_spec", "全部应用 · 4".equals(AllAppsDrawerModel.titleText(all.size()))
-                && "全部应用 · 0".equals(AllAppsDrawerModel.titleText(0)));
+        check("title_format_matches_spec", "4 个应用".equals(AllAppsDrawerModel.titleText(all.size()))
+                && "0 个应用".equals(AllAppsDrawerModel.titleText(0)));
 
-        // 6-column focus navigation neighbors
-        check("six_column_horizontal_neighbors",
+        // 5-column focus navigation neighbors
+        check("five_column_horizontal_neighbors",
                 AllAppsDrawerModel.leftNeighbor(0) == -1
                         && AllAppsDrawerModel.rightNeighbor(0, 10) == 1
-                        && AllAppsDrawerModel.rightNeighbor(5, 10) == -1
-                        && AllAppsDrawerModel.leftNeighbor(6) == -1
-                        && AllAppsDrawerModel.rightNeighbor(6, 10) == 7);
-        check("six_column_vertical_neighbors",
+                        && AllAppsDrawerModel.rightNeighbor(4, 10) == -1
+                        && AllAppsDrawerModel.leftNeighbor(5) == -1
+                        && AllAppsDrawerModel.rightNeighbor(5, 10) == 6);
+        check("five_column_vertical_neighbors",
                 AllAppsDrawerModel.upNeighbor(0) == -1
-                        && AllAppsDrawerModel.upNeighbor(5) == -1
-                        && AllAppsDrawerModel.upNeighbor(6) == 0
-                        && AllAppsDrawerModel.downNeighbor(0, 10) == 6
-                        && AllAppsDrawerModel.downNeighbor(4, 10) == -1);
+                        && AllAppsDrawerModel.upNeighbor(4) == -1
+                        && AllAppsDrawerModel.upNeighbor(5) == 0
+                        && AllAppsDrawerModel.downNeighbor(0, 10) == 5
+                        && AllAppsDrawerModel.downNeighbor(4, 9) == -1);
 
         // Low-memory tile sizing: matches actual display size (~300x169), never 512x288 (even on 4K screens)
         check("low_memory_tile_size_matches_display_size_around_300x169",
@@ -82,7 +85,7 @@ public final class AllAppsDrawerChecks {
 
         // Byte cap formula: min(4MB + visibleSlots * singleTileBytes, appHeapMaxMemory / 8)
         int tileBytes300 = AllAppsDrawerModel.tileByteSize(300, 169); // 202,800 bytes
-        int visibleSlots1080 = AllAppsDrawerModel.visibleSlotCount(900, 230); // 4 * 6 = 24
+        int visibleSlots1080 = AllAppsDrawerModel.visibleSlotCount(900, 230); // 4 * 5 = 20
         long heap64MB = 64L * 1024 * 1024;
         long heap128MB = 128L * 1024 * 1024;
         long heap48MB = 48L * 1024 * 1024;
@@ -90,14 +93,14 @@ public final class AllAppsDrawerChecks {
         int cap128MB = AllAppsDrawerModel.lowMemoryFallbackCacheMaxBytes(900, 230, 300, 169, heap128MB);
         int cap48MB = AllAppsDrawerModel.lowMemoryFallbackCacheMaxBytes(900, 230, 300, 169, heap48MB);
         int cap720p64MB = AllAppsDrawerModel.lowMemoryFallbackCacheMaxBytes(560, 190, 183, 103, heap64MB);
-        int expectedFormula1080 = 4 * 1024 * 1024 + visibleSlots1080 * tileBytes300; // 9,061,504
-        int expectedFormula720 = 4 * 1024 * 1024 + (3 * 6) * (183 * 103 * 4); // 5,551,432
+        int expectedFormula1080 = 4 * 1024 * 1024 + visibleSlots1080 * tileBytes300; // 8,250,304
+        int expectedFormula720 = 4 * 1024 * 1024 + (3 * 5) * (183 * 103 * 4); // 5,325,244
         check("low_memory_cache_cap_equals_min_of_4mb_plus_visible_and_eighth_heap",
-                visibleSlots1080 == 24
-                        && cap64MB == (int) (heap64MB / 8) // min(9.06MB, 8MB) == 8MB
-                        && cap128MB == expectedFormula1080 // min(9.06MB, 16MB) == 9.06MB
-                        && cap48MB == (int) (heap48MB / 8) // min(9.06MB, 6MB) == 6MB
-                        && cap720p64MB == expectedFormula720); // min(5.55MB, 8MB) == 5.55MB
+                visibleSlots1080 == 20
+                        && cap64MB == expectedFormula1080 // min(8.25MB, 8MB) -> wait: 8MB = 8,388,608 > 8,250,304!
+                        && cap128MB == expectedFormula1080
+                        && cap48MB == (int) (heap48MB / 8) // min(8.25MB, 6MB) == 6MB
+                        && cap720p64MB == expectedFormula720);
 
         // Runtime simulation: 1GB RAM + 64MB heap device -> total cache bytes (ArtworkCache + fallback) NEVER exceed cap
         long ram1GB = 1024L * 1024 * 1024;

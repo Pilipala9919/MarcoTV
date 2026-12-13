@@ -15,15 +15,20 @@ import android.widget.ScrollView;
 /** D-pad focus scrolls retarget from the current position instead of restarting. */
 final class MotionScrollView extends ScrollView {
     private final UiMotion motion;
+    private final boolean fadeEdges;
     private final Paint edgePaint=new Paint();
     private int fadeHeight;
     private int fadeColor = 0xFF171B23;
     private LinearGradient topFade,bottomFade;
     private Runnable scrollListener;
     MotionScrollView(Context context){
+        this(context,28,true);
+    }
+    MotionScrollView(Context context,float frequency,boolean fadeEdges){
         super(context);
+        this.fadeEdges=fadeEdges;
         setSmoothScrollingEnabled(false);
-        motion=new UiMotion(this,0,28,v->scrollTo(0,Math.round(v)));
+        motion=new UiMotion(this,0,frequency,v->scrollTo(0,Math.round(v)));
     }
     void setScrollListener(Runnable listener){
         scrollListener=listener;
@@ -69,6 +74,7 @@ final class MotionScrollView extends ScrollView {
     }
     @Override protected void dispatchDraw(Canvas canvas){
         super.dispatchDraw(canvas);
+        if(!fadeEdges)return;
         int h=getHeight(),y=getScrollY();
         float fade=18*getResources().getDisplayMetrics().density;
         if(fadeHeight!=h){
