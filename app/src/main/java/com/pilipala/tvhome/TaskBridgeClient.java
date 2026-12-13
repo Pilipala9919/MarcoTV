@@ -300,6 +300,7 @@ final class TaskBridgeClient {
                     ||(prevHgTask!=homeTaskListenerReady)||(prevHgKeys!=homeKeyDevices)||!prevHgReason.equals(homeGuardReason);
         }
         if(changed){
+            if(ctx!=null&&homeGuardReady)HomeSetup.markBridgeGuardEnrolled(ctx);
             if(ctx!=null&&readyChanged)HomeKeyService.syncRuntimeKeyFilter(ctx);
             notifyStateListener();
         }
@@ -439,6 +440,7 @@ final class TaskBridgeClient {
         String homePkg=configuredHomePackage(context);
         return !HomeSetup.paused(context)
                 &&!SystemIntegration.homeIsOurs(context)
+                &&!HomeKeyService.connected
                 &&p.getBoolean("home_compat",false)
                 &&!p.getBoolean("setup_accessibility_pending",false)
                 &&SystemIntegration.guardMode(context)!=HomeSetupPolicy.GuardMode.NATIVE_KEYS_ONLY

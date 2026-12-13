@@ -4283,8 +4283,55 @@ public final class HomeFlowChecks {
         testRound4EdgeCases();
         testGuardModeAndFilterRefresh();
         testDesktopModesAndOemExperiment();
+        testShellBridgeColdBootPersistenceAndFailover();
         System.out.println("OK " + passed + " end-to-end home setup flow, attribution, persistence and round-2/3/4 regression checks");
         System.exit(0);
+    }
+
+    static void testShellBridgeColdBootPersistenceAndFailover() throws Exception {
+        // 1. Enrolled Shell Bridge Home Guard survives cold boot without AccessibilityService being enabled:
+        //    reconcileFromBoot() must NOT suicide-pause, shouldOpenAfterBoot() returns true,
+        //    markCompatResetIfInterrupted() does NOT nag, and pause() clears enrollment cleanly.
+        MainActivity host = freshEnv();
+        host.pm.actions.remove(Settings.ACTION_HOME_SETTINGS);
+        host.pm.actions.remove(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+        SystemIntegration.rememberHome(host);
+        host.sysPrefs.edit()
+                .putBoolean("setup_requested", true)
+                .putBoolean("home_compat", true)
+                .putBoolean("boot_home", true)
+                .putBoolean("compat_seen_present", true)
+                .putBoolean("compat_service_active", true)
+                .apply();
+        HomeSetup.markBridgeGuardEnrolled(host);
+        setService(false, false);
+        TaskBridgeClient.resetForTest(); // bridge has not reconnected yet right after cold boot
+        HomeSetup.reconcileFromBoot(host);
+        check("shell_bridge_cold_boot_reconcile_does_not_pause",
+                !HomeSetup.paused(host)
+                && host.sysPrefs.getBoolean("home_compat", false)
+                && host.sysPrefs.getBoolean("boot_home", false)
+                && HomeSetup.hasBridgeGuardEnrolled(host));
+        check("shell_bridge_cold_boot_should_open_after_boot_true",
+                HomeSetup.shouldOpenAfterBoot(host, true));
+        check("shell_bridge_enrolled_never_nags_compat_reset",
+                !HomeSetup.markCompatResetIfInterrupted(host));
+
+        // 2. When AccessibilityService IS connected, TaskBridgeClient.shouldEnableHomeGuard yields (no double-fire);
+        //    when AccessibilityService disconnects, TaskBridgeClient.shouldEnableHomeGuard seamlessly takes over!
+        setService(true, true);
+        check("shell_bridge_yields_home_guard_while_accessibility_connected",
+                !TaskBridgeClient.shouldEnableHomeGuard(host));
+        setService(true, false);
+        check("shell_bridge_takes_over_home_guard_when_accessibility_disconnected",
+                TaskBridgeClient.shouldEnableHomeGuard(host));
+
+        // 3. Explicit pause clears enrollment so reconcile and boot-launch stop cleanly.
+        HomeSetup.pause(host, "用户主动暂停");
+        check("shell_bridge_pause_clears_enrollment",
+                HomeSetup.paused(host)
+                && !host.sysPrefs.getBoolean(HomeSetup.PREF_BRIDGE_GUARD_ENROLLED, false)
+                && !HomeSetup.shouldOpenAfterBoot(host, true));
     }
 }
 

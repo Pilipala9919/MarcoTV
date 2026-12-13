@@ -1711,8 +1711,8 @@ final class HomeView extends View {
         shadowText(canvas, r.title, 166, y - rowMaxH/2 - titleLift + 11f, HomeHierarchyPolicy.ROW_TITLE_SIZE, medium, alphaColor(shelfInk, rowTitleOpacity), Paint.Align.LEFT, rowTitleOpacity);
         if(r.tiles.isEmpty()){
             String emptyHint=(r.orderKey!=null&&r.orderKey.startsWith("order_group:"))
-                    ?"该分组暂无应用，按左键进入「分组管理」配置应用"
-                    :"暂无应用，按左键展开菜单添加";
+                    ?"该分组暂无应用，按确定键直接挑选应用"
+                    :"暂无应用，按确定键管理应用或分组";
             shadowText(canvas,emptyHint,112,y,DesignTokens.TEXT_BODY,normal,alphaColor(desktopBrightShelf?DesignTokens.HOME_EMPTY_DARK:DesignTokens.HOME_EMPTY_LIGHT,opacity*launchOther),Paint.Align.LEFT,opacity*launchOther);
         }
         boolean rowHovering = mover.isMergeReady() && mover.movingRow == r;
@@ -2445,6 +2445,14 @@ final class HomeView extends View {
                 if (!r.tiles.isEmpty()) {
                     KeySoundPolicy.playClick(this, appearanceCache.keySoundEnabled);
                     host.launch(r.tiles.get(r.selected));
+                } else {
+                    KeySoundPolicy.playClick(this, appearanceCache.keySoundEnabled);
+                    if (r.orderKey != null && r.orderKey.startsWith(ShelfGroupModel.ORDER_PREFIX + ShelfGroupModel.CUSTOM_PREFIX)) {
+                        String gid = r.orderKey.substring(ShelfGroupModel.ORDER_PREFIX.length());
+                        host.navigator.configureGroupMembers(gid, 0);
+                    } else {
+                        host.navigator.shelfGroups();
+                    }
                 }
             }
             return true;

@@ -96,6 +96,7 @@ final class HomeSetupSnapshot {
                 .remove("boot_req_round").remove("boot_req_boot_id").remove("boot_req_elapsed").remove("boot_req_deadline").remove("boot_req_time")
                 .remove("pending_home_token").remove("pending_home_source").remove("pending_home_boot")
                 .remove("pending_home_started").remove("pending_home_deadline")
+                .remove("bridge_guard_enrolled")
                 .putString("setup_pause_reason", p.getString(PREFIX + "reason", ""));
         if (!e.commit()) return false;
         if (!BuildEdition.RESTRICTED && p.contains(PREFIX + "alias")) {

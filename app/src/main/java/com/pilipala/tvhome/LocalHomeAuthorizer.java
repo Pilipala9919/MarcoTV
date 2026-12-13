@@ -30,34 +30,55 @@ final class LocalHomeAuthorizer {
      * by the user. Never generates keys or triggers a system authorization dialog.
      */
     static void ensureBridgeSilentAsync(Context context) {
+        ensureBridgeSilentAsync(context, false);
+    }
+
+    static void ensureBridgeSilentAsync(Context context, final boolean fromBoot) {
         if (context == null) return;
         final Context app = context.getApplicationContext();
         if (SystemIntegration.bridgeHomeGuardActive() || HomeSetup.paused(app) || SystemIntegration.homeIsOurs(app)) return;
         if (!HomeSetup.prefs(app).getBoolean("home_compat", false)
                 || HomeSetup.prefs(app).getBoolean("setup_accessibility_pending", false)) return;
         if (SystemIntegration.guardMode(app) == HomeSetupPolicy.GuardMode.NATIVE_KEYS_ONLY) return;
+        if (HomeKeyService.connected) return;
         final File folder = new File(app.getNoBackupFilesDir(), "home-setup");
         if (!LocalAdbWire.hasKey(folder) || !AotCompiler.isLocalAdbAuthorized(app)) return;
         final String apkPath = SystemIntegration.apkPath(app);
         if (!HomeShellSetup.validApkPath(apkPath)) return;
         long now = SystemClock.elapsedRealtime();
-        if (now - lastSilentReviveAttemptMs < 30000L) return;
+        if (!fromBoot && now - lastSilentReviveAttemptMs < 30000L) return;
         if (!silentReviveInFlight.compareAndSet(false, true)) return;
-        lastSilentReviveAttemptMs = now;
+        final long[] retryDelaysMs = fromBoot ? new long[]{0L, 3000L, 6000L, 10000L} : new long[]{0L};
         silentReviveWorker.execute(() -> {
-            LocalAdbWire wire = null;
+            boolean launched = false;
             try {
-                if (SystemIntegration.bridgeHomeGuardActive()) return;
                 java.security.KeyPair key = LocalAdbWire.loadExistingKey(folder);
-                wire = new LocalAdbWire();
-                wire.connectSilent("127.0.0.1", 5555, key);
-                HomeShellSetup shell = new HomeShellSetup(wire::shell, android.os.Process.myUid() / 100000);
-                shell.authenticate();
-                shell.startTaskBridge(apkPath, android.os.Process.myUid());
-                Diagnostics.event("BRIDGE_SILENT_REVIVE_LAUNCHED");
+                for (int attempt = 0; attempt < retryDelaysMs.length; attempt++) {
+                    if (retryDelaysMs[attempt] > 0L) sleepMs(retryDelaysMs[attempt]);
+                    if (SystemIntegration.bridgeHomeGuardActive() || HomeSetup.paused(app)
+                            || SystemIntegration.homeIsOurs(app) || HomeKeyService.connected) {
+                        launched = true;
+                        break;
+                    }
+                    LocalAdbWire wire = null;
+                    try {
+                        wire = new LocalAdbWire();
+                        wire.connectSilent("127.0.0.1", 5555, key);
+                        HomeShellSetup shell = new HomeShellSetup(wire::shell, android.os.Process.myUid() / 100000);
+                        shell.authenticate();
+                        shell.startTaskBridge(apkPath, android.os.Process.myUid());
+                        HomeSetup.markBridgeGuardEnrolled(app);
+                        Diagnostics.event("BRIDGE_SILENT_REVIVE_LAUNCHED");
+                        launched = true;
+                        break;
+                    } catch (Throwable ignored) {
+                    } finally {
+                        if (wire != null) wire.close();
+                    }
+                }
             } catch (Throwable ignored) {
             } finally {
-                if (wire != null) wire.close();
+                if (!launched) lastSilentReviveAttemptMs = SystemClock.elapsedRealtime();
                 silentReviveInFlight.set(false);
             }
         });
@@ -330,7 +351,8 @@ final class LocalHomeAuthorizer {
                     result = onMain(this::unavailableRecordedTargetResult);
                 } else {
                     boolean localOnly = onMain(() -> restore ? canRestoreLocally()
-                            : (BuildEdition.RESTRICTED || forceLocalGuardOnly) && SystemIntegration.authorized(context));
+                            : (BuildEdition.RESTRICTED || forceLocalGuardOnly)
+                                    && (SystemIntegration.authorized(context) || SystemIntegration.bridgeHomeGuardSupported()));
                     if (localOnly) {
                         if (!restore) notifyProgress(progress, 1, 3, "已具备系统设置权限，免调试直接配置桌面守护…");
                         result = restore ? onMain(this::restoreLocalResult) : "使用已有系统设置权限。\n" + finishSetup(progress);
@@ -446,8 +468,8 @@ final class LocalHomeAuthorizer {
             }
             HomeSetup.requestCompatibility(context);
             // An allowed-but-dead binding survives some reinstalls/firmware restarts.
-            // Only this explicit setup may toggle our own service; other entries stay.
-            if (HomeSetup.serviceEnabled(context) && !HomeKeyService.connected) {
+            // Skip toggling our AccessibilityService component when Shell Bridge Home Guard is already ready.
+            if (!SystemIntegration.bridgeHomeGuardSupported() && HomeSetup.serviceEnabled(context) && !HomeKeyService.connected) {
                 Diagnostics.event("HOME_AUTO_SERVICE_REBIND_REQUESTED");
                 boolean removed = SystemIntegration.removeOwnHomeService(context);
                 SystemIntegration.toggleOwnHomeServiceComponent(context);
@@ -479,6 +501,7 @@ final class LocalHomeAuthorizer {
         }
         return onMain(() -> {
             if (SystemIntegration.bridgeHomeGuardActive()) {
+                HomeSetup.markBridgeGuardEnrolled(context);
                 Diagnostics.event("HOME_AUTO_BRIDGE_GUARD_ACTIVE");
                 return "任务桥实时桌面守护已连接生效（无需重启，保留原厂音量手感）。"
                         + "\n系统实际 Home 入口由原厂固件锁定，已自动切换实时守护并开启开机自启。";

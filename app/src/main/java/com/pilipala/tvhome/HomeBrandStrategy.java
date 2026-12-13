@@ -282,6 +282,9 @@ final class HomeBrandStrategy {
         } else if (ready) {
             overallLabel = nativeActive ? "原生桌面已生效" : (shellGuardActive ? "实时守护运行中" : "桌面守护运行中");
             overallStatus = StepStatus.DONE;
+        } else if (nativeKeysOnly) {
+            overallLabel = "原厂按键模式";
+            overallStatus = StepStatus.DONE;
         } else if (serviceUnbound) {
             overallLabel = "可一键启动任务桥";
             overallStatus = StepStatus.ACTION;

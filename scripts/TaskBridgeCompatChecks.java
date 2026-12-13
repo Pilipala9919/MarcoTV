@@ -1005,6 +1005,23 @@ public final class TaskBridgeCompatChecks {
                 && TaskBridgeServer.shouldThrottleHomeGuardTrigger("task_stack", "com.xiaomi.eetv.litehome", 1070L, 1040L, "com.mitv.tvhome")
                 && !TaskBridgeServer.shouldThrottleHomeGuardTrigger("task_stack", "com.xiaomi.eetv.litehome", 1100L, 1040L, "com.mitv.tvhome"));
 
+        check("home_guard_preserve_recents_within_double_press_window",
+                !TaskBridgeServer.shouldPreserveRecentsOnGuardPull(5000L, -10000L)
+                && TaskBridgeServer.shouldPreserveRecentsOnGuardPull(5000L, 5000L)
+                && TaskBridgeServer.shouldPreserveRecentsOnGuardPull(6100L, 5000L)
+                && !TaskBridgeServer.shouldPreserveRecentsOnGuardPull(6250L, 5000L)
+                && !TaskBridgeServer.shouldPreserveRecentsOnGuardPull(4900L, 5000L));
+
+        java.util.Set<String> nodesA = new java.util.HashSet<>(Arrays.asList("event0", "event5"));
+        java.util.Set<String> nodesSame = new java.util.HashSet<>(Arrays.asList("event5", "event0"));
+        java.util.Set<String> nodesPlugged = new java.util.HashSet<>(Arrays.asList("event0", "event5", "event6"));
+        check("input_hotplug_rescan_skips_unchanged_and_triggers_on_change_or_dirty",
+                TaskBridgeServer.needsInputRescan(null, nodesA, false)
+                && TaskBridgeServer.needsInputRescan(nodesA, null, false)
+                && !TaskBridgeServer.needsInputRescan(nodesA, nodesSame, false)
+                && TaskBridgeServer.needsInputRescan(nodesA, nodesSame, true)
+                && TaskBridgeServer.needsInputRescan(nodesA, nodesPlugged, false));
+
         System.out.println("OK " + passed + " task bridge cross-version compatibility checks");
     }
 }

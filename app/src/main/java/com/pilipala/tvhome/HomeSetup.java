@@ -23,6 +23,7 @@ final class HomeSetup {
     static final String BOOT_STATE_RECOVERY_ARRIVED = "recovery_arrived";
     static final String BOOT_STATE_NATIVE_UNCONFIRMED = "native_home_unconfirmed";
     static final String BOOT_CONFIRM_MANUAL_ONLY = "manual_observation_no_boot_id";
+    static final String PREF_BRIDGE_GUARD_ENROLLED = "bridge_guard_enrolled";
     private static final long HOME_TEST_WINDOW_MS = 90000L;
     private static final long PENDING_HOME_TTL_MS = 15000L;
     private static final long BOOT_REQUEST_TTL_MS = 60000L;
@@ -309,10 +310,22 @@ final class HomeSetup {
      * AccessibilityManagerService.onHandleForceStop() to remove our service while
      * the process is dead. Ask once when reopened instead of silently pausing.
      */
+    static void markBridgeGuardEnrolled(Context c) {
+        if (c == null) return;
+        SharedPreferences p = prefs(c);
+        if (!p.getBoolean(PREF_BRIDGE_GUARD_ENROLLED, false)) {
+            p.edit().putBoolean(PREF_BRIDGE_GUARD_ENROLLED, true).apply();
+        }
+    }
+    static boolean hasBridgeGuardEnrolled(Context c) {
+        if (c == null) return false;
+        return TaskBridgeClient.homeGuardActive() || prefs(c).getBoolean(PREF_BRIDGE_GUARD_ENROLLED, false);
+    }
     static boolean markCompatResetIfInterrupted(Context c) {
         SharedPreferences p = prefs(c);
         if (p.getBoolean("setup_compat_reset_pending", false)) return false;
         if (SystemIntegration.isOwnRebindInProgress(c)) return false;
+        if (hasBridgeGuardEnrolled(c)) return false;
         if (!HomeSetupPolicy.compatResetAfterStop(unlocked(c), paused(c),
                 p.getBoolean("home_compat", false), p.getBoolean("setup_accessibility_pending", false),
                 p.getBoolean("compat_seen_present", false), p.getBoolean("compat_service_active", false),
@@ -376,6 +389,7 @@ final class HomeSetup {
         SharedPreferences p = prefs(c);
         if (!p.getBoolean("setup_requested", false) || paused(c) || !SystemIntegration.homeIsOurs(c)) return;
         // Native HOME is resolved to Marco: immediately stop extra Home interception & key filtering.
+        p.edit().remove(PREF_BRIDGE_GUARD_ENROLLED).apply();
         HomeKeyService.syncRuntimeKeyFilter(c);
         TaskBridgeClient.sync(c);
         // Preserve user-toggled boot_home choice during routine checks once native HOME was already accepted.
@@ -438,6 +452,7 @@ final class HomeSetup {
                 .remove("setup_compat_reset_pending")
                 .remove("compat_seen_present")
                 .remove("compat_service_active")
+                .remove(PREF_BRIDGE_GUARD_ENROLLED)
                 .remove("standby_wake_return").commit();
         HomeKeyService.syncRuntimeKeyFilter(c);
         // Never infer that an external change was necessarily the user's action.
@@ -487,7 +502,7 @@ final class HomeSetup {
                 && !p.getBoolean("setup_accessibility_pending", false)
                 && !SystemIntegration.isOwnRebindInProgress(c)
                 && !serviceEnabled(c)
-                && !TaskBridgeClient.homeGuardActive()) {
+                && !hasBridgeGuardEnrolled(c)) {
             pause(c, "Home 服务不可用，需确认后继续恢复。");
             return;
         }
@@ -1010,7 +1025,8 @@ final class HomeSetup {
 
     static boolean shouldOpenAfterBoot(Context c, boolean unlocked) {
         return HomeSetupPolicy.bootFallback(prefs(c).getBoolean("boot_home", false), paused(c),
-                SystemIntegration.homeIsOurs(c), prefs(c).getBoolean("home_compat", false), serviceEnabled(c), unlocked);
+                SystemIntegration.homeIsOurs(c), prefs(c).getBoolean("home_compat", false),
+                serviceEnabled(c) || hasBridgeGuardEnrolled(c), unlocked);
     }
 
     static String sourceLabel(String key) {
@@ -1025,6 +1041,7 @@ final class HomeSetup {
         boolean compat = prefs(c).getBoolean("home_compat", false);
         boolean enabled = serviceEnabled(c);
         if (enabled && HomeKeyService.connected) return "已允许并已连接（已绑定）" + (compat ? "" : " · 兼容模式未开启");
+        if (TaskBridgeClient.homeGuardActive()) return "任务桥实时守护运行中（免无障碍绑定）";
         if (enabled) return "已允许，但尚未连接（未绑定）";
         if (compat) return "已开启兼容模式，但系统服务未启用";
         return "未启用";

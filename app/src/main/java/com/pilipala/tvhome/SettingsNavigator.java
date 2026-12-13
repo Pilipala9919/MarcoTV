@@ -1210,6 +1210,7 @@ final class SettingsNavigator {
                                 .setMessage("仅移除此桌面分组，不会卸载或删除任何应用。")
                                 .setPositiveButton("确认删除", (cd, cw) -> {
                                     host.cards.deleteCustomGroup(groupId);
+                                    host.preferences.edit().remove(ShelfGroupModel.rowOrderKey(groupId)).apply();
                                     host.loadApplications();
                                     host.toast("已删除分组「" + title + "」");
                                     if (!host.dialogs.popTo("shelf_groups")) shelfGroups();
@@ -1254,7 +1255,7 @@ final class SettingsNavigator {
         }
     }
 
-    private void configureGroupMembers(final String groupId, int focusIdx) {
+    void configureGroupMembers(final String groupId, int focusIdx) {
         final String title = host.cards.shelfGroupTitle(groupId);
         final ArrayList<Tile> candidates = new ArrayList<>();
         HashSet<String> seen = new HashSet<>();

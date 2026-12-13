@@ -370,6 +370,7 @@ class HomeSetup {
     static boolean serviceEnabled(Context c){return service;}
     static boolean paused(Context c){return paused;}
     static void pause(Context c,String reason){paused=true;compat=false;}
+    static void markBridgeGuardEnrolled(Context c){}
     static Prefs prefs(Context c){return new Prefs();}
     static class Prefs {
         boolean getBoolean(String key,boolean fallback){

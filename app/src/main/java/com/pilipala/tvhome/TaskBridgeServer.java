@@ -46,8 +46,12 @@ public final class TaskBridgeServer {
     private volatile boolean homePollFallbackActive;
     private volatile long homeGuardTriggers;
     private volatile long lastHomeKeyDownAt=-10000L;
+    private volatile long lastDoublePressAt=-10000L;
     private volatile long lastHomeTaskTriggerAt=-10000L;
     private volatile String lastHomeTaskTriggerPkg="";
+    private final java.util.concurrent.atomic.AtomicInteger homeKeyGeneration=new java.util.concurrent.atomic.AtomicInteger();
+    private volatile Set<String> lastInputEventNodes;
+    private volatile boolean inputNodesDirty=true;
     private volatile boolean audioReadFailed;
     private volatile boolean audioWriteFailed;
     private volatile String audioFailureReason="";
@@ -515,6 +519,25 @@ public final class TaskBridgeServer {
         }
         return delta<120L;
     }
+    static boolean shouldPreserveRecentsOnGuardPull(long nowMs,long lastDoublePressAt){
+        return lastDoublePressAt>0L&&nowMs>=lastDoublePressAt&&(nowMs-lastDoublePressAt)<=1200L;
+    }
+    static boolean needsInputRescan(Set<String> previousEventNodes,Set<String> currentEventNodes,boolean dirty){
+        return dirty||previousEventNodes==null||currentEventNodes==null||!previousEventNodes.equals(currentEventNodes);
+    }
+    private static Set<String> listInputEventNodes(){
+        try{
+            String[] names=new File("/dev/input").list();
+            if(names==null)return null;
+            Set<String> out=new HashSet<>();
+            for(String name:names){
+                if(name!=null&&name.startsWith("event"))out.add(name);
+            }
+            return out;
+        }catch(Throwable ignored){
+            return null;
+        }
+    }
     static JSONObject buildHomeGuardStatusJson(boolean configured,boolean connected,boolean taskListenerActive,
                                                int homeKeyDeviceCount,boolean pollFallbackActive,
                                                long triggerCount,String configuredOriginalHome)throws JSONException{
@@ -880,17 +903,53 @@ public final class TaskBridgeServer {
             }
         }catch(Throwable ignored){}
     }
-    private void syncHomeKeyReaders(){
+    private void syncAllInputReaders(boolean forceScan){
+        Set<String> curNodes=listInputEventNodes();
+        boolean needScan=forceScan||needsInputRescan(lastInputEventNodes,curNodes,inputNodesDirty);
+        boolean volNeedsAudioCheck=volumeAssist&&connected&&audioReadFailed;
+        if(!needScan){
+            if(homeGuard&&connected&&!originalHome.isEmpty())ensureTaskStackListener();
+            if(volNeedsAudioCheck){
+                if(isAudioControlCapable(audio,audioApi,STREAM_MUSIC)){
+                    audioReadFailed=false;
+                    if(!audioWriteFailed)audioFailureReason="";
+                    needScan=true;
+                }
+            }
+            if(!needScan)return;
+        }
+        String rawGetevent=null;
+        boolean wantVolumeScan=volumeAssist&&connected&&!audioWriteFailed&&isAudioControlCapable(audio,audioApi,STREAM_MUSIC);
+        boolean wantHomeScan=homeGuard&&connected&&!originalHome.isEmpty();
+        if(wantVolumeScan||wantHomeScan){
+            rawGetevent=probeGeteventOutputLive();
+        }
+        boolean volOk=true;
+        boolean homeOk=true;
+        if(volumeAssist||!inputReaders.isEmpty()){
+            volOk=syncVolumeReaders(rawGetevent);
+        }
+        if(homeGuard||!homeKeyReaders.isEmpty()||registeredTaskListener!=null){
+            homeOk=syncHomeKeyReaders(rawGetevent);
+        }
+        if(curNodes!=null&&volOk&&homeOk){
+            lastInputEventNodes=curNodes;
+            inputNodesDirty=false;
+        }else{
+            inputNodesDirty=true;
+        }
+    }
+    private boolean syncHomeKeyReaders(String rawGetevent){
         ensureTaskStackListener();
         if(!homeGuard||!connected||originalHome.isEmpty()){
             stopHomeKeyReaders();
             notifyClientVolumeStateIfChanged();
-            return;
+            return true;
         }
-        VolumeScanResult scan=probeHomeKeyScanLive();
+        VolumeScanResult scan=rawGetevent==null?null:parseHomeKeyScanOutput(rawGetevent);
         if(scan==null||scan.directoryFailed){
             notifyClientVolumeStateIfChanged();
-            return;
+            return false;
         }
         Set<String> present=new HashSet<>();
         for(String path:scan.capablePaths){
@@ -914,6 +973,7 @@ public final class TaskBridgeServer {
             if(removed!=null)removed.stop();
         }
         notifyClientVolumeStateIfChanged();
+        return scan.unreadablePaths.isEmpty();
     }
     private void stopHomeKeyReaders(){
         synchronized(taskListenerLock){
@@ -947,6 +1007,7 @@ public final class TaskBridgeServer {
             }catch(Throwable ignored){
             }finally{
                 homeKeyReaders.remove(reader.path,reader);
+                inputNodesDirty=true;
                 notifyClientVolumeStateIfChanged();
             }
         },"MarcoTV-home-"+new File(reader.path).getName());
@@ -956,25 +1017,32 @@ public final class TaskBridgeServer {
     private void onHardwareHomeKeyDown(){
         if(!homeGuard||!connected||!interactive())return;
         long now=SystemClock.elapsedRealtime();
+        final int gen=homeKeyGeneration.incrementAndGet();
         boolean isDouble=homeRecentsEnabled&&lastHomeKeyDownAt>0L
                 &&(now-lastHomeKeyDownAt)>=40L&&(now-lastHomeKeyDownAt)<=homeDoublePressMs;
         lastHomeKeyDownAt=isDouble?-10000L:now;
+        if(isDouble)lastDoublePressAt=now;
         homeGuardExecutor.execute(()->triggerMarcoHome("bridge_key","",isDouble));
         if(!isDouble){
             // Race net: catch OEM launcher entering foreground shortly after key-down,
             // plus delayed secondary OEM launchers (e.g. MiTV UserMode -> eetv.litehome ~350-450ms later).
-            scheduleHomeForegroundCheck("bridge_key_followup",180L);
-            scheduleHomeForegroundCheck("bridge_key_followup",450L);
+            scheduleHomeForegroundCheck("bridge_key_followup",180L,gen);
+            scheduleHomeForegroundCheck("bridge_key_followup",450L,gen);
         }
     }
     private void scheduleHomeForegroundCheck(final String source,long delayMs){
+        scheduleHomeForegroundCheck(source,delayMs,-1);
+    }
+    private void scheduleHomeForegroundCheck(final String source,long delayMs,final int expectedKeyGen){
         if(!homeGuard||!connected||originalHome.isEmpty())return;
         Runnable task=()->{
             if(!homeGuard||!connected||originalHome.isEmpty()||!interactive())return;
+            if(expectedKeyGen>=0&&homeKeyGeneration.get()!=expectedKeyGen)return;
             try{
                 String fg=foregroundPackage();
                 if(isGuardedOemHomePackage(fg,originalHome)){
-                    triggerMarcoHome(source,fg,false);
+                    boolean keepRecents=shouldPreserveRecentsOnGuardPull(SystemClock.elapsedRealtime(),lastDoublePressAt);
+                    triggerMarcoHome(source,fg,keepRecents);
                 }
             }catch(Throwable ignored){}
         };
@@ -1065,7 +1133,7 @@ public final class TaskBridgeServer {
         if(openPaths==null||rawGeteventOutput==null)return new LinkedHashSet<>();
         return devicesToRemoveAfterScan(openPaths,parseVolumeScanOutput(rawGeteventOutput));
     }
-    private void syncVolumeReaders(){
+    private boolean syncVolumeReaders(String rawGetevent){
         boolean audioCapable=isAudioControlCapable(audio,audioApi,STREAM_MUSIC);
         // Periodic readback probe may clear transient read failures, NEVER sticky write failures!
         if(audioCapable&&audioReadFailed){
@@ -1077,13 +1145,13 @@ public final class TaskBridgeServer {
                     :(audioWriteFailed?(audioFailureReason.isEmpty()?"audio_adjust_failed":audioFailureReason):"audio_unavailable");
             stopVolumeReaders(stopReason);
             notifyClientVolumeStateIfChanged();
-            return;
+            return true;
         }
-        VolumeScanResult scan=probeVolumeScanLive();
+        VolumeScanResult scan=rawGetevent==null?null:parseVolumeScanOutput(rawGetevent);
         if(scan==null||scan.directoryFailed){
             // Probe timed out, exited non-zero, or directory scan failed: preserve currently healthy readers.
             notifyClientVolumeStateIfChanged();
-            return;
+            return false;
         }
         Set<String> present=new HashSet<>();
         for(String path:scan.capablePaths){
@@ -1110,6 +1178,7 @@ public final class TaskBridgeServer {
             }
         }
         notifyClientVolumeStateIfChanged();
+        return scan.unreadablePaths.isEmpty();
     }
     private void stopVolumeReaders(String reason){
         volumeEngine.cancelActive(reason);
@@ -1139,6 +1208,7 @@ public final class TaskBridgeServer {
             }finally{
                 inputReaders.remove(reader.path,reader);
                 volumeEngine.onDeviceDisconnected(reader.path);
+                inputNodesDirty=true;
                 notifyClientVolumeStateIfChanged();
             }
         },"MarcoTV-ev-"+new File(reader.path).getName());
@@ -1341,8 +1411,8 @@ public final class TaskBridgeServer {
                 audioWriteFailed=false;
                 audioFailureReason="";
             }
-            syncVolumeReaders();
-            syncHomeKeyReaders();
+            inputNodesDirty=true;
+            syncAllInputReaders(true);
             synchronized(wakeMonitor){wakeMonitor.notifyAll();}
             answer=new JSONObject();
         }
@@ -1461,14 +1531,14 @@ public final class TaskBridgeServer {
                         lastPublish=now;
                     }
                     if((volumeAssist||homeGuard)&&connected&&now-lastInputScan>=2500){
-                        if(volumeAssist)syncVolumeReaders();
-                        if(homeGuard)syncHomeKeyReaders();
+                        if(interactive())syncAllInputReaders(false);
                         lastInputScan=now;
                     }
                     if(homeMonitor&&homePollFallbackActive&&interactive()){
                         String fgNow=foregroundPackage();
                         if(isGuardedOemHomePackage(fgNow,originalHome)){
-                            triggerMarcoHome("foreground_poll",fgNow,false);
+                            boolean keepRecents=shouldPreserveRecentsOnGuardPull(now,lastDoublePressAt);
+                            triggerMarcoHome("foreground_poll",fgNow,keepRecents);
                         }
                     }
                     if(volumeEngine.isHolding()&&!interactive()){
