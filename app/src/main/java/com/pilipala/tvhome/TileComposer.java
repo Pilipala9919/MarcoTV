@@ -27,14 +27,17 @@ import java.util.concurrent.Executors;
  * 4. Cache result in {@link ArtworkCache}'s memory + cacheDir disk layer (isolated from BackupStore).
  */
 final class TileComposer {
-    static final int COMPOSER_VERSION = 1;
+    static final int COMPOSER_VERSION = 2;
     static final int RICH_WIDTH = 640;
     static final int RICH_HEIGHT = 360;
     static final int LEAN_WIDTH = 512;
     static final int LEAN_HEIGHT = 288;
     static final float ICON_HEIGHT_RATIO = 0.52f;
+    static final float SEAMLESS_ICON_HEIGHT_RATIO = 0.60f;
     static final float ICON_CENTER_X_RATIO = 1f / 3f;
     static final int BLUR_TEXTURE_ALPHA = 20;
+
+    private static final int EDGE_SAMPLE_SIZE = 48;
 
     private static final int ICON_RASTER_SIZE = 192;
     private static final int BLUR_SOURCE_SIZE = 32;
@@ -150,60 +153,172 @@ final class TileComposer {
         return composeFromIcon(iconBitmap, label, lean ? LEAN_WIDTH : RICH_WIDTH, lean ? LEAN_HEIGHT : RICH_HEIGHT);
     }
 
+    /** Detects uniform outer icon backdrop color by downsampling to 48x48; returns 0 if none. */
+    static int extractEdgeBackdrop(Bitmap iconBitmap) {
+        if (iconBitmap == null || iconBitmap.isRecycled()) return 0;
+        Bitmap sample = Bitmap.createBitmap(EDGE_SAMPLE_SIZE, EDGE_SAMPLE_SIZE, Bitmap.Config.ARGB_8888);
+        try {
+            Canvas c = new Canvas(sample);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            c.drawBitmap(iconBitmap, null, new Rect(0, 0, EDGE_SAMPLE_SIZE, EDGE_SAMPLE_SIZE), p);
+            int[] pixels = new int[EDGE_SAMPLE_SIZE * EDGE_SAMPLE_SIZE];
+            sample.getPixels(pixels, 0, EDGE_SAMPLE_SIZE, 0, 0, EDGE_SAMPLE_SIZE, EDGE_SAMPLE_SIZE);
+            return TilePalette.extractEdgeBackdropColor(pixels, EDGE_SAMPLE_SIZE, EDGE_SAMPLE_SIZE);
+        } finally {
+            sample.recycle();
+        }
+    }
+
+    /**
+     * Softly feathers the outer edge of an icon bitmap whose perimeter matches {@code edgeBg}
+     * so its square/rounded-square box boundary melts invisibly into the full-bleed card backdrop.
+     */
+    private static Bitmap featherIconEdges(Bitmap src, int edgeBg) {
+        int sw = src.getWidth();
+        int sh = src.getHeight();
+        int[] px = new int[sw * sh];
+        src.getPixels(px, 0, sw, 0, 0, sw, sh);
+
+        int minX = sw, maxX = -1, minY = sh, maxY = -1;
+        for (int y = 0; y < sh; y++) {
+            int row = y * sw;
+            for (int x = 0; x < sw; x++) {
+                if (((px[row + x] >>> 24) & 0xFF) >= 200) {
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+        int boxW = maxX - minX + 1;
+        int boxH = maxY - minY + 1;
+        if (boxW < 8 || boxH < 8) return null;
+
+        float feather = Math.max(4f, Math.min(boxW, boxH) * 0.14f);
+        int er = (edgeBg >>> 16) & 0xFF;
+        int eg = (edgeBg >>> 8) & 0xFF;
+        int eb = edgeBg & 0xFF;
+
+        for (int y = 0; y < sh; y++) {
+            int row = y * sw;
+            float dy = Math.min(y - minY, maxY - y);
+            for (int x = 0; x < sw; x++) {
+                int argb = px[row + x];
+                int a = (argb >>> 24) & 0xFF;
+                if (a == 0) continue;
+                float dx = Math.min(x - minX, maxX - x);
+                float dist = Math.min(dx, dy);
+                if (dist <= 0f) {
+                    px[row + x] = 0;
+                    continue;
+                }
+                int r = (argb >>> 16) & 0xFF;
+                int g = (argb >>> 8) & 0xFF;
+                int b = argb & 0xFF;
+                int dr = r - er, dg = g - eg, db = b - eb;
+                int colorDistSq = dr * dr + dg * dg + db * db;
+                if (dist < feather) {
+                    float t = dist / feather;
+                    // Smoothstep fade to completely dissolve outer icon borders & anti-aliased fringes
+                    float mask = t * t * (3f - 2f * t);
+                    if (colorDistSq <= 42 * 42) {
+                        mask *= t;
+                    }
+                    int na = Math.max(0, Math.min(255, Math.round(a * mask)));
+                    px[row + x] = (na << 24) | (argb & 0x00FFFFFF);
+                } else if (dist < feather * 1.6f && colorDistSq <= 24 * 24) {
+                    // Gently attenuate inner plate backdrop close to rim so the card gradient shines through seamlessly
+                    float t = (dist - feather) / (feather * 0.6f);
+                    float mask = 0.25f + 0.75f * t;
+                    int na = Math.max(0, Math.min(255, Math.round(a * mask)));
+                    px[row + x] = (na << 24) | (argb & 0x00FFFFFF);
+                }
+            }
+        }
+        Bitmap feathered = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888);
+        feathered.setPixels(px, 0, sw, 0, 0, sw, sh);
+        return feathered;
+    }
+
     /** Synchronously synthesizes a banner bitmap at the requested display size. */
     static Bitmap composeFromIcon(Bitmap iconBitmap, String label, int width, int height) {
         if (iconBitmap == null || iconBitmap.isRecycled()) return null;
         int w = Math.max(1, width);
         int h = Math.max(1, height);
-        int dominant = extractDominant(iconBitmap);
-        int[] grad = TilePalette.gradientColors(dominant);
-        int textColor = TilePalette.selectTextColor(grad[0], grad[1]);
+        int edgeBg = extractEdgeBackdrop(iconBitmap);
+        boolean seamless = edgeBg != 0;
+        int textColor;
 
         Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         out.setHasMipMap(true);
         Canvas canvas = new Canvas(out);
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
 
-        // 1. Vertical gradient (+8% lightness top, -10% lightness bottom)
-        paint.setShader(new LinearGradient(0f, 0f, 0f, h, grad[0], grad[1], Shader.TileMode.CLAMP));
-        canvas.drawRect(0f, 0f, w, h, paint);
-        paint.setShader(null);
+        if (seamless) {
+            // Seamless icon-backdrop extension: extend the icon's own plate color edge-to-edge
+            // across the full 16:9 card so square icons (e.g. 小爱同学) dissolve into native banners.
+            int[] sGrad = TilePalette.seamlessGradientColors(edgeBg);
+            textColor = TilePalette.selectTextColor(sGrad[0], sGrad[2]);
+            paint.setShader(new LinearGradient(0f, 0f, 0f, h, sGrad, new float[]{0f, 0.50f, 1f}, Shader.TileMode.CLAMP));
+            canvas.drawRect(0f, 0f, w, h, paint);
+            paint.setShader(null);
+        } else {
+            int dominant = extractDominant(iconBitmap);
+            int[] grad = TilePalette.gradientColors(dominant);
+            textColor = TilePalette.selectTextColor(grad[0], grad[1]);
+            // 1. Vertical gradient (+8% lightness top, -10% lightness bottom)
+            paint.setShader(new LinearGradient(0f, 0f, 0f, h, grad[0], grad[1], Shader.TileMode.CLAMP));
+            canvas.drawRect(0f, 0f, w, h, paint);
+            paint.setShader(null);
 
-        // 2. Very low-opacity zoomed blurred icon texture
-        Bitmap blurred = blurTexture(iconBitmap);
-        if (blurred != null) {
-            try {
-                float texSize = h * 1.65f;
-                float texCx = w * 0.58f;
-                float texCy = h * 0.52f;
-                paint.setAlpha(BLUR_TEXTURE_ALPHA);
-                canvas.drawBitmap(blurred, null,
-                        new RectF(texCx - texSize * 0.5f, texCy - texSize * 0.5f,
-                                texCx + texSize * 0.5f, texCy + texSize * 0.5f), paint);
-                paint.setAlpha(255);
-            } finally {
-                blurred.recycle();
+            // 2. Very low-opacity zoomed blurred icon texture
+            Bitmap blurred = blurTexture(iconBitmap);
+            if (blurred != null) {
+                try {
+                    float texSize = h * 1.65f;
+                    float texCx = w * 0.58f;
+                    float texCy = h * 0.52f;
+                    paint.setAlpha(BLUR_TEXTURE_ALPHA);
+                    canvas.drawBitmap(blurred, null,
+                            new RectF(texCx - texSize * 0.5f, texCy - texSize * 0.5f,
+                                    texCx + texSize * 0.5f, texCy + texSize * 0.5f), paint);
+                    paint.setAlpha(255);
+                } finally {
+                    blurred.recycle();
+                }
             }
         }
 
-        // 3. Crisp icon placed at left 1/3 at 52% of card height
-        float iconSize = h * ICON_HEIGHT_RATIO;
+        // 3. Crisp icon placed at left 1/3
+        float iconSize = h * (seamless ? SEAMLESS_ICON_HEIGHT_RATIO : ICON_HEIGHT_RATIO);
         float iconCenterX = w * ICON_CENTER_X_RATIO;
         float iconCenterY = h * 0.5f;
         float iconLeft = iconCenterX - iconSize * 0.5f;
         float iconTop = iconCenterY - iconSize * 0.5f;
 
-        // Subtle soft contact shadow behind icon so bright glyphs read cleanly
-        float shadowR = iconSize * 0.56f;
-        paint.setShader(new RadialGradient(
-                iconCenterX, iconCenterY + iconSize * 0.08f, shadowR,
-                new int[]{0x38000000, 0x14000000, 0x00000000},
-                new float[]{0.35f, 0.72f, 1f}, Shader.TileMode.CLAMP));
-        canvas.drawCircle(iconCenterX, iconCenterY + iconSize * 0.08f, shadowR, paint);
-        paint.setShader(null);
+        if (seamless) {
+            Bitmap feathered = featherIconEdges(iconBitmap, edgeBg);
+            Bitmap drawSrc = feathered != null ? feathered : iconBitmap;
+            try {
+                canvas.drawBitmap(drawSrc, null,
+                        new RectF(iconLeft, iconTop, iconLeft + iconSize, iconTop + iconSize), paint);
+            } finally {
+                if (feathered != null) feathered.recycle();
+            }
+        } else {
+            // Subtle soft contact shadow behind free-floating transparent icon
+            float shadowR = iconSize * 0.56f;
+            paint.setShader(new RadialGradient(
+                    iconCenterX, iconCenterY + iconSize * 0.08f, shadowR,
+                    new int[]{0x38000000, 0x14000000, 0x00000000},
+                    new float[]{0.35f, 0.72f, 1f}, Shader.TileMode.CLAMP));
+            canvas.drawCircle(iconCenterX, iconCenterY + iconSize * 0.08f, shadowR, paint);
+            paint.setShader(null);
 
-        canvas.drawBitmap(iconBitmap, null,
-                new RectF(iconLeft, iconTop, iconLeft + iconSize, iconTop + iconSize), paint);
+            canvas.drawBitmap(iconBitmap, null,
+                    new RectF(iconLeft, iconTop, iconLeft + iconSize, iconTop + iconSize), paint);
+        }
 
         // 4. Right-side app name in Title typography with contrast-selected ink
         String title = label == null ? "" : label.trim();

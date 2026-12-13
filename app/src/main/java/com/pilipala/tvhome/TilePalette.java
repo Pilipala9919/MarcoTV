@@ -171,6 +171,140 @@ final class TilePalette {
         return new int[]{top, bottom};
     }
 
+    /**
+     * Detects whether an icon bitmap has a uniform opaque outer backdrop plate (e.g. a white square
+     * icon like 小爱同学 or a solid colored rounded-square plate like 电视管家/天气).
+     *
+     * <p>Samples an inset perimeter ring inside the icon's opaque bounding box (avoiding rounded
+     * corner transparency). Returns the opaque ARGB backdrop color when >= 72% of sampled perimeter
+     * pixels are opaque and >= 68% agree within a tight RGB cluster; returns 0 otherwise so
+     * free-floating transparent logos fall back to {@link #extractDominantColor}.
+     */
+    static int extractEdgeBackdropColor(int[] pixels, int width, int height) {
+        if (pixels == null || width < 6 || height < 6 || pixels.length < width * height) {
+            return 0;
+        }
+        int minX = width, maxX = -1, minY = height, maxY = -1;
+        int totalOpaque = 0;
+        for (int y = 0; y < height; y++) {
+            int row = y * width;
+            for (int x = 0; x < width; x++) {
+                if (((pixels[row + x] >>> 24) & 0xFF) >= 200) {
+                    totalOpaque++;
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+        int boxW = maxX - minX + 1;
+        int boxH = maxY - minY + 1;
+        if (boxW < 6 || boxH < 6) return 0;
+        // Require square/rounded-square/squircle plate geometry (circles are ~0.785, floating glyphs lower).
+        if (totalOpaque < (boxW * boxH) * 0.85f) return 0;
+
+        int inset = Math.max(1, Math.min(boxW, boxH) / 10);
+        int x0 = minX + inset;
+        int x1 = maxX - inset;
+        int y0 = minY + inset;
+        int y1 = maxY - inset;
+        if (x1 - x0 < 3 || y1 - y0 < 3) return 0;
+
+        int cornerSkipX = Math.max(1, (x1 - x0) / 5);
+        int cornerSkipY = Math.max(1, (y1 - y0) / 5);
+
+        int maxSamples = 2 * (x1 - x0 + 1) + 2 * (y1 - y0 + 1);
+        int[] samples = new int[maxSamples];
+        int totalRing = 0;
+        int opaqueCount = 0;
+
+        // Top & bottom edges (skipping outer rounded corners)
+        for (int x = x0 + cornerSkipX; x <= x1 - cornerSkipX; x++) {
+            totalRing += 2;
+            int topPx = pixels[y0 * width + x];
+            if (((topPx >>> 24) & 0xFF) >= 220) samples[opaqueCount++] = topPx;
+            int botPx = pixels[y1 * width + x];
+            if (((botPx >>> 24) & 0xFF) >= 220) samples[opaqueCount++] = botPx;
+        }
+        // Left & right edges (skipping outer rounded corners)
+        for (int y = y0 + cornerSkipY; y <= y1 - cornerSkipY; y++) {
+            totalRing += 2;
+            int leftPx = pixels[y * width + x0];
+            if (((leftPx >>> 24) & 0xFF) >= 220) samples[opaqueCount++] = leftPx;
+            int rightPx = pixels[y * width + x1];
+            if (((rightPx >>> 24) & 0xFF) >= 220) samples[opaqueCount++] = rightPx;
+        }
+        if (totalRing == 0 || opaqueCount < 8) return 0;
+        if (opaqueCount < totalRing * 0.72f) return 0;
+
+        // Find dominant tight RGB cluster among perimeter samples (quantized 16-step bins)
+        int bestCount = 0;
+        int bestSeed = samples[0];
+        for (int i = 0; i < opaqueCount; i++) {
+            int seed = samples[i];
+            int sr = (seed >>> 16) & 0xFF;
+            int sg = (seed >>> 8) & 0xFF;
+            int sb = seed & 0xFF;
+            int count = 0;
+            for (int j = 0; j < opaqueCount; j++) {
+                int p = samples[j];
+                int dr = ((p >>> 16) & 0xFF) - sr;
+                int dg = ((p >>> 8) & 0xFF) - sg;
+                int db = (p & 0xFF) - sb;
+                if (dr * dr + dg * dg + db * db <= 32 * 32) count++;
+            }
+            if (count > bestCount) {
+                bestCount = count;
+                bestSeed = seed;
+            }
+        }
+        if (bestCount < opaqueCount * 0.68f) return 0;
+
+        int sr = (bestSeed >>> 16) & 0xFF;
+        int sg = (bestSeed >>> 8) & 0xFF;
+        int sb = bestSeed & 0xFF;
+        long sumR = 0, sumG = 0, sumB = 0;
+        int matchCount = 0;
+        for (int i = 0; i < opaqueCount; i++) {
+            int p = samples[i];
+            int r = (p >>> 16) & 0xFF;
+            int g = (p >>> 8) & 0xFF;
+            int b = p & 0xFF;
+            int dr = r - sr, dg = g - sg, db = b - sb;
+            if (dr * dr + dg * dg + db * db <= 32 * 32) {
+                sumR += r;
+                sumG += g;
+                sumB += b;
+                matchCount++;
+            }
+        }
+        if (matchCount <= 0) return 0;
+        int ar = clampByte((int) Math.round(sumR / (double) matchCount));
+        int ag = clampByte((int) Math.round(sumG / (double) matchCount));
+        int ab = clampByte((int) Math.round(sumB / (double) matchCount));
+        return 0xFF000000 | (ar << 16) | (ag << 8) | ab;
+    }
+
+    /**
+     * Gentle 3-stop vertical gradient {top, mid(=exact edgeColor), bottom} for seamless icon-plate
+     * extension so the icon's outer background melts invisibly into the full 16:9 card.
+     */
+    static int[] seamlessGradientColors(int edgeColor) {
+        float[] hsl = new float[3];
+        rgbToHsl(edgeColor, hsl);
+        int mid = 0xFF000000 | (edgeColor & 0x00FFFFFF);
+        if (hsl[2] >= 0.90f) {
+            // Near-white / white plate (e.g. 小爱同学): crisp white top/mid + whisper-soft cool pearl bottom
+            int top = hslToArgb(hsl[0], hsl[1] * 0.5f, clamp01(hsl[2] + 0.01f));
+            int bottom = hslToArgb(210f, 0.14f, Math.max(0.88f, hsl[2] - 0.055f));
+            return new int[]{top, mid, bottom};
+        }
+        int top = hslToArgb(hsl[0], hsl[1], clamp01(hsl[2] + 0.035f));
+        int bottom = hslToArgb(hsl[0], hsl[1], clamp01(hsl[2] - 0.05f));
+        return new int[]{top, mid, bottom};
+    }
+
     /** Exact WCAG 2.1 linearized relative luminance in [0, 1]. */
     static float wcagLuminance(int argb) {
         float r = linearize(((argb >>> 16) & 0xFF) / 255f);

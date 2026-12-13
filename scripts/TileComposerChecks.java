@@ -117,6 +117,59 @@ public final class TileComposerChecks {
                         && TilePalette.contrastRatio(darkBlueGrad[0], darkInkChoice) >= 4.5f
                         && TilePalette.contrastRatio(brightYellowGrad[1], yellowInkChoice) >= 4.5f);
 
+        // 9b. Seamless edge backdrop detection: white-boxed icon (小爱同学 pattern) extends crisp white card + dark ink
+        int[] xiaoaiIcon = solid(48, 0x00000000);
+        for (int y = 4; y < 44; y++) {
+            for (int x = 4; x < 44; x++) {
+                xiaoaiIcon[y * 48 + x] = 0xFFFFFFFF;
+            }
+        }
+        for (int y = 14; y < 34; y++) {
+            for (int x = 14; x < 34; x++) {
+                xiaoaiIcon[y * 48 + x] = 0xFF00BCD4; // vivid cyan center emblem
+            }
+        }
+        int xiaoaiEdge = TilePalette.extractEdgeBackdropColor(xiaoaiIcon, 48, 48);
+        int[] xiaoaiGrad = TilePalette.seamlessGradientColors(xiaoaiEdge);
+        check("white_boxed_icon_extends_seamless_white_backdrop_with_dark_ink",
+                closeColor(xiaoaiEdge, 0xFFFFFFFF, 2)
+                        && closeColor(xiaoaiGrad[1], 0xFFFFFFFF, 2)
+                        && TilePalette.selectTextColor(xiaoaiGrad[0], xiaoaiGrad[2]) == TilePalette.DARK_INK);
+
+        // 9c. Solid colored rounded-square plate (电视管家 green) extends matching green backdrop
+        int[] greenPlate = solid(48, 0x00000000);
+        for (int y = 3; y < 45; y++) {
+            for (int x = 3; x < 45; x++) {
+                boolean corner = (x < 7 || x > 40) && (y < 7 || y > 40);
+                if (!corner) greenPlate[y * 48 + x] = 0xFF22B854;
+            }
+        }
+        for (int y = 16; y < 32; y++) {
+            for (int x = 16; x < 32; x++) {
+                greenPlate[y * 48 + x] = 0xFFFFFFFF;
+            }
+        }
+        int greenEdge = TilePalette.extractEdgeBackdropColor(greenPlate, 48, 48);
+        check("colored_rounded_square_plate_extends_matching_color", closeColor(greenEdge, 0xFF22B854, 3));
+
+        // 9d. Free-floating transparent glyph (non-square) and noisy multi-color border fall back to 0
+        int[] floatingCircle = solid(48, 0x00000000);
+        for (int y = 0; y < 48; y++) {
+            for (int x = 0; x < 48; x++) {
+                int dx = x - 24, dy = y - 24;
+                if (dx * dx + dy * dy <= 16 * 16) floatingCircle[y * 48 + x] = 0xFF5E5CE6;
+            }
+        }
+        int[] noisyBorder = new int[48 * 48];
+        for (int y = 0; y < 48; y++) {
+            for (int x = 0; x < 48; x++) {
+                noisyBorder[y * 48 + x] = ((x + y) % 3 == 0) ? 0xFFFF0000 : (((x + y) % 3 == 1) ? 0xFF00FF00 : 0xFF0000FF);
+            }
+        }
+        check("floating_and_noisy_icons_return_zero_edge_backdrop",
+                TilePalette.extractEdgeBackdropColor(floatingCircle, 48, 48) == 0
+                        && TilePalette.extractEdgeBackdropColor(noisyBorder, 48, 48) == 0);
+
         // 10. auto_compose_tiles persisted setting synced to BackupStore allowlist
         check("auto_compose_tiles_is_in_backup_allowlist_as_boolean",
                 SettingsCatalog.allowed("home", "auto_compose_tiles")
