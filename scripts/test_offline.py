@@ -11,6 +11,7 @@ SUITES = [
     'test_home_setup.py',
     'test_home_auto.py',
     'test_home_guide.py',
+    'test_home_brand_strategy.py',
     'test_feedback.py',
     'test_feedback_transport.py',
     'test_motion.py',

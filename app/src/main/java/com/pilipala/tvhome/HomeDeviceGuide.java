@@ -24,6 +24,15 @@ final class HomeDeviceGuide {
         if (one(m,b,"skyworth","coocaa")) return "创维 / 酷开";
         if (one(m,b,"huawei","honor")) return "华为 / 荣耀";
         if (one(m,b,"sony")) return "索尼";
+        if (one(m,b,"changhong","chiq")) return "长虹 / CHiQ";
+        if (one(m,b,"konka")) return "康佳";
+        if (one(m,b,"haier","casarte")) return "海尔 / 卡萨帝";
+        if (one(m,b,"dangbei")) return "当贝";
+        if (one(m,b,"xgimi")) return "极米";
+        if (one(m,b,"jmgo")) return "坚果";
+        if (one(m,b,"nvidia")) return "NVIDIA";
+        if (one(m,b,"philips")) return "飞利浦";
+        if (one(m,b,"letv","leeco")) return "乐视";
         return "其他品牌";
     }
 
@@ -55,6 +64,43 @@ final class HomeDeviceGuide {
         return new HomeDeviceGuide(family,
                 "设置 → 系统／设备偏好设置 → 关于 → Build／内部版本号，连续确认至开发者提示，再返回开发者选项查看调试开关。若仅提供无线调试配对码，安装助手 1.0.1 暂不支持配对；请改用手动辅助功能（Home 兼容），或用电脑官方 Android Platform Tools（adb pair / adb connect）按完整说明操作。",
                 "https://developer.android.com/tools/adb", "Android 通用入口 · 以本机实际能力为准");
+    }
+
+    static String quickTip(String manufacturer, String brand,
+                           boolean secureAuthorized, boolean hasPicker, boolean hasAccessibility) {
+        String fam = family(manufacturer, brand);
+        if ("小米 / Redmi".equals(fam)) {
+            if (secureAuthorized) {
+                return "本机已具备系统设置权限，点右侧主按钮即可直接重绑守护；若覆盖安装后系统仍未绑定，重启一次电视即可自动进入 Marco TV。";
+            }
+            return "设置 → 账号与安全 → 允许「ADB 调试」（若看不到该项，先在「关于 → 产品型号」连续按确认至开发者提示），开启后点右侧一键自动配置。";
+        }
+        if ("TCL / 雷鸟".equals(fam)) {
+            return "国内固件：设置 → 系统 → 本机信息，依次按 上、下、左、右 打开 ADB 开关；海外 Google TV 可直接点右侧设原生默认桌面。";
+        }
+        if ("创维 / 酷开".equals(fam)) {
+            return "部分酷开固件：设置 → 关于本机 → 更多信息，依次按 上上下下左右左右 查看通用设置中 ADB 开关；开启后点右侧一键配置。";
+        }
+        if ("海信 / Vidda".equals(fam)) {
+            return "海外 Google TV 可直接点右侧选默认桌面；国内聚好看系统请在原厂设置开启 USB/网络调试后一键配置，或用无障碍守护。";
+        }
+        if ("华为 / 荣耀".equals(fam)) {
+            return hasAccessibility
+                    ? "优先点右侧进入系统无障碍开启 Marco TV 桌面守护；若系统开放开发者调试，也可开启后一键配置。"
+                    : "在系统设置查找实际提供的辅助功能或开发者调试入口；未开放时可扫码查看详细向导。";
+        }
+        if ("索尼".equals(fam) || "NVIDIA".equals(fam) || "飞利浦".equals(fam)) {
+            return hasPicker
+                    ? "系统支持原生默认桌面选择：直接点右侧主按钮，在系统弹窗中选择 Marco TV 并点「始终」即可。"
+                    : "可在「设备偏好设置 → 关于 → 内部版本号」连按 7 次开启开发者选项，或直接使用无障碍桌面守护。";
+        }
+        if (hasPicker) {
+            return "系统已开放默认桌面选择入口，点右侧主按钮即可设为默认桌面（无需开启 ADB）。";
+        }
+        if (hasAccessibility) {
+            return "系统已开放无障碍入口，点右侧主按钮开启 Marco TV 守护开关即可（无需开启 ADB）。";
+        }
+        return "设置 → 关于 → 内部版本号 连按确认开启开发者选项并打开网络调试（5555），或点右侧用电脑/手机查看向导。";
     }
 
     static String explanation(Issue issue) {

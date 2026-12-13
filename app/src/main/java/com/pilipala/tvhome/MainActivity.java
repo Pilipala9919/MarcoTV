@@ -883,6 +883,10 @@ public final class MainActivity extends Activity {
     void showDialog(TvDialog dialog) {
         dialogs.show(dialog);
     }
+
+    DefaultHomePanel.DashboardSurface createDefaultHomeDashboard(DefaultHomePanel panel) {
+        return new DefaultHomeSetupView(this, panel);
+    }
     boolean isPage(String id){
         return dialogs.isPage(id);
     }

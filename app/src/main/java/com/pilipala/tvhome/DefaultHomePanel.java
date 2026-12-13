@@ -7,8 +7,15 @@ import android.content.pm.*;
 import android.os.Build;
 import android.provider.Settings;
 
-/** One entry for capability-based setup; system pickers and accessibility remain available without ADB. */
+/** Brand-aware default-home & boot-autostart coordinator with fullscreen inline dashboard. */
 final class DefaultHomePanel {
+    interface DashboardSurface {
+        android.view.View asView();
+        void refresh();
+        void setInlineRunning(boolean running, String progressMessage);
+        void setInlineFeedback(HomeBrandStrategy.StepStatus status, String message, boolean focusDebugTool);
+    }
+
     final MainActivity host;
     boolean pending;
     boolean pickerPending;
@@ -19,9 +26,28 @@ final class DefaultHomePanel {
     private boolean compatResetOffered;
     private int pendingEpoch;
     private LocalHomeAuthorizer authorizer;
+    private DashboardSurface activeDashboard;
     private final HomeDeviceGuide.ReturnGate guideReturn = new HomeDeviceGuide.ReturnGate();
     DefaultHomePanel(MainActivity h){
         host=h;
+    }
+
+    HomeBrandStrategy.Plan buildBrandPlan(){
+        HomeSetupPolicy.DesktopState state=SystemIntegration.desktopState(host);
+        HomeSetupPolicy.GuardMode mode=SystemIntegration.guardMode(host);
+        boolean bridgeConnected=TaskBridgeClient.connected();
+        boolean bridgeVolumeReady=TaskBridgeClient.volumeAssistActive()
+                ||(TaskBridgeClient.volumeAudioReady()&&TaskBridgeClient.volumeInputDeviceCount()>0);
+        SharedPreferences p=HomeSetup.prefs(host);
+        return HomeBrandStrategy.evaluate(
+                Build.MANUFACTURER, Build.BRAND, Build.MODEL, Build.VERSION.RELEASE, Build.VERSION.SDK_INT,
+                BuildEdition.RESTRICTED, HomeSetup.paused(host), HomeSetup.hasPicker(host),
+                HomeSetup.hasAccessibilityEntry(host), SystemIntegration.homeIsOurs(host),
+                SystemIntegration.currentHome(host), SystemIntegration.authorized(host),
+                p.getBoolean("home_compat", false), HomeSetup.serviceEnabled(host),
+                HomeKeyService.connected, mode, p.getBoolean("boot_home", false),
+                p.contains("setup_home_seen"), p.contains("setup_boot_confirmed"),
+                bridgeConnected, bridgeVolumeReady, state.keyFilterStillActiveUnexpectedly);
     }
     private String defaultHomeMessage(){
         HomeSetupPolicy.Route route=HomeSetup.route(host);
@@ -120,6 +146,34 @@ final class DefaultHomePanel {
         return withRelease;
     }
     void show(){
+        DashboardSurface dashboard=host.createDefaultHomeDashboard(this);
+        if(dashboard!=null){
+            activeDashboard=dashboard;
+            TvDialog dialog=new TvDialog.Builder(host)
+                    .setPageId("default_home")
+                    .fullscreen()
+                    .setTitle("桌面启用与开机自启")
+                    .setView(dashboard.asView())
+                    .create();
+            final Runnable refresh=()->{
+                if(activeDashboard==dashboard)dashboard.refresh();
+            };
+            final Runnable listener=()->{
+                if(dialog.isShowing())refresh.run();
+            };
+            dialog.onReturn(refresh);
+            TaskBridgeClient.addStateListener(listener);
+            dialog.onLeave(()->{
+                TaskBridgeClient.removeStateListener(listener);
+                guideReturn.cancel();
+                if(activeDashboard==dashboard){
+                    activeDashboard=null;
+                    cancelInlineOperation();
+                }
+            });
+            host.showDialog(dialog);
+            return;
+        }
         TvDialog dialog=new TvDialog.Builder(host).setPageId("default_home").setTitle("桌面启用与遥控器兼容")
                 .setMessage(defaultHomeMessage())
                 .setItems(defaultHomeItems(),(d,w)->{
@@ -142,6 +196,214 @@ final class DefaultHomePanel {
         TaskBridgeClient.addStateListener(listener);
         dialog.onLeave(()->TaskBridgeClient.removeStateListener(listener));
         host.showDialog(dialog);
+    }
+
+    void cancelInlineOperation(){
+        if(authorizer!=null){
+            authorizer.cancel();
+            authorizer=null;
+        }
+        if(activeDashboard!=null){
+            activeDashboard.setInlineRunning(false,"");
+            activeDashboard.refresh();
+        }
+    }
+
+    void executeHeroInline(){
+        HomeBrandStrategy.Plan plan=buildBrandPlan();
+        switch(plan.heroAction){
+            case RELEASE_STUCK_FILTER:
+                SystemIntegration.releaseStuckKeyFilterService(host);
+                if(activeDashboard!=null)activeDashboard.setInlineFeedback(
+                        HomeBrandStrategy.StepStatus.DONE,"已释放 Marco 自身辅助服务的按键过滤位。",false);
+                break;
+            case RESUME_SETUP:
+                HomeSetup.begin(host);
+                if(SystemIntegration.homeIsOurs(host)){
+                    HomeSetup.acceptNative(host);
+                    if(activeDashboard!=null)activeDashboard.setInlineFeedback(
+                            HomeBrandStrategy.StepStatus.DONE,"已恢复系统默认桌面守护。",false);
+                }else if(SystemIntegration.authorized(host)){
+                    runAutomaticInline(true);
+                }else if(!BuildEdition.RESTRICTED&&HomeSetup.hasPicker(host)&&plan.approach!=HomeBrandStrategy.Approach.GUARD_FIRST){
+                    request();
+                }else if(HomeSetup.hasAccessibilityEntry(host)){
+                    openAccessibilitySettings();
+                }else{
+                    runAutomaticInline(false);
+                }
+                break;
+            case TEST_HOME_NOW:
+                HomeSetup.armHomeTest(host);
+                host.exitMenus();
+                host.toast("请打开任意应用，再按一次实体 Home 键；90 秒内返回 Marco TV 即完成验证。");
+                break;
+            case REBIND_GUARD_LOCAL:
+                runAutomaticInline(true);
+                break;
+            case ENABLE_NATIVE_PICKER:
+                SystemIntegration.setDesktopChoice(host,HomeSetupPolicy.DesktopChoice.NATIVE_HOME);
+                request();
+                break;
+            case OPEN_ACCESSIBILITY:
+                SystemIntegration.setGuardModePreservingChoice(host,HomeSetupPolicy.GuardMode.WINDOW_PULLBACK);
+                openAccessibilitySettings();
+                break;
+            default:
+                runAutomaticInline(false);
+                break;
+        }
+    }
+
+    void selectModeInline(int modeIndex){
+        if(modeIndex==0){
+            if(BuildEdition.RESTRICTED){
+                if(activeDashboard!=null)activeDashboard.setInlineFeedback(
+                        HomeBrandStrategy.StepStatus.WARNING,"受限兼容版不含系统默认桌面声明，请使用「窗口回拉」或「快速 Home」。",false);
+                return;
+            }
+            SystemIntegration.setDesktopChoice(host,HomeSetupPolicy.DesktopChoice.NATIVE_HOME);
+            if(SystemIntegration.homeIsOurs(host)){
+                if(HomeSetup.paused(host)||!HomeSetup.prefs(host).getBoolean("setup_requested",false))HomeSetup.begin(host);
+                HomeSetup.acceptNative(host);
+                if(activeDashboard!=null)activeDashboard.setInlineFeedback(
+                        HomeBrandStrategy.StepStatus.DONE,"系统默认桌面已生效。",false);
+            }else if(HomeSetup.hasPicker(host)){
+                request();
+            }else{
+                runAutomaticInline(false);
+            }
+            return;
+        }
+        if(modeIndex==1){
+            SystemIntegration.setGuardMode(host,HomeSetupPolicy.GuardMode.WINDOW_PULLBACK);
+            if(HomeSetup.prefs(host).getBoolean("home_compat",false)&&HomeSetup.serviceEnabled(host)&&HomeKeyService.connected&&!HomeSetup.paused(host)){
+                if(activeDashboard!=null)activeDashboard.setInlineFeedback(
+                        HomeBrandStrategy.StepStatus.DONE,"已切换为「窗口回拉（兼容模式）」，音量和方向键交由系统处理。",false);
+            }else if(SystemIntegration.authorized(host)){
+                runAutomaticInline(true);
+            }else if(HomeSetup.hasAccessibilityEntry(host)){
+                openAccessibilitySettings();
+            }else{
+                runAutomaticInline(false);
+            }
+            return;
+        }
+        if(modeIndex==2){
+            SystemIntegration.setGuardMode(host,HomeSetupPolicy.GuardMode.KEY_FILTER);
+            TaskBridgeClient.retryVolumeAssist(host);
+            if(HomeSetup.prefs(host).getBoolean("home_compat",false)&&HomeSetup.serviceEnabled(host)&&HomeKeyService.connected&&!HomeSetup.paused(host)){
+                boolean bridgeVol=TaskBridgeClient.volumeAssistActive()
+                        ||(TaskBridgeClient.volumeAudioReady()&&TaskBridgeClient.volumeInputDeviceCount()>0);
+                if(activeDashboard!=null)activeDashboard.setInlineFeedback(
+                        HomeBrandStrategy.StepStatus.DONE,
+                        bridgeVol?"已切换为「快速 Home ＋ 任务桥」，直接拦截实体 Home 并支持音量长按辅助。"
+                                :"已切换为「快速 Home（无桥）」：调音量请先点一下松手后再长按，或随时切回「窗口回拉」。",
+                        false);
+            }else if(SystemIntegration.authorized(host)){
+                runAutomaticInline(true);
+            }else if(HomeSetup.hasAccessibilityEntry(host)){
+                openAccessibilitySettings();
+            }else{
+                runAutomaticInline(false);
+            }
+            return;
+        }
+        if(modeIndex==3){
+            SystemIntegration.setGuardMode(host,HomeSetupPolicy.GuardMode.NATIVE_KEYS_ONLY);
+            if(activeDashboard!=null)activeDashboard.setInlineFeedback(
+                    HomeBrandStrategy.StepStatus.DONE,"已切换为「原厂按键」，不自动回拉并保留全部原厂按键手感。",false);
+        }
+    }
+
+    void openBrandSettingsFromDashboard(){
+        openGuideSettings();
+    }
+
+    void verifyOrConfirmBootFromDashboard(){
+        HomeBrandStrategy.Plan plan=buildBrandPlan();
+        if(!plan.ready){
+            verification();
+            return;
+        }
+        boolean autoBoot=HomeSetup.canIdentifyBootAutomatically(host)||HomeSetup.hasCurrentRoundBootArrival(host);
+        if(autoBoot){
+            HomeSetup.confirmBoot(host);
+            if(HomeSetup.prefs(host).contains("setup_boot_confirmed")){
+                if(activeDashboard!=null)activeDashboard.setInlineFeedback(
+                        HomeBrandStrategy.StepStatus.DONE,"✓ 已确认开机自动进入 Marco TV！",false);
+            }else{
+                if(activeDashboard!=null)activeDashboard.setInlineFeedback(
+                        HomeBrandStrategy.StepStatus.ACTION,"尚未检测到新一次重启返回；方便时重启电视后再点此确认，或先点上方按钮测 Home 键。",false);
+            }
+        }else if(HomeSetup.recordManualBootObservation(host)){
+            if(activeDashboard!=null)activeDashboard.setInlineFeedback(
+                    HomeBrandStrategy.StepStatus.DONE,"已记录人工重启观察（系统缺少启动计数标识）。",false);
+        }else{
+            verification();
+        }
+    }
+
+    void runAutomaticInline(boolean localGuardOnly){
+        final DashboardSurface dash=activeDashboard;
+        if(dash==null){
+            runAutomatic(false);
+            return;
+        }
+        if(authorizer!=null){
+            authorizer.cancel();
+            authorizer=null;
+        }
+        dash.setInlineRunning(true,localGuardOnly?"正在使用系统权限重绑桌面守护…":"正在连接电视本机 5555 调试…");
+        authorizer=new LocalHomeAuthorizer(host);
+        final LocalHomeAuthorizer active=authorizer;
+        LocalHomeAuthorizer.ProgressListener prog=(step,total,msg)->{
+            if(authorizer!=active||activeDashboard!=dash||!host.foreground)return;
+            dash.setInlineRunning(true,"步骤 "+step+"/"+total+"："+msg);
+        };
+        LocalHomeAuthorizer.Result cb=result->{
+            if(authorizer!=active||!host.foreground)return;
+            authorizer=null;
+            if(activeDashboard!=dash)return;
+            HomeSetupPolicy.Route route=HomeSetup.route(host);
+            boolean readyNow=route==HomeSetupPolicy.Route.NATIVE_READY||route==HomeSetupPolicy.Route.COMPAT_READY;
+            if(active.issue()==HomeDeviceGuide.Issue.NONE)AotCompiler.triggerAsync(host);
+            if(readyNow){
+                dash.setInlineFeedback(HomeBrandStrategy.StepStatus.DONE,
+                        route==HomeSetupPolicy.Route.NATIVE_READY
+                                ?"✓ 原生默认桌面与开机自启已生效！现在可按上方按钮测试实体 Home 键。"
+                                :"✓ 桌面守护已连接运行，开机自启已开启！现在可按上方按钮测试实体 Home 键。",
+                        false);
+            }else if(HomeSetup.serviceEnabled(host)&&!HomeKeyService.connected){
+                dash.setInlineFeedback(HomeBrandStrategy.StepStatus.WARNING,
+                        "权限与守护配置已写回，但当前系统仍保留旧的未绑定服务；请重启一次电视即可自动绑定并开机进入 Marco TV。",
+                        false);
+            }else if(active.issue()==HomeDeviceGuide.Issue.CONNECTION){
+                dash.setInlineFeedback(HomeBrandStrategy.StepStatus.WARNING,
+                        "尚未连上本机 5555 调试：请按左侧品牌提示开启「ADB 调试」，或直接点下方「打开调试 / 系统设置」（返回后自动继续）。",
+                        true);
+            }else if(active.issue()==HomeDeviceGuide.Issue.AUTHORIZATION){
+                dash.setInlineFeedback(HomeBrandStrategy.StepStatus.WARNING,
+                        "本机调试尚未授权：请在电视系统弹窗中选择「允许」后再次点击上方按钮。",
+                        false);
+            }else if(active.issue()==HomeDeviceGuide.Issue.TIMEOUT){
+                dash.setInlineFeedback(HomeBrandStrategy.StepStatus.WARNING,
+                        "等待授权超时：准备好调试开关后可再次点上方按钮继续。",
+                        false);
+            }else{
+                dash.setInlineFeedback(HomeBrandStrategy.StepStatus.WARNING,
+                        "配置尚未全部生效："+firstLine(result),
+                        false);
+            }
+        };
+        if(localGuardOnly)active.rebindGuardLocal(prog,cb);
+        else active.start(prog,cb);
+    }
+
+    private static String firstLine(String text){
+        if(text==null)return "";
+        int nl=text.indexOf('\n');
+        return nl>0?text.substring(0,nl):text;
     }
     private void chooseNativeHome(){
         if(BuildEdition.RESTRICTED){
@@ -376,7 +638,10 @@ final class DefaultHomePanel {
         }
         if(guideReturn.take(host.menuEpoch,host.foreground)){
             host.handler.post(()->{
-                if(host.foreground&&host.menuEpoch==pendingEpoch&&host.isPage("home_device_guide"))runAutomatic(false);
+                if(host.foreground&&host.menuEpoch==pendingEpoch){
+                    if(host.isPage("default_home")&&activeDashboard!=null)runAutomaticInline(false);
+                    else if(host.isPage("home_device_guide"))runAutomatic(false);
+                }
             });
             return;
         }
@@ -394,7 +659,32 @@ final class DefaultHomePanel {
             host.handler.post(()->{
                 if(host.foreground&&host.menuEpoch==pendingEpoch){
                     if(wasHelp)help();
-                    else if(wasPicker){
+                    else if(activeDashboard!=null&&host.isPage("default_home")){
+                        if(wasPicker){
+                            if(SystemIntegration.homeIsOurs(host)){
+                                activeDashboard.setInlineFeedback(HomeBrandStrategy.StepStatus.DONE,
+                                        "✓ 系统默认桌面已切换为 Marco TV！现在可点上方按钮测试实体 Home 键。",false);
+                            }else{
+                                activeDashboard.setInlineFeedback(HomeBrandStrategy.StepStatus.WARNING,
+                                        wasCancelled?"你取消了系统默认桌面选择，可重新选择或直接点上方按钮启用桌面守护。"
+                                                :"系统未将默认桌面切为 Marco TV，请直接点上方按钮改用桌面守护。",false);
+                            }
+                        }else if(wasCompat){
+                            boolean enabled=HomeSetup.serviceEnabled(host);
+                            if(enabled&&HomeKeyService.connected){
+                                activeDashboard.setInlineFeedback(HomeBrandStrategy.StepStatus.DONE,
+                                        "✓ 桌面守护已连接生效！现在可点上方按钮测试实体 Home 键。",false);
+                            }else if(enabled){
+                                activeDashboard.setInlineFeedback(HomeBrandStrategy.StepStatus.WARNING,
+                                        "系统已允许无障碍服务但尚未绑定连接，可在无障碍中重新开关一次，或重启电视生效。",false);
+                            }else{
+                                activeDashboard.setInlineFeedback(HomeBrandStrategy.StepStatus.WARNING,
+                                        "尚未在系统无障碍中开启 Marco TV 服务。",false);
+                            }
+                        }else{
+                            activeDashboard.refresh();
+                        }
+                    }else if(wasPicker){
                         if(SystemIntegration.homeIsOurs(host)){
                             if(HomeSetup.paused(host))show();
                             else verification();

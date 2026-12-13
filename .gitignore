@@ -136,3 +136,5 @@ CLAUDE.md
 !scripts/test_key_sound.py
 !scripts/NotificationReviveChecks.java
 !scripts/test_notification_revive.py
+!scripts/HomeBrandStrategyChecks.java
+!scripts/test_home_brand_strategy.py

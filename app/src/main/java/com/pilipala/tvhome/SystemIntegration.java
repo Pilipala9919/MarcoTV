@@ -1154,6 +1154,22 @@ final class SystemIntegration {
             return false;
         }
     }
+    /**
+     * Toggles ONLY Marco TV's own HomeKeyService component disabled -> enabled with DONT_KILL_APP
+     * so AccessibilityManagerService's PackageMonitor purges stale DEAD ServiceConnections on Android 9+.
+     */
+    static boolean toggleOwnHomeServiceComponent(Context context) {
+        try {
+            PackageManager pm = context.getPackageManager();
+            ComponentName cn = new ComponentName(context, "com.pilipala.tvhome.HomeKeyService");
+            pm.setComponentEnabledSetting(cn, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
+            pm.setComponentEnabledSetting(cn, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
+            return true;
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
     static boolean restoreCompatOnUserConfirm(Context context) {
         HomeSetup.clearCompatReset(context);
         if (!authorized(context) || !HomeSetup.unlocked(context)) return false;
@@ -1164,6 +1180,11 @@ final class SystemIntegration {
                 .putBoolean("setup_paused", false).remove("setup_pause_reason")
                 .remove("setup_accessibility_pending").remove("standby_wake_return").commit();
         try {
+            boolean wasEnabledDead = HomeSetup.serviceEnabled(context) && !HomeKeyService.connected;
+            if (wasEnabledDead) {
+                removeOwnHomeService(context);
+                toggleOwnHomeServiceComponent(context);
+            }
             Set<String> wanted = services(Settings.Secure.getString(context.getContentResolver(),
                     Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES));
             for (String service : new ArrayList<>(wanted)) if (own(service)) wanted.remove(service);

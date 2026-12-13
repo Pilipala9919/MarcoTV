@@ -13,6 +13,7 @@ import java.util.concurrent.*;
 /** Explicit local-only setup. No arbitrary commands, boot ADB reconnect or OEM guesses. */
 final class LocalHomeAuthorizer {
     interface Result { void complete(String text); }
+    interface ProgressListener { void onProgress(int step, int total, String message); }
     interface Sleeper { void sleep(long millis) throws InterruptedException; }
     static volatile Sleeper testSleeper;
     private final Context context;
@@ -53,8 +54,15 @@ final class LocalHomeAuthorizer {
         this.oemAllowlist = oemAllowlist == null ? OemLauncherExperimentPolicy.VERIFIED_ALLOWLIST : oemAllowlist;
     }
 
-    void start(Result callback) { start(false, callback); }
-    void restore(Result callback) { start(true, callback); }
+    void start(Result callback) { start(false, false, null, callback); }
+    void start(ProgressListener progress, Result callback) { start(false, false, progress, callback); }
+    void rebindGuardLocal(ProgressListener progress, Result callback) { start(false, true, progress, callback); }
+    void restore(Result callback) { start(true, false, null, callback); }
+
+    private void notifyProgress(ProgressListener listener, int step, int total, String message) {
+        if (listener == null || cancelled) return;
+        main.post(() -> { if (!cancelled) listener.onProgress(step, total, message); });
+    }
 
     /** Standard-only experimental flow, never invoked by start() or automatic fallback. */
     void disableOemExperiment(Result callback) { runOemExperiment(false, callback); }
@@ -263,22 +271,25 @@ final class LocalHomeAuthorizer {
         catch (Exception e) { task.cancel(false); throw e; }
     }
 
-    private void start(boolean restore, Result callback) {
+    private void start(boolean restore, boolean forceLocalGuardOnly, ProgressListener progress, Result callback) {
         deadline = SystemClock.elapsedRealtime() + 90000;
         main.postDelayed(timeout, 90000);
         worker.execute(() -> {
             String result;
             try {
                 check();
-                // Existing authorization can configure the restricted edition without ADB.
+                // Existing authorization can configure the restricted edition or local guard repair without ADB.
                 boolean unavailableRecordedTarget = restore && onMain(this::hasUnavailableRecordedTarget);
                 if (unavailableRecordedTarget) {
                     result = onMain(this::unavailableRecordedTargetResult);
                 } else {
                     boolean localOnly = onMain(() -> restore ? canRestoreLocally()
-                            : BuildEdition.RESTRICTED && SystemIntegration.authorized(context));
-                    if (localOnly) result = restore ? onMain(this::restoreLocalResult) : "使用已有系统设置权限。\n" + finishSetup();
-                    else {
+                            : (BuildEdition.RESTRICTED || forceLocalGuardOnly) && SystemIntegration.authorized(context));
+                    if (localOnly) {
+                        if (!restore) notifyProgress(progress, 1, 3, "已具备系统设置权限，免调试直接配置桌面守护…");
+                        result = restore ? onMain(this::restoreLocalResult) : "使用已有系统设置权限。\n" + finishSetup(progress);
+                    } else {
+                        notifyProgress(progress, 1, 4, "正在连接电视本机调试（127.0.0.1:5555）…");
                         File folder = new File(context.getNoBackupFilesDir(), "home-setup");
                         if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("Cannot save local key");
                         LocalAdbWire wire = new LocalAdbWire();
@@ -287,7 +298,10 @@ final class LocalHomeAuthorizer {
                         java.security.KeyPair key = LocalAdbWire.key(folder);
                         check();
                         issue = HomeDeviceGuide.Issue.CONNECTION;
-                        wire.connect("127.0.0.1", 5555, key, status -> issue = HomeDeviceGuide.Issue.AUTHORIZATION);
+                        wire.connect("127.0.0.1", 5555, key, status -> {
+                            issue = HomeDeviceGuide.Issue.AUTHORIZATION;
+                            notifyProgress(progress, 1, 4, "请在电视系统弹窗中选择「允许」本机调试授权…");
+                        });
                         issue = HomeDeviceGuide.Issue.SYSTEM;
                         check();
                         HomeShellSetup commands = new HomeShellSetup(command -> {
@@ -301,12 +315,16 @@ final class LocalHomeAuthorizer {
                         Diagnostics.event("HOME_AUTO_ADB_AUTHENTICATED");
                         if (restore) result = restore(commands);
                         else {
+                            notifyProgress(progress, 2, 4, "本机调试已授权，正在授予系统设置权限…");
                             onMain(() -> { HomeSetupSnapshot.capture(context); HomeSetup.begin(context); return null; });
                             commands.grantSettings();
                             // An explicit repair re-applies HOME even if a stale OEM preference
                             // table still lists us. A read-only status query never comes here.
-                            if (!BuildEdition.RESTRICTED) commands.selectHome(HomeSetup.OWN);
-                            result = "本机调试连接已授权。\n" + finishSetup();
+                            if (!BuildEdition.RESTRICTED) {
+                                notifyProgress(progress, 3, 4, "正在尝试设置默认桌面（兼容 Android 10+ Role）…");
+                                commands.selectHome(HomeSetup.OWN);
+                            }
+                            result = "本机调试连接已授权。\n" + finishSetup(progress);
                         }
                     }
                 }
@@ -321,7 +339,7 @@ final class LocalHomeAuthorizer {
                 // A previously granted settings permission survives ADB being switched off.
                 // Only an explicit, still-live setup may use it; timeout/cancel never does.
                 if (!restore && !cancelled && !expired) try {
-                    String fallback = onMain(() -> SystemIntegration.authorized(context)) ? finishSetup() : null;
+                    String fallback = onMain(() -> SystemIntegration.authorized(context)) ? finishSetup(progress) : null;
                     if (fallback != null) {
                         issue = HomeDeviceGuide.Issue.NONE;
                         Diagnostics.event("HOME_AUTO_EXISTING_PERMISSION_FALLBACK");
@@ -340,7 +358,7 @@ final class LocalHomeAuthorizer {
     }
 
     /** Worker orchestration; each settings mutation is serialized on the main thread. */
-    private String finishSetup() throws Exception {
+    private String finishSetup(ProgressListener progress) throws Exception {
         String ready = onMain(() -> {
             HomeSetupSnapshot.capture(context);
             if (!HomeSetup.prefs(context).getBoolean("setup_requested", false) || HomeSetup.paused(context))
@@ -355,6 +373,7 @@ final class LocalHomeAuthorizer {
             return null;
         });
         if (ready != null) return ready;
+        notifyProgress(progress, 3, 4, "正在启用桌面守护并检查服务绑定…");
         boolean rebind = onMain(() -> {
             // When falling back to compatibility after a native HOME attempt failed (or from prior NATIVE_KEYS_ONLY),
             // switch runtime guard mode to WINDOW_PULLBACK while preserving user's NATIVE_HOME preference.
@@ -369,15 +388,19 @@ final class LocalHomeAuthorizer {
             // Only this explicit setup may toggle our own service; other entries stay.
             if (HomeSetup.serviceEnabled(context) && !HomeKeyService.connected) {
                 Diagnostics.event("HOME_AUTO_SERVICE_REBIND_REQUESTED");
-                return SystemIntegration.removeOwnHomeService(context);
+                boolean removed = SystemIntegration.removeOwnHomeService(context);
+                SystemIntegration.toggleOwnHomeServiceComponent(context);
+                return removed;
             }
             return false;
         });
         if (rebind) {
-            // Let AccessibilityManager observe the removal before adding our entry back.
+            notifyProgress(progress, 3, 4, "正在清理失效绑定并重新拉起守护服务…");
+            // Let AccessibilityManager observe the removal & component refresh before adding our entry back.
             sleepMs(700);
             check();
         }
+        notifyProgress(progress, 4, 4, "正在写回守护服务并等待系统连接回调…");
         onMain(() -> {
             SystemIntegration.recover(context);
             HomeSetup.finishCompatibilityConsent(context);

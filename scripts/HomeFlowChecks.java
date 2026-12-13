@@ -4444,6 +4444,7 @@ class TvDialog {
         Builder(Activity a) { }
         Builder stackedButtons() { return this; }
         Builder centered() { return this; }
+        Builder fullscreen() { return this; }
         Builder setPageId(String s) { pageId = s; return this; }
         Builder setTitle(String s) { title = s; return this; }
         Builder setMessage(String s) { message = s; return this; }
@@ -4580,6 +4581,7 @@ class MainActivity extends Activity {
         closeMenus(false);
     }
     void showDialog(TvDialog d) { dialogs.show(d); }
+    DefaultHomePanel.DashboardSurface createDefaultHomeDashboard(DefaultHomePanel p) { return null; }
     boolean isPage(String id) { return dialogs.isPage(id); }
     void toast(String s) { toasts.add(s); }
     void exitMenus() { closeMenus(); }

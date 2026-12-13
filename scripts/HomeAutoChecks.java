@@ -343,6 +343,7 @@ class SystemIntegration {
     static void setGuardModePreservingChoice(Context c,HomeSetupPolicy.GuardMode m){guardModeVal=m;}
     static void recover(Context c){HomeSetup.service=HomeSetup.serviceAllowed;HomeKeyService.connected=HomeSetup.service&&connectionAllowed;}
     static boolean removeOwnHomeService(Context c){removed++;HomeSetup.service=false;return true;}
+    static boolean toggleOwnHomeServiceComponent(Context c){return true;}
     static void startRecovery(Context c){}
     static OemExperimentSnapshot readValidOemExperimentSnapshot(Context c,int userId){return null;}
     static boolean isOemExperimentRestoreVerified(Context c,OemExperimentSnapshot s){return false;}
