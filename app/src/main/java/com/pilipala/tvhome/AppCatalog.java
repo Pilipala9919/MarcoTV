@@ -65,8 +65,10 @@ final class AppCatalog {
             tile.artwork = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
             tile.artwork.setHasMipMap(true);
             Canvas canvas = new Canvas(tile.artwork);
+            canvas.drawColor(Color.BLACK);
             bannerArt.setBounds(0, 0, w, h);
             bannerArt.draw(canvas);
+            tile.artwork.setHasAlpha(false);
             tile.banner = true;
             ArtworkCache.put("pkg:" + tile.id + ":banner", tile.artwork);
             return tile;

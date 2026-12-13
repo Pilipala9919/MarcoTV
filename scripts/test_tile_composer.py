@@ -92,6 +92,7 @@ public class Bitmap {
     public boolean isRecycled() { return recycled; }
     public void setHasMipMap(boolean m) { mipMap = m; }
     public boolean hasMipMap() { return mipMap; }
+    public void setHasAlpha(boolean a) {}
     public boolean compress(CompressFormat fmt, int quality, OutputStream out) {
         try {
             out.write(("PNG:" + width + "x" + height).getBytes(StandardCharsets.UTF_8));
@@ -107,7 +108,11 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 public class BitmapFactory {
+    public static class Options { public boolean inMutable; }
     public static Bitmap decodeFile(String path) {
+        return decodeFile(path, null);
+    }
+    public static Bitmap decodeFile(String path, Options opts) {
         try {
             String raw = new String(Files.readAllBytes(new File(path).toPath()), StandardCharsets.UTF_8);
             if (!raw.startsWith("PNG:")) return null;

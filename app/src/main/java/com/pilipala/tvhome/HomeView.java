@@ -340,7 +340,34 @@ final class HomeView extends View {
     private final Paint surfacePaint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.DITHER_FLAG);
     private final Paint shadowPaint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG|Paint.DITHER_FLAG);
     private static final float SHADOW_PAD = 80f;
+    private static final float CONTACT_SHADOW_PAD = 28f;
     private static final float SHADOW_SCALE = 0.5f;
+    private static final Path STAR_ICON_PATH = buildStarIconPath();
+    private static final Path INPUTS_ICON_PATH = buildInputsIconPath();
+
+    private static Path buildStarIconPath() {
+        Path p = new Path();
+        for (int i = 0; i < 10; i++) {
+            double ang = -Math.PI / 2 + i * Math.PI / 5.0;
+            float r = (i % 2 == 0) ? 10.5f : 4.6f;
+            float px = (float) (Math.cos(ang) * r), py = (float) (Math.sin(ang) * r) + .6f;
+            if (i == 0) p.moveTo(px, py);
+            else p.lineTo(px, py);
+        }
+        p.close();
+        return p;
+    }
+
+    private static Path buildInputsIconPath() {
+        Path p = new Path();
+        p.moveTo(-4, -8);
+        p.lineTo(7, -8);
+        p.quadTo(10, -8, 10, -5);
+        p.lineTo(10, 5);
+        p.quadTo(10, 8, 7, 8);
+        p.lineTo(-4, 8);
+        return p;
+    }
     private static final float CARD_GAP = 30f;
     private static final float SHELF_START_X = 112f;
     private static final int MAX_SHADOW_CACHE = 12;
@@ -1252,11 +1279,8 @@ final class HomeView extends View {
         paint.setStrokeJoin(Paint.Join.ROUND);
         paint.setStrokeWidth(2.4f);
         paint.setColor(color);
-        iconPath.reset();
-        iconPath.moveTo(-3.2f,-5.6f);
-        iconPath.lineTo(2.6f,0f);
-        iconPath.lineTo(-3.2f,5.6f);
-        canvas.drawPath(iconPath,paint);
+        canvas.drawLine(-3.2f,-5.6f,2.6f,0f,paint);
+        canvas.drawLine(2.6f,0f,-3.2f,5.6f,paint);
         paint.setStyle(Paint.Style.FILL);
         canvas.restore();
     }
@@ -1492,33 +1516,17 @@ final class HomeView extends View {
             rect.set(1.5f,-9,9,-1.5f);
             canvas.drawRoundRect(rect,2.4f,2.4f,paint);
         }else if("order_favorites".equals(orderKey)){
-            // Crisp 5-point star
+            // Crisp 5-point star (immutable static Path avoids per-frame PathCache invalidation)
             paint.setColor(alphaColor(desktopBrightShelf?DesignTokens.HOME_SHELF_STAR_DARK:DesignTokens.HOME_SHELF_STAR_LIGHT,opacity));
-            iconPath.reset();
-            for(int i=0;i<10;i++){
-                double ang=-Math.PI/2+i*Math.PI/5.0;
-                float r=(i%2==0)?10.5f:4.6f;
-                float px=(float)(Math.cos(ang)*r),py=(float)(Math.sin(ang)*r)+.6f;
-                if(i==0)iconPath.moveTo(px,py);
-                else iconPath.lineTo(px,py);
-            }
-            iconPath.close();
-            canvas.drawPath(iconPath,paint);
+            canvas.drawPath(STAR_ICON_PATH,paint);
         }else if("order_inputs".equals(orderKey)){
-            // Clean signal-in screen icon
+            // Clean signal-in screen icon (immutable static Path avoids per-frame PathCache invalidation)
             paint.setColor(alphaColor(glyphInk,opacity));
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(2.4f);
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setStrokeJoin(Paint.Join.ROUND);
-            iconPath.reset();
-            iconPath.moveTo(-4,-8);
-            iconPath.lineTo(7,-8);
-            iconPath.quadTo(10,-8,10,-5);
-            iconPath.lineTo(10,5);
-            iconPath.quadTo(10,8,7,8);
-            iconPath.lineTo(-4,8);
-            canvas.drawPath(iconPath,paint);
+            canvas.drawPath(INPUTS_ICON_PATH,paint);
             canvas.drawLine(-10,0,3,0,paint);
             canvas.drawLine(-1,-4,3,0,paint);
             canvas.drawLine(-1,4,3,0,paint);
@@ -1731,6 +1739,8 @@ final class HomeView extends View {
         float baseWidth = tileWidth(tile);
         float baseHeight = tileHeight(tile);
         if (x + baseWidth * 0.75f < -120 || x - baseWidth * 0.75f > 2040) return;
+        if (shelfY - baseHeight * 0.6f >= HomeShelfScrollPolicy.CLIP_BOTTOM
+                || shelfY + baseHeight * 0.6f + 96f <= HomeShelfScrollPolicy.CLIP_TOP) return;
         float emphasis = clampedEmphasis(tile);
         float rawEmphasis = Math.max(-0.08f, Math.min(1.15f, tile.emphasis.value));
         float press = Math.max(0, Math.min(1, tile.press.value));
@@ -1762,10 +1772,14 @@ final class HomeView extends View {
             // Smooth Gaussian-blurred tvOS floating elevation shadow (cached at 0.5x to avoid banding and per-frame blur cost).
             float sBase = opacity * shadowScale * Math.max(surfaceStrength, depth * 0.85f);
             Bitmap[] shadows = ensureShadows(baseWidth, baseHeight, baseRad, shadowLayers);
-            float pad = SHADOW_PAD * zoom;
-            drawShadowBitmap(canvas, shadows[0], pad, (7f + 15f * emphasis + 14f * depth) * zoom + thickness * 0.65f, sBase * (0.18f + 0.62f * emphasis));
-            if (shadowLayers >= 2) {
-                drawShadowBitmap(canvas, shadows[1], pad, (3f + 4.5f * emphasis) * zoom + thickness, sBase * (0.38f + 0.32f * emphasis));
+            if (shadowLayers >= 2 && emphasis < 0.005f && depth < 0.005f && shadows.length >= 3 && shadows[2] != null && !shadows[2].isRecycled()) {
+                // Single pre-merged rest shadow cuts unfocused card shadow overdraw in half with identical appearance.
+                drawShadowBitmap(canvas, shadows[2], SHADOW_PAD * zoom, 0f, sBase);
+            } else {
+                drawShadowBitmap(canvas, shadows[0], SHADOW_PAD * zoom, (7f + 15f * emphasis + 14f * depth) * zoom + thickness * 0.65f, sBase * (0.18f + 0.62f * emphasis));
+                if (shadowLayers >= 2) {
+                    drawShadowBitmap(canvas, shadows[1], CONTACT_SHADOW_PAD * zoom, (3f + 4.5f * emphasis) * zoom + thickness, sBase * (0.38f + 0.32f * emphasis));
+                }
             }
         }
         if (thickness > 0.5f) {
@@ -1788,9 +1802,13 @@ final class HomeView extends View {
             canvas.drawRoundRect(surfaceBounds, Math.max(0, cardRadius - 0.8f * zoom), Math.max(0, cardRadius - 0.8f * zoom), surfacePaint);
             surfacePaint.setStyle(Paint.Style.FILL);
         }
-        boolean skipOpaqueBannerBase = !tile.isFolder() && tile.tint == 0
-                && tile.artwork != null && !tile.artwork.isRecycled()
-                && tile.banner && !tile.artwork.hasAlpha();
+        boolean isOpaqueInputTile = !tile.isFolder() && tile.tint == 0
+                && (tile.artwork == null || tile.artwork.isRecycled())
+                && tile.kind == 1;
+        boolean skipOpaqueBannerBase = isOpaqueInputTile
+                || (!tile.isFolder() && tile.tint == 0
+                        && tile.artwork != null && !tile.artwork.isRecycled()
+                        && tile.banner && !tile.artwork.hasAlpha());
         if (!skipOpaqueBannerBase) {
             paint.setColor(alphaColor(tile.tint != 0 ? tile.tint : tile.banner ? Color.BLACK : DesignTokens.TILE_FALLBACK_BG, opacity));
             canvas.drawRoundRect(rect, cardRadius, cardRadius, paint);
@@ -1827,7 +1845,11 @@ final class HomeView extends View {
                 tile.coverLabelWidth = coverMax;
                 tile.coverLabel = clippedLabel(tile.label, coverMax, DesignTokens.TEXT_BODY);
             }
-            text(canvas, tile.coverLabel, rect.centerX() + relContentPx, rect.centerY() + 48 * contentZoom + relContentPy, DesignTokens.TEXT_BODY * contentZoom, bold, alphaColor(Color.WHITE, opacity), Paint.Align.CENTER);
+            canvas.save();
+            canvas.translate(rect.centerX() + relContentPx, rect.centerY() + 48 * contentZoom + relContentPy);
+            canvas.scale(contentZoom, contentZoom);
+            text(canvas, tile.coverLabel, 0f, 0f, DesignTokens.TEXT_BODY, bold, alphaColor(Color.WHITE, opacity), Paint.Align.CENTER);
+            canvas.restore();
         } else if (tile.kind == 1) {
             InputIconDrawable.drawInputTile(canvas, rect, cardRadius, contentZoom, tile.inputIcon, tile.label, opacity, relContentPx, relContentPy, paint, iconBounds, iconPath, bold);
         } else icon(canvas, "\ue859", rect.centerX() + relContentPx, rect.centerY() + relContentPy, 112 * contentZoom, alphaColor(Color.WHITE, opacity));
@@ -1880,8 +1902,12 @@ final class HomeView extends View {
             paint.setColor(alphaColor(DesignTokens.FOLDER_HOVER_RING, opacity));
             canvas.drawArc(iconBounds, -90f, 360f * clamp01(hoverProgress), false, paint);
             paint.setStyle(Paint.Style.FILL);
-            text(canvas, "合并", ringCx, ringCy + 7f * contentZoom, 18f * contentZoom, bold,
+            canvas.save();
+            canvas.translate(ringCx, ringCy + 7f * contentZoom);
+            canvas.scale(contentZoom, contentZoom);
+            text(canvas, "合并", 0f, 0f, 18f, bold,
                     alphaColor(DesignTokens.TEXT_WHITE, opacity), Paint.Align.CENTER);
+            canvas.restore();
         }
         if (labelScale > 0.005f && (emphasis > .005f || labelOpacity > 0)) {
             float labelMax = Math.max(120f, baseWidth - 20f);
@@ -1975,8 +2001,11 @@ final class HomeView extends View {
             iconBounds.set(rect.right - padX - bw, rect.bottom - padY - bh, rect.right - padX, rect.bottom - padY);
             paint.setColor(alphaColor(DesignTokens.FOLDER_COUNT_BG, opacity));
             canvas.drawRoundRect(iconBounds, bh * 0.5f, bh * 0.5f, paint);
-            text(canvas, badge, iconBounds.centerX(), iconBounds.centerY() + 6f * contentZoom,
-                    16f * contentZoom, bold, alphaColor(DesignTokens.TEXT_WHITE, opacity), Paint.Align.CENTER);
+            canvas.save();
+            canvas.translate(iconBounds.centerX(), iconBounds.centerY() + 6f * contentZoom);
+            canvas.scale(contentZoom, contentZoom);
+            text(canvas, badge, 0f, 0f, 16f, bold, alphaColor(DesignTokens.TEXT_WHITE, opacity), Paint.Align.CENTER);
+            canvas.restore();
         }
     }
 
@@ -1988,36 +2017,56 @@ final class HomeView extends View {
         Bitmap[] cached = shadowCache.get(key);
         boolean needSecond = layers >= 2;
         if (cached != null && cached[0] != null && !cached[0].isRecycled()
-                && (!needSecond || (cached[1] != null && !cached[1].isRecycled()))) {
+                && (!needSecond || (cached.length >= 3 && cached[1] != null && !cached[1].isRecycled()
+                        && cached[2] != null && !cached[2].isRecycled()))) {
             return cached;
         }
         Bitmap first = (cached != null && cached[0] != null && !cached[0].isRecycled())
                 ? cached[0]
-                : renderShadowBitmap(bw, bh, br, 30f, 8f, 6f, DesignTokens.TILE_SHADOW_AMBIENT);
+                : renderShadowBitmap(bw, bh, br, SHADOW_PAD, 30f, 8f, 6f, DesignTokens.TILE_SHADOW_AMBIENT);
         Bitmap second = needSecond
-                ? ((cached != null && cached[1] != null && !cached[1].isRecycled())
+                ? ((cached != null && cached.length >= 2 && cached[1] != null && !cached[1].isRecycled())
                     ? cached[1]
-                    : renderShadowBitmap(bw, bh, br, 11f, 2f, 2f, DesignTokens.TILE_SHADOW_CONTACT))
-                : (cached != null ? cached[1] : null);
-        Bitmap[] pair = new Bitmap[]{first, second};
-        shadowCache.put(key, pair);
-        return pair;
+                    : renderShadowBitmap(bw, bh, br, CONTACT_SHADOW_PAD, 11f, 2f, 2f, DesignTokens.TILE_SHADOW_CONTACT))
+                : (cached != null && cached.length >= 2 ? cached[1] : null);
+        Bitmap combinedRest = needSecond
+                ? ((cached != null && cached.length >= 3 && cached[2] != null && !cached[2].isRecycled())
+                    ? cached[2]
+                    : renderMergedRestShadow(bw, bh, first, second))
+                : (cached != null && cached.length >= 3 ? cached[2] : null);
+        Bitmap[] triple = new Bitmap[]{first, second, combinedRest};
+        shadowCache.put(key, triple);
+        return triple;
     }
 
-    private static Bitmap renderShadowBitmap(int baseWidth, int baseHeight, int baseRadius, float blurRadius,
+    private static Bitmap renderMergedRestShadow(int baseWidth, int baseHeight, Bitmap ambient, Bitmap contact) {
+        int w = Math.max(1, Math.round((baseWidth + SHADOW_PAD * 2f) * SHADOW_SCALE));
+        int h = Math.max(1, Math.round((baseHeight + SHADOW_PAD * 2f) * SHADOW_SCALE));
+        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bmp);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
+        p.setAlpha(Math.round(255f * 0.18f));
+        c.drawBitmap(ambient, 0f, 7f * SHADOW_SCALE, p);
+        p.setAlpha(Math.round(255f * 0.38f));
+        float padDiff = (SHADOW_PAD - CONTACT_SHADOW_PAD) * SHADOW_SCALE;
+        c.drawBitmap(contact, padDiff, padDiff + 3f * SHADOW_SCALE, p);
+        return bmp;
+    }
+
+    private static Bitmap renderShadowBitmap(int baseWidth, int baseHeight, int baseRadius, float pad, float blurRadius,
             float insetX, float insetY, int color) {
-        int bw = Math.max(1, Math.round((baseWidth + SHADOW_PAD * 2f) * SHADOW_SCALE));
-        int bh = Math.max(1, Math.round((baseHeight + SHADOW_PAD * 2f) * SHADOW_SCALE));
+        int bw = Math.max(1, Math.round((baseWidth + pad * 2f) * SHADOW_SCALE));
+        int bh = Math.max(1, Math.round((baseHeight + pad * 2f) * SHADOW_SCALE));
         Bitmap bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(bmp);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
         p.setColor(color);
         p.setMaskFilter(new BlurMaskFilter(Math.max(1f, blurRadius * SHADOW_SCALE), BlurMaskFilter.Blur.NORMAL));
         RectF shape = new RectF(
-                (SHADOW_PAD + insetX) * SHADOW_SCALE,
-                (SHADOW_PAD + insetY) * SHADOW_SCALE,
-                (SHADOW_PAD + baseWidth - insetX) * SHADOW_SCALE,
-                (SHADOW_PAD + baseHeight - insetY) * SHADOW_SCALE);
+                (pad + insetX) * SHADOW_SCALE,
+                (pad + insetY) * SHADOW_SCALE,
+                (pad + baseWidth - insetX) * SHADOW_SCALE,
+                (pad + baseHeight - insetY) * SHADOW_SCALE);
         float r = Math.max(1f, (baseRadius - Math.min(insetX, insetY) * 0.5f) * SHADOW_SCALE);
         c.drawRoundRect(shape, r, r, p);
         return bmp;

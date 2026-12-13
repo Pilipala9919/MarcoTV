@@ -128,9 +128,12 @@ final class ArtworkCache {
         File file = new File(dir, diskFileName(packageName, key));
         if (!file.isFile()) return null;
         try {
-            Bitmap decoded = BitmapFactory.decodeFile(file.getAbsolutePath());
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inMutable = true;
+            Bitmap decoded = BitmapFactory.decodeFile(file.getAbsolutePath(), opts);
             if (decoded != null) {
                 decoded.setHasMipMap(true);
+                decoded.setHasAlpha(false);
                 file.setLastModified(System.currentTimeMillis());
                 return decoded;
             }

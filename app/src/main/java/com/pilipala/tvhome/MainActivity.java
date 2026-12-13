@@ -491,11 +491,15 @@ public final class MainActivity extends Activity {
         super.onLowMemory();
         Diagnostics.event("MEMORY_PRESSURE");
         ArtworkCache.clear();
+        InputIconDrawable.clearTileCache();
     }
 
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
-        if (level >= TRIM_MEMORY_BACKGROUND) ArtworkCache.clear();
+        if (level >= TRIM_MEMORY_BACKGROUND) {
+            ArtworkCache.clear();
+            InputIconDrawable.clearTileCache();
+        }
     }
 
     @Override protected void onDestroy() {
