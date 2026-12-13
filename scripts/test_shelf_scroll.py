@@ -36,4 +36,8 @@ assert 'DST_OUT' not in home_src, 'HomeView must not use DST_OUT mask for shelf 
 assert 'canvas.saveLayer(' not in home_src, 'HomeView must not allocate offscreen saveLayer for shelf bottom fade'
 shelf_block = home_src[home_src.index('int shelfClip = canvas.save();'):home_src.index('canvas.restoreToCount(shelfClip);')]
 assert 'saveLayer' not in shelf_block, 'Shelf clipping block must not allocate saveLayer'
+assert 'HomeShelfScrollPolicy.tileShadowAlphaScale(distance)' in home_src, 'HomeView must skip heavy shadow blits on preview rows'
+assert 'HomeShelfScrollPolicy.tileDetailAlphaScale(distance)' in home_src, 'HomeView must skip heavy sheen/rim shaders on preview rows'
+folder_draw = home_src[home_src.index('private void drawFolderTileContent('):home_src.index('private Bitmap[] ensureShadows(')]
+assert 'clipPath(' not in folder_draw, 'drawFolderTileContent must not use per-frame rounded clipPath'
 print('PASS home_view_continuous_scroll_wiring')

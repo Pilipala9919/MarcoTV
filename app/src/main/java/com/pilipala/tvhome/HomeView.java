@@ -98,8 +98,8 @@ final class HomeView extends View {
     private final RectF rect = new RectF();
     private final RectF iconBounds = new RectF();
     private final RectF folderCellRect = new RectF();
-    private final Path folderCellClip = new Path();
     private final Path playbackClip = new Path();
+    private final android.view.accessibility.AccessibilityManager accessibilityManager;
     private final Path iconPath = new Path();
     private final Path headerClipPath = new Path();
     private String lastPlaybackTitle, clippedPlaybackTitle = "";
@@ -605,6 +605,7 @@ final class HomeView extends View {
     HomeView(MainActivity host) {
         super(host);
         this.host = host;
+        accessibilityManager = (android.view.accessibility.AccessibilityManager) host.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE);
         mover=new CardMover(host,this);
         clockScene=new ClockScene(host,HomeHierarchyPolicy.DEFAULT_CLOCK_SIZE);
         setFocusable(true);
@@ -1673,6 +1674,9 @@ final class HomeView extends View {
         float rowMaxH=rowMaxHeight(r);
         float titleLift=HomeShelfScrollPolicy.titleLift(distance);
         float labelScale=HomeShelfScrollPolicy.tileLabelAlphaScale(distance);
+        float shadowScale=HomeShelfScrollPolicy.tileShadowAlphaScale(distance);
+        float detailScale=HomeShelfScrollPolicy.tileDetailAlphaScale(distance);
+        boolean activeRow = rowIndex == row;
         float rowTitleOpacity = opacity * launchOther * HomeHierarchyPolicy.ROW_TITLE_OPACITY;
         drawShelfIcon(canvas, r.orderKey, 130, y - rowMaxH/2 - titleLift, rowTitleOpacity);
         int shelfInk = desktopBrightShelf ? DesktopContrast.INK_COLOR : Color.WHITE;
@@ -1704,19 +1708,22 @@ final class HomeView extends View {
             cursor += tw + CARD_GAP;
             if (i == hoverTargetIdx) hoverTargetX = cx;
             if (i == raised) raisedX = cx;
-            else drawTile(canvas, rowIndex, i, tile, cx, y, opacity, labelScale, rowHovering && i == hoverTargetIdx, hoverProg);
+            else drawTile(canvas, rowIndex, i, tile, cx, y, opacity, labelScale, shadowScale, detailScale,
+                    activeRow && i == r.selected, rowHovering && i == hoverTargetIdx, hoverProg);
         }
         if (raised >= 0) {
             float drawX = raisedX;
             if (rowHovering && raised == hoverMovingIdx && hoverTargetIdx >= 0) {
                 drawX = raisedX + (hoverTargetX - raisedX) * 0.28f;
             }
-            drawTile(canvas, rowIndex, raised, r.tiles.get(raised), drawX, y, opacity, labelScale, false, 0f);
+            drawTile(canvas, rowIndex, raised, r.tiles.get(raised), drawX, y, opacity, labelScale, shadowScale, detailScale,
+                    activeRow && raised == r.selected, false, 0f);
         }
     }
 
-    private void drawTile(Canvas canvas, int rowIndex, int tileIndex, Tile tile, float x, float shelfY, float opacity, float labelScale,
-                          boolean isFolderHoverTarget, float hoverProgress) {
+    private void drawTile(Canvas canvas, int rowIndex, int tileIndex, Tile tile, float x, float shelfY,
+                          float opacity, float labelScale, float shadowScale, float detailScale,
+                          boolean isSelectedTile, boolean isFolderHoverTarget, float hoverProgress) {
         boolean isLaunchTarget = launchTransition.isTarget(rowIndex, tileIndex);
         float tileLaunchScale = isLaunchTarget ? launchTransition.selectedScaleMultiplier(rowIndex, tileIndex) : 1f;
         opacity *= isLaunchTarget ? launchTransition.selectedAlphaMultiplier(rowIndex, tileIndex) : launchTransition.otherContentAlphaMultiplier();
@@ -1728,10 +1735,11 @@ final class HomeView extends View {
         float rawEmphasis = Math.max(-0.08f, Math.min(1.15f, tile.emphasis.value));
         float press = Math.max(0, Math.min(1, tile.press.value));
         float zoom = (1 + focusScale * rawEmphasis) * (1 - .035f * press) * tileLaunchScale * (isFolderHoverTarget ? (1f + 0.06f * hoverProgress) : 1f);
-        float bgPx = appearanceCache.parallaxEnabled ? focusParallax.backgroundOffsetX(emphasis) : 0f;
-        float bgPy = appearanceCache.parallaxEnabled ? focusParallax.backgroundOffsetY(emphasis) : 0f;
-        float relContentPx = appearanceCache.parallaxEnabled ? focusParallax.relativeContentOffsetX(emphasis) : 0f;
-        float relContentPy = appearanceCache.parallaxEnabled ? focusParallax.relativeContentOffsetY(emphasis) : 0f;
+        float parallaxEmphasis = isSelectedTile ? emphasis : 0f;
+        float bgPx = appearanceCache.parallaxEnabled ? focusParallax.backgroundOffsetX(parallaxEmphasis) : 0f;
+        float bgPy = appearanceCache.parallaxEnabled ? focusParallax.backgroundOffsetY(parallaxEmphasis) : 0f;
+        float relContentPx = appearanceCache.parallaxEnabled ? focusParallax.relativeContentOffsetX(parallaxEmphasis) : 0f;
+        float relContentPy = appearanceCache.parallaxEnabled ? focusParallax.relativeContentOffsetY(parallaxEmphasis) : 0f;
         float cardCenterX = x + bgPx;
         float y = shelfY - 16 * rawEmphasis + bgPy;
         float contentZoom = zoom * Math.min(1f, Math.min(baseWidth / 320f, baseHeight / 180f));
@@ -1747,12 +1755,12 @@ final class HomeView extends View {
         }
         float baseRad = tileRadius(tile);
         float cardRadius = Math.min(baseRad * zoom, Math.min(w, h) * 0.5f);
-        float depth = appearanceCache.depthLayerEnabled ? tileDepth(tile) : 0f;
-        float thickness = appearanceCache.depthLayerEnabled ? 18f * depth * zoom : 0f;
+        float depth = (appearanceCache.depthLayerEnabled && detailScale > 0.01f) ? tileDepth(tile) : 0f;
+        float thickness = (appearanceCache.depthLayerEnabled && detailScale > 0.01f) ? 18f * depth * zoom : 0f;
         int shadowLayers = appearanceCache.shadowLayers;
-        if (shadowLayers > 0 && (surfaceStrength > 0 || depth > 0.005f)) {
+        if (shadowLayers > 0 && shadowScale > 0.01f && (surfaceStrength > 0 || depth > 0.005f)) {
             // Smooth Gaussian-blurred tvOS floating elevation shadow (cached at 0.5x to avoid banding and per-frame blur cost).
-            float sBase = opacity * Math.max(surfaceStrength, depth * 0.85f);
+            float sBase = opacity * shadowScale * Math.max(surfaceStrength, depth * 0.85f);
             Bitmap[] shadows = ensureShadows(baseWidth, baseHeight, baseRad, shadowLayers);
             float pad = SHADOW_PAD * zoom;
             drawShadowBitmap(canvas, shadows[0], pad, (7f + 15f * emphasis + 14f * depth) * zoom + thickness * 0.65f, sBase * (0.18f + 0.62f * emphasis));
@@ -1761,29 +1769,35 @@ final class HomeView extends View {
             }
         }
         if (thickness > 0.5f) {
+            float depthOpacity = opacity * detailScale;
             surfaceBounds.set(rect.left, rect.top + thickness, rect.right, rect.bottom + thickness);
             int baseEdge = tile.tint != 0 ? blendColor(tile.tint, DesignTokens.TILE_EDGE_DARK_MIX, 0.55f) : DesignTokens.TILE_EDGE_DEFAULT;
-            paint.setColor(alphaColor(baseEdge, opacity * 0.96f));
+            paint.setColor(alphaColor(baseEdge, depthOpacity * 0.96f));
             canvas.drawRoundRect(surfaceBounds, cardRadius, cardRadius, paint);
             surfaceMatrix.setScale(surfaceBounds.width(), surfaceBounds.height());
             surfaceMatrix.postTranslate(surfaceBounds.left, surfaceBounds.top);
             depthSlabGradient.setLocalMatrix(surfaceMatrix);
             surfacePaint.setShader(depthSlabGradient);
-            surfacePaint.setAlpha(Math.round(255 * opacity * (0.35f + 0.45f * depth)));
+            surfacePaint.setAlpha(Math.round(255 * depthOpacity * (0.35f + 0.45f * depth)));
             canvas.drawRoundRect(surfaceBounds, cardRadius, cardRadius, surfacePaint);
             surfacePaint.setShader(null);
             surfaceBounds.inset(0.8f * zoom, 0.8f * zoom);
             surfacePaint.setStyle(Paint.Style.STROKE);
             surfacePaint.setStrokeWidth(1.2f * zoom);
-            surfacePaint.setColor(alphaColor(DesignTokens.TILE_EDGE_STROKE, opacity * (0.4f + 0.6f * emphasis)));
+            surfacePaint.setColor(alphaColor(DesignTokens.TILE_EDGE_STROKE, depthOpacity * (0.4f + 0.6f * emphasis)));
             canvas.drawRoundRect(surfaceBounds, Math.max(0, cardRadius - 0.8f * zoom), Math.max(0, cardRadius - 0.8f * zoom), surfacePaint);
             surfacePaint.setStyle(Paint.Style.FILL);
         }
-        paint.setColor(alphaColor(tile.tint != 0 ? tile.tint : tile.banner ? Color.BLACK : DesignTokens.TILE_FALLBACK_BG, opacity));
-        canvas.drawRoundRect(rect, cardRadius, cardRadius, paint);
+        boolean skipOpaqueBannerBase = !tile.isFolder() && tile.tint == 0
+                && tile.artwork != null && !tile.artwork.isRecycled()
+                && tile.banner && !tile.artwork.hasAlpha();
+        if (!skipOpaqueBannerBase) {
+            paint.setColor(alphaColor(tile.tint != 0 ? tile.tint : tile.banner ? Color.BLACK : DesignTokens.TILE_FALLBACK_BG, opacity));
+            canvas.drawRoundRect(rect, cardRadius, cardRadius, paint);
+        }
         if (tile.isFolder()) {
             drawFolderTileContent(canvas, tile, cardRadius, contentZoom, opacity, relContentPx, relContentPy);
-        } else if (tile.artwork != null) {
+        } else if (tile.artwork != null && !tile.artwork.isRecycled()) {
             if (tile.banner) {
                 if (tile.shader == null) tile.shader = new BitmapShader(tile.artwork, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
                 float fit = Math.max(rect.width() / tile.artwork.getWidth(), rect.height() / tile.artwork.getHeight()) * (1f + 0.045f * emphasis);
@@ -1817,17 +1831,18 @@ final class HomeView extends View {
         } else if (tile.kind == 1) {
             InputIconDrawable.drawInputTile(canvas, rect, cardRadius, contentZoom, tile.inputIcon, tile.label, opacity, relContentPx, relContentPy, paint, iconBounds, iconPath, bold);
         } else icon(canvas, "\ue859", rect.centerX() + relContentPx, rect.centerY() + relContentPy, 112 * contentZoom, alphaColor(Color.WHITE, opacity));
-        if (surfaceStrength > 0) {
+        if (surfaceStrength > 0 && detailScale > 0.01f) {
+            float surfOpacity = opacity * detailScale;
             surfaceMatrix.setScale(rect.width(), rect.height());
             surfaceMatrix.postTranslate(rect.left, rect.top);
             surfaceGradient.setLocalMatrix(surfaceMatrix);
             surfacePaint.setShader(surfaceGradient);
-            surfacePaint.setAlpha(Math.round(255 * opacity * surfaceStrength));
+            surfacePaint.setAlpha(Math.round(255 * surfOpacity * surfaceStrength));
             canvas.drawRoundRect(rect, cardRadius, cardRadius, surfacePaint);
             if (appearanceCache.sheenEnabled && emphasis > 0.01f) {
                 sheenGradient.setLocalMatrix(surfaceMatrix);
                 surfacePaint.setShader(sheenGradient);
-                surfacePaint.setAlpha(Math.round(255 * opacity * surfaceStrength * emphasis));
+                surfacePaint.setAlpha(Math.round(255 * surfOpacity * surfaceStrength * emphasis));
                 canvas.drawRoundRect(rect, cardRadius, cardRadius, surfacePaint);
             }
             surfacePaint.setShader(null);
@@ -1840,7 +1855,7 @@ final class HomeView extends View {
             surfacePaint.setShader(rimGradient);
             surfacePaint.setStyle(Paint.Style.STROKE);
             surfacePaint.setStrokeWidth(stroke);
-            surfacePaint.setAlpha(Math.round(255 * opacity * surfaceStrength * (0.28f + 0.72f * emphasis)));
+            surfacePaint.setAlpha(Math.round(255 * surfOpacity * surfaceStrength * (0.28f + 0.72f * emphasis)));
             canvas.drawRoundRect(surfaceBounds, Math.max(0, cardRadius - inset), Math.max(0, cardRadius - inset), surfacePaint);
             surfacePaint.setShader(null);
             surfacePaint.setStyle(Paint.Style.FILL);
@@ -1903,32 +1918,36 @@ final class HomeView extends View {
 
             if (idx < folder.folderChildren.size()) {
                 Tile child = folder.folderChildren.get(idx);
-                int fill = child.tint != 0 ? child.tint : (child.banner ? Color.BLACK : DesignTokens.TILE_FALLBACK_BG);
-                paint.setStyle(Paint.Style.FILL);
-                paint.setColor(alphaColor(fill, opacity));
-                canvas.drawRoundRect(folderCellRect, cellRad, cellRad, paint);
+                boolean skipChildBase = child.tint == 0 && child.artwork != null && !child.artwork.isRecycled()
+                        && child.banner && !child.artwork.hasAlpha();
+                if (!skipChildBase) {
+                    int fill = child.tint != 0 ? child.tint : (child.banner ? Color.BLACK : DesignTokens.TILE_FALLBACK_BG);
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(alphaColor(fill, opacity));
+                    canvas.drawRoundRect(folderCellRect, cellRad, cellRad, paint);
+                }
 
                 if (child.artwork != null && !child.artwork.isRecycled()) {
-                    int save = canvas.save();
-                    folderCellClip.reset();
-                    folderCellClip.addRoundRect(folderCellRect, cellRad, cellRad, Path.Direction.CW);
-                    canvas.clipPath(folderCellClip);
-                    artworkPaint.setShader(null);
                     artworkPaint.setAlpha(Math.round(255f * opacity));
                     if (child.banner) {
+                        if (child.shader == null) {
+                            child.shader = new BitmapShader(child.artwork, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+                        }
                         float fit = Math.max(cellW / child.artwork.getWidth(), cellH / child.artwork.getHeight());
-                        float dw = child.artwork.getWidth() * fit;
-                        float dh = child.artwork.getHeight() * fit;
-                        iconBounds.set(folderCellRect.centerX() - dw * 0.5f, folderCellRect.centerY() - dh * 0.5f,
-                                folderCellRect.centerX() + dw * 0.5f, folderCellRect.centerY() + dh * 0.5f);
-                        canvas.drawBitmap(child.artwork, null, iconBounds, artworkPaint);
+                        artworkMatrix.setScale(fit, fit);
+                        artworkMatrix.postTranslate(folderCellRect.centerX() - child.artwork.getWidth() * fit * 0.5f,
+                                folderCellRect.centerY() - child.artwork.getHeight() * fit * 0.5f);
+                        child.shader.setLocalMatrix(artworkMatrix);
+                        artworkPaint.setShader(child.shader);
+                        canvas.drawRoundRect(folderCellRect, cellRad, cellRad, artworkPaint);
+                        artworkPaint.setShader(null);
                     } else {
+                        artworkPaint.setShader(null);
                         float side = Math.min(cellW, cellH) * 0.68f;
                         iconBounds.set(folderCellRect.centerX() - side * 0.5f, folderCellRect.centerY() - side * 0.5f,
                                 folderCellRect.centerX() + side * 0.5f, folderCellRect.centerY() + side * 0.5f);
                         canvas.drawBitmap(child.artwork, null, iconBounds, artworkPaint);
                     }
-                    canvas.restoreToCount(save);
                 } else if (child.kind == Tile.KIND_INPUT) {
                     InputIconDrawable.drawGlyph(canvas, child.inputIcon, folderCellRect.centerX(), folderCellRect.centerY(),
                             Math.min(cellW, cellH) * 0.56f, alphaColor(DesignTokens.TEXT_WHITE, opacity), paint, iconBounds, iconPath);
@@ -2280,7 +2299,9 @@ final class HomeView extends View {
         if (row >= 0 && row < rows.size() && !rows.get(row).tiles.isEmpty()) {
             String label = rows.get(row).tiles.get(rows.get(row).selected).label;
             setContentDescription(rows.get(row).title + "，" + label);
-            announceForAccessibility(label);
+            if (accessibilityManager != null && accessibilityManager.isTouchExplorationEnabled()) {
+                announceForAccessibility(label);
+            }
         }
         invalidate();
         return true;

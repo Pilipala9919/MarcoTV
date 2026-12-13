@@ -140,6 +140,18 @@ public final class RenderCacheChecks {
                 && !layer.update(202, true, 0.5f, 64)
                 && layer.update(202, true, 0f, 64));
 
+        // Single-pass inline dim filter avoids blending a second 1080p black quad over static wallpapers
+        check("wallpaper_layer_inline_dim_gating_and_multiplier",
+                WallpaperLayerView.canApplyInlineDim(false, 255, 0f, true, 26)
+                && WallpaperLayerView.canApplyInlineDim(true, 255, 0f, true, 26)
+                && !WallpaperLayerView.canApplyInlineDim(true, 128, 0f, true, 26)
+                && !WallpaperLayerView.canApplyInlineDim(false, 255, 0.5f, true, 26)
+                && !WallpaperLayerView.canApplyInlineDim(false, 255, 0f, false, 26)
+                && !WallpaperLayerView.canApplyInlineDim(false, 255, 0f, true, 0)
+                && WallpaperLayerView.dimFilterMultiplier(0) == 255
+                && WallpaperLayerView.dimFilterMultiplier(26) == 229
+                && WallpaperLayerView.dimFilterMultiplier(255) == 0);
+
         System.out.println("OK " + passed + " render cache & wallpaper layer checks");
     }
 }

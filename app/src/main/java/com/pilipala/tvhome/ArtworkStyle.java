@@ -49,7 +49,7 @@ final class ArtworkStyle {
 
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
         if (uniform) {
-            canvas.drawColor(edgeColor);
+            canvas.drawColor(0xFF000000 | edgeColor);
             int size = Math.round(h * 0.72f);
             int left = (w - size) / 2;
             int top = (h - size) / 2;
@@ -86,6 +86,7 @@ final class ArtworkStyle {
             icon.setBounds(left, top, left + size, top + size);
             icon.draw(canvas);
         }
+        card.setHasAlpha(false);
         return card;
     }
 

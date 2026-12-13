@@ -234,6 +234,7 @@ final class TileComposer {
                 canvas.drawText(lines[i], textLeft, baseline, textPaint);
             }
         }
+        out.setHasAlpha(false);
         return out;
     }
 

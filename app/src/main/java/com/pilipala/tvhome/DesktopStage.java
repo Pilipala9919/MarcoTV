@@ -37,7 +37,7 @@ final class DesktopStage extends FrameLayout {
         setFocusable(false);
         setClipChildren(false);
         setClipToPadding(false);
-        setBackgroundColor(0xFF0B121C);
+        setBackgroundColor(Color.TRANSPARENT);
         borderDrawable.setColor(Color.TRANSPARENT);
         borderDrawable.setStroke(Math.max(1, Math.round(1.4f * getResources().getDisplayMetrics().density)), 0x709BB9CB);
 
@@ -101,6 +101,9 @@ final class DesktopStage extends FrameLayout {
         liveWallpaper.setOverviewActive(active);
 
         if (active) {
+            if (!wasActive) {
+                setBackgroundColor(0xFF0B121C);
+            }
             if (backdropView.getVisibility() != VISIBLE) {
                 backdropView.setVisibility(VISIBLE);
                 backdropView.invalidate();
@@ -134,6 +137,9 @@ final class DesktopStage extends FrameLayout {
                 hardwareLayerActive = true;
             }
         } else {
+            if (wasActive) {
+                setBackgroundColor(Color.TRANSPARENT);
+            }
             if (backdropView.getVisibility() != GONE) {
                 backdropView.setVisibility(GONE);
             }

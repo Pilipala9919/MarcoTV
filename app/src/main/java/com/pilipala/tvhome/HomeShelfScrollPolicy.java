@@ -83,6 +83,27 @@ final class HomeShelfScrollPolicy {
     }
 
     /**
+     * Smoothly attenuates expensive Gaussian shadow bitmaps away from the active row
+     * (1.0 at distance == 0, exact 0.0 at |distance| >= 0.65 including the bottom +1.0 preview row)
+     * so horizontal focus motion never pays double blurred-shadow GPU fill cost.
+     */
+    static float tileShadowAlphaScale(float distance) {
+        float abs = Math.abs(distance);
+        if (abs >= 0.65f) return 0f;
+        return 1f - abs / 0.65f;
+    }
+
+    /**
+     * Smoothly attenuates decorative glass sheen, specular rim, and 3D depth slabs away from the
+     * active row (1.0 at distance == 0, exact 0.0 at |distance| >= 0.70 including the +1.0 preview row).
+     */
+    static float tileDetailAlphaScale(float distance) {
+        float abs = Math.abs(distance);
+        if (abs >= 0.70f) return 0f;
+        return 1f - abs / 0.70f;
+    }
+
+    /**
      * Smoothly tightens row heading lift from 86px (active row with zoomed/lifted focused tile)
      * to 28px (unfocused next-row preview) so the preview heading stays clear of the active tile label
      * while leaving ~96px of next-row tile preview visible at the bottom edge.

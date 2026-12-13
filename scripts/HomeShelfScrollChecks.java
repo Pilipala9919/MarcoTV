@@ -32,6 +32,17 @@ public final class HomeShelfScrollChecks {
         check("next_row_opacity_is_45_percent", Math.abs(HomeShelfScrollPolicy.rowOpacity(1f) - 0.45f) < 0.0001f);
         check("next_row_suppresses_tile_labels", HomeShelfScrollPolicy.tileLabelAlphaScale(1f) == 0f
                 && HomeShelfScrollPolicy.tileLabelAlphaScale(0f) == 1f);
+        check("next_row_suppresses_shadows_and_heavy_shaders_with_smooth_transition",
+                HomeShelfScrollPolicy.tileShadowAlphaScale(0f) == 1f
+                        && HomeShelfScrollPolicy.tileShadowAlphaScale(1f) == 0f
+                        && HomeShelfScrollPolicy.tileShadowAlphaScale(-1f) == 0f
+                        && HomeShelfScrollPolicy.tileShadowAlphaScale(0.325f) > 0.45f
+                        && HomeShelfScrollPolicy.tileShadowAlphaScale(0.325f) < 0.55f
+                        && HomeShelfScrollPolicy.tileDetailAlphaScale(0f) == 1f
+                        && HomeShelfScrollPolicy.tileDetailAlphaScale(1f) == 0f
+                        && HomeShelfScrollPolicy.tileDetailAlphaScale(-1f) == 0f
+                        && HomeShelfScrollPolicy.tileDetailAlphaScale(0.35f) > 0.45f
+                        && HomeShelfScrollPolicy.tileDetailAlphaScale(0.35f) < 0.55f);
 
         // 3. No hard cutoff at 0.96 rows; per-row Y bottom fade leaves active & next preview intact and fades [1050, 1080]
         float pitch = HomeShelfScrollPolicy.rowPitch(defaultY, cache.cardHeightPx);

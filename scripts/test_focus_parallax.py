@@ -31,6 +31,8 @@ print(result.stdout, end='')
 
 home_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/HomeView.java').read_text(encoding='utf-8')
 assert 'focusParallax.impulse(' in home_src and 'focusParallax.step(' in home_src, 'HomeView must wire FocusParallax'
+assert 'float parallaxEmphasis = isSelectedTile ? emphasis : 0f;' in home_src, \
+    'HomeView must apply focusParallax only to the selected tile so outgoing tiles never jump'
 assert 'setDampingRatio(focusDampingRatio)' in home_src, 'HomeView must apply focus damping ratio to emphasis springs'
 panel_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/PersonalizationPanel.java').read_text(encoding='utf-8')
 assert '"焦点弹性"' in panel_src and '"focus_damping_mode"' in panel_src, 'Magic Desktop must expose focus damping ChoiceMenu'

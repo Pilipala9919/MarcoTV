@@ -36,6 +36,12 @@ draw_body = m.group(1)
 assert 'host.appearance()' not in draw_body, 'drawScene() must not read host.appearance() per frame'
 assert 'host.preferences' not in draw_body, 'drawScene() must not read host.preferences per frame'
 assert 'canvas.drawBitmap(wallpaper' not in draw_body, 'drawScene() must delegate static wallpaper to WallpaperLayerView'
+wl_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/WallpaperLayerView.java').read_text(encoding='utf-8')
+assert 'LightingColorFilter' in wl_src and 'canApplyInlineDim(' in wl_src, \
+    'WallpaperLayerView must fold static wallpaper dim into a single pass via LightingColorFilter'
+stage_src = (ROOT / 'app/src/main/java/com/pilipala/tvhome/DesktopStage.java').read_text(encoding='utf-8')
+assert 'setBackgroundColor(Color.TRANSPARENT);' in stage_src, \
+    'DesktopStage must stay transparent at rest to avoid full-screen overdraw behind opaque wallpaper'
 print('PASS home_draw_scene_zero_prefs_and_wallpaper_offloaded')
 
 # Syntax-check scripts/perf_sample.py without executing it.

@@ -6,6 +6,7 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.LightingColorFilter;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.view.View;
@@ -52,6 +53,8 @@ final class WallpaperLayerView extends View {
     private final RectF rect = new RectF();
     private final LayerState state = new LayerState();
     private Bitmap wallpaper;
+    private int cachedDimFilterAlpha = -1;
+    private LightingColorFilter cachedDimFilter;
     private Bitmap kenBurnsCurrent;
     private Bitmap kenBurnsPrevious;
     private float kenBurnsCrossfade = 1f;
@@ -133,12 +136,40 @@ final class WallpaperLayerView extends View {
         paint.setAlpha(255);
     }
 
+    /**
+     * When drawing a full-opacity static wallpaper with no Ken Burns overlay, dim can be folded into
+     * the single bitmap texture fetch via LightingColorFilter instead of blending a second 1080p quad.
+     */
+    static boolean canApplyInlineDim(boolean liveVideoReady, int posterAlpha,
+                                     float kenBurnsVisibility, boolean hasWallpaper, int dimAlpha) {
+        return hasWallpaper
+                && dimAlpha > 0
+                && (!liveVideoReady || posterAlpha >= 254)
+                && kenBurnsVisibility <= 0.005f;
+    }
+
+    static int dimFilterMultiplier(int dimAlpha) {
+        int clamped = Math.max(0, Math.min(255, dimAlpha));
+        return 255 - clamped;
+    }
+
+    private LightingColorFilter dimFilterFor(int dimAlpha) {
+        int clamped = Math.max(0, Math.min(255, dimAlpha));
+        if (cachedDimFilter == null || cachedDimFilterAlpha != clamped) {
+            int mul = dimFilterMultiplier(clamped);
+            cachedDimFilterAlpha = clamped;
+            cachedDimFilter = new LightingColorFilter(Color.rgb(mul, mul, mul), 0);
+        }
+        return cachedDimFilter;
+    }
+
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         int width = getWidth();
         int height = getHeight();
         if (width <= 0 || height <= 0) return;
 
+        boolean dimAppliedInline = false;
         if (!state.liveVideoReady || state.posterAlpha > 1) {
             int posterAlpha = state.posterAlpha;
             Bitmap bmp = wallpaper;
@@ -149,9 +180,18 @@ final class WallpaperLayerView extends View {
                 rect.set((width - w) / 2f, (height - h) / 2f, (width + w) / 2f, (height + h) / 2f);
                 paint.setShader(null);
                 paint.setStyle(Paint.Style.FILL);
-                paint.setAlpha(posterAlpha);
-                canvas.drawBitmap(bmp, null, rect, paint);
-                paint.setAlpha(255);
+                if (canApplyInlineDim(state.liveVideoReady, posterAlpha, kenBurnsVisibility, true, state.dimAlpha)) {
+                    paint.setAlpha(255);
+                    paint.setColorFilter(dimFilterFor(state.dimAlpha));
+                    canvas.drawBitmap(bmp, null, rect, paint);
+                    paint.setColorFilter(null);
+                    dimAppliedInline = true;
+                } else {
+                    paint.setColorFilter(null);
+                    paint.setAlpha(posterAlpha);
+                    canvas.drawBitmap(bmp, null, rect, paint);
+                    paint.setAlpha(255);
+                }
             } else if (posterAlpha >= 254) {
                 canvas.drawColor(Color.BLACK);
             } else {
@@ -174,8 +214,9 @@ final class WallpaperLayerView extends View {
             }
         }
 
-        if (state.dimAlpha > 0) {
+        if (state.dimAlpha > 0 && !dimAppliedInline) {
             paint.setShader(null);
+            paint.setColorFilter(null);
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(Color.argb(state.dimAlpha, 0, 0, 0));
             canvas.drawRect(0, 0, width, height, paint);
