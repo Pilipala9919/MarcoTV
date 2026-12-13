@@ -344,6 +344,10 @@ class SystemIntegration {
     static void recover(Context c){HomeSetup.service=HomeSetup.serviceAllowed;HomeKeyService.connected=HomeSetup.service&&connectionAllowed;}
     static boolean removeOwnHomeService(Context c){removed++;HomeSetup.service=false;return true;}
     static boolean toggleOwnHomeServiceComponent(Context c){return true;}
+    static String apkPath(Context c){return "";}
+    static boolean bridgeHomeGuardSupported(){return false;}
+    static boolean bridgeHomeGuardActive(){return false;}
+    static boolean configureBridgeGuardNow(Context c){return false;}
     static void startRecovery(Context c){}
     static OemExperimentSnapshot readValidOemExperimentSnapshot(Context c,int userId){return null;}
     static boolean isOemExperimentRestoreVerified(Context c,OemExperimentSnapshot s){return false;}
@@ -388,6 +392,7 @@ class HomeSetupSnapshot {
 }
 class AotCompiler {
     static void markLocalAdbAuthorized(Context c) {}
+    static boolean isLocalAdbAuthorized(Context c) { return false; }
 }
 class LocalAdbWire {
     interface Hook {void run(String command)throws Exception;}
@@ -396,7 +401,10 @@ class LocalAdbWire {
     static boolean grant,select,modern,legacy,connectFails,authorizationFails; static volatile boolean closed;
     static int connects; static String uid,current;
     interface Status{void accept(String text);}
+    static boolean hasKey(java.io.File f){return false;}
+    static java.security.KeyPair loadExistingKey(java.io.File f)throws Exception{throw new java.io.IOException("no key");}
     static java.security.KeyPair key(java.io.File f){return null;}
+    void connectSilent(String host,int port,java.security.KeyPair key)throws Exception{connect(host,port,key,m->{});}
     void connect(String host,int port,java.security.KeyPair key,Status status)throws Exception{
         connects++;
         if(connectFails)throw new java.io.IOException("unavailable");

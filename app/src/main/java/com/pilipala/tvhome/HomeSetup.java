@@ -243,13 +243,14 @@ final class HomeSetup {
         return canOpen(c, Settings.ACTION_ACCESSIBILITY_SETTINGS);
     }
     static HomeSetupPolicy.Route route(Context c) {
+        boolean guardLive = (serviceEnabled(c) && HomeKeyService.connected) || TaskBridgeClient.homeGuardActive();
         return HomeSetupPolicy.route(paused(c), SystemIntegration.homeIsOurs(c),
                 hasPicker(c), prefs(c).getBoolean("home_compat", false),
-                serviceEnabled(c) && HomeKeyService.connected, hasAccessibilityEntry(c));
+                guardLive, hasAccessibilityEntry(c));
     }
     /** Active capability route ignoring pause; used only after the user chooses to resume. */
     static HomeSetupPolicy.Route capabilityRoute(Context c) {
-        boolean serviceReady = serviceEnabled(c) && HomeKeyService.connected;
+        boolean serviceReady = (serviceEnabled(c) && HomeKeyService.connected) || TaskBridgeClient.homeGuardActive();
         return HomeSetupPolicy.route(false, SystemIntegration.homeIsOurs(c),
                 hasPicker(c), prefs(c).getBoolean("home_compat", false),
                 serviceReady, hasAccessibilityEntry(c) || serviceReady);
@@ -405,7 +406,7 @@ final class HomeSetup {
         SharedPreferences p = prefs(c);
         if (!p.getBoolean("setup_accessibility_pending", false)) return;
         boolean deferred = p.getBoolean("setup_accessibility_deferred", false);
-        boolean enabled = serviceEnabled(c);
+        boolean enabled = serviceEnabled(c) || TaskBridgeClient.homeGuardSupported();
         p.edit().remove("setup_accessibility_pending").remove("setup_accessibility_deferred").commit();
         if (enabled) {
             if (deferred) begin(c);
@@ -485,7 +486,8 @@ final class HomeSetup {
         if (p.getBoolean("home_compat", false)
                 && !p.getBoolean("setup_accessibility_pending", false)
                 && !SystemIntegration.isOwnRebindInProgress(c)
-                && !serviceEnabled(c)) {
+                && !serviceEnabled(c)
+                && !TaskBridgeClient.homeGuardActive()) {
             pause(c, "Home 服务不可用，需确认后继续恢复。");
             return;
         }
@@ -790,9 +792,13 @@ final class HomeSetup {
         return true;
     }
 
-    private static HomeSetupPolicy.HomeReturnSource consumePendingHomeSource(SharedPreferences p, String token, int currentBoot, long now) {
+    private static HomeSetupPolicy.HomeReturnSource consumePendingHomeSource(SharedPreferences p, String token, int currentBoot, long now, boolean allowBridgeFallback) {
         String stored = p.getString("pending_home_token", "");
-        if (token == null || token.isEmpty() || stored.isEmpty() || !token.equals(stored)) {
+        boolean matched = token != null && !token.isEmpty() && !stored.isEmpty() && token.equals(stored);
+        if (!matched && allowBridgeFallback && (token == null || token.isEmpty()) && !stored.isEmpty()) {
+            matched = true;
+        }
+        if (!matched) {
             long deadline = p.getLong("pending_home_deadline", 0L);
             if (!stored.isEmpty() && (now > deadline || now < p.getLong("pending_home_started", 0L))) {
                 p.edit().remove("pending_home_token").remove("pending_home_source")
@@ -860,7 +866,8 @@ final class HomeSetup {
         String token = i.getStringExtra(EXTRA_EVENT_TOKEN);
         if (consumePendingBootToken(c, p, token, boot, now)) return;
 
-        HomeSetupPolicy.HomeReturnSource source = consumePendingHomeSource(p, token, boot, now);
+        boolean bridgeFallback = i.getBooleanExtra("bridge_home_guard", false) && TaskBridgeClient.homeGuardActive();
+        HomeSetupPolicy.HomeReturnSource source = consumePendingHomeSource(p, token, boot, now, bridgeFallback);
         if (source == HomeSetupPolicy.HomeReturnSource.NONE
                 && Intent.ACTION_MAIN.equals(i.getAction()) && i.hasCategory(Intent.CATEGORY_HOME)) {
             source = HomeSetupPolicy.HomeReturnSource.SYSTEM_HOME;

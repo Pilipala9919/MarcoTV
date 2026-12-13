@@ -27,20 +27,45 @@ public final class HomeBrandStrategyChecks {
         check("brand_nvidia", "NVIDIA".equals(HomeDeviceGuide.family("NVIDIA", "")));
         check("brand_no_substring_injection", "其他品牌".equals(HomeDeviceGuide.family("xiaomi;id", "sony_evil")));
 
-        // 2. Xiaomi locked OEM with WRITE_SECURE_SETTINGS & DEAD unbound service -> direct local rebind (zero ADB!)
+        // 2. Xiaomi locked OEM with WRITE_SECURE_SETTINGS & DEAD unbound service & old/missing bridge -> routes to RUN_AUTO_SETUP to launch Shell Bridge Guard (no reboot loop!)
         HomeBrandStrategy.Plan miDead = HomeBrandStrategy.evaluate(
                 "Xiaomi", "Xiaomi", "MiTV-ASTP0", "9", 28,
                 false, false, false, false, false, "com.mitv.tvhome/.MainActivityUserMode",
                 true, true, true, false, HomeSetupPolicy.GuardMode.WINDOW_PULLBACK,
-                true, false, false, true, false, false);
-        check("xiaomi_dead_service_uses_local_rebind_not_adb",
+                true, false, false, true, false, false, false, false);
+        check("xiaomi_dead_service_without_v4_bridge_routes_auto_setup_for_bridge_guard",
                 miDead.approach == HomeBrandStrategy.Approach.GUARD_FIRST
-                && miDead.canDirectRebindLocal
+                && !miDead.canDirectRebindLocal
                 && miDead.serviceUnbound
-                && miDead.heroAction == HomeBrandStrategy.HeroAction.REBIND_GUARD_LOCAL
+                && miDead.heroAction == HomeBrandStrategy.HeroAction.RUN_AUTO_SETUP
                 && miDead.steps.length == 4
-                && miDead.steps[1].status == HomeBrandStrategy.StepStatus.DONE
+                && miDead.steps[1].status == HomeBrandStrategy.StepStatus.ACTION
                 && miDead.steps[2].status == HomeBrandStrategy.StepStatus.WARNING);
+
+        // 2b. Xiaomi with v4 Shell Bridge already ready (not yet active) -> instant local activation (zero ADB!)
+        HomeBrandStrategy.Plan miBridgeReady = HomeBrandStrategy.evaluate(
+                "Xiaomi", "Xiaomi", "MiTV-ASTP0", "9", 28,
+                false, false, false, false, false, "com.mitv.tvhome/.MainActivityUserMode",
+                true, false, false, false, HomeSetupPolicy.GuardMode.WINDOW_PULLBACK,
+                true, false, false, true, false, false, false, true);
+        check("xiaomi_v4_bridge_ready_activates_locally",
+                miBridgeReady.canDirectRebindLocal
+                && miBridgeReady.heroAction == HomeBrandStrategy.HeroAction.REBIND_GUARD_LOCAL);
+
+        // 2c. Xiaomi with Shell Bridge Home Guard ACTIVE (even while Accessibility serviceConnected=false!) -> READY & ALL GREEN!
+        HomeBrandStrategy.Plan miBridgeActive = HomeBrandStrategy.evaluate(
+                "Xiaomi", "Xiaomi", "MiTV-ASTP0", "9", 28,
+                false, false, false, false, false, "com.mitv.tvhome/.MainActivityUserMode",
+                true, true, true, false, HomeSetupPolicy.GuardMode.WINDOW_PULLBACK,
+                true, false, false, true, false, false, true, true);
+        check("xiaomi_bridge_home_guard_active_is_ready_even_when_accessibility_dead",
+                miBridgeActive.ready
+                && !miBridgeActive.serviceUnbound
+                && miBridgeActive.overallStatus == HomeBrandStrategy.StepStatus.DONE
+                && "实时守护运行中".equals(miBridgeActive.overallStatusLabel)
+                && miBridgeActive.steps[1].status == HomeBrandStrategy.StepStatus.DONE
+                && miBridgeActive.steps[2].status == HomeBrandStrategy.StepStatus.DONE
+                && miBridgeActive.heroAction == HomeBrandStrategy.HeroAction.TEST_HOME_NOW);
 
         // 3. Fresh Xiaomi without permission or picker/accessibility -> inline 5555 auto setup + Xiaomi ADB tip
         HomeBrandStrategy.Plan miFresh = HomeBrandStrategy.evaluate(

@@ -4367,6 +4367,7 @@ class Diagnostics { static final List<String> events = Collections.synchronizedL
 class TaskBridgeServer {
     static final String DESCRIPTOR = "com.pilipala.tvhome.TaskBridge.v1";
     static final int VOLUME_PROTOCOL_VERSION = 3;
+    static final int HOME_GUARD_PROTOCOL_VERSION = 1;
 }
 class HealthPanel {
     static String date(long s) { return s == 0 ? "尚无记录" : String.valueOf(s); }

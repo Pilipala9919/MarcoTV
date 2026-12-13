@@ -655,6 +655,9 @@ final class SettingsScreen extends LinearLayout {
                         text = "● 窗口回拉（兼容模式）";
                         fg = DesignTokens.SUCCESS_FG; bgColor = DesignTokens.SUCCESS_BG; stroke = DesignTokens.SUCCESS_STROKE;
                     }
+                } else if (TaskBridgeClient.homeGuardActive()) {
+                    text = "● 任务桥实时守护";
+                    fg = DesignTokens.SUCCESS_FG; bgColor = DesignTokens.SUCCESS_BG; stroke = DesignTokens.SUCCESS_STROKE;
                 } else if (HomeSetup.serviceEnabled(host)) {
                     text = "● Home 服务未绑定";
                     fg = DesignTokens.CAUTION; bgColor = DesignTokens.CAUTION_BG; stroke = DesignTokens.CAUTION_STROKE;
@@ -777,6 +780,7 @@ final class SettingsScreen extends LinearLayout {
                     if (dm == HomeSetupPolicy.GuardMode.NATIVE_KEYS_ONLY) return "原厂按键";
                     return "窗口回拉";
                 }
+                if (TaskBridgeClient.homeGuardActive()) return "任务桥实时守护";
                 if (HomeSetup.serviceEnabled(host)) return "已允许未连接";
                 return BuildEdition.RESTRICTED ? "受限兼容 · 未启用" : "未启用";
             }

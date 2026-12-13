@@ -354,6 +354,7 @@ public final class MainActivity extends Activity {
         Diagnostics.foreground(true);
         fullscreen();
         TaskBridgeClient.sync(this);
+        LocalHomeAuthorizer.ensureBridgeSilentAsync(this);
         if(getIntent().getBooleanExtra("wake_recovery",false)){
             getIntent().removeExtra("wake_recovery");
             Diagnostics.event("WAKE_HOME_RESTORED");

@@ -117,6 +117,22 @@ final class HomeBrandStrategy {
                          HomeSetupPolicy.GuardMode guardMode, boolean bootHomeEnabled,
                          boolean homeVerified, boolean bootConfirmed, boolean bridgeConnected,
                          boolean bridgeVolumeReady, boolean keyFilterStuck) {
+        return evaluate(manufacturer, brand, model, androidRelease, sdkInt,
+                restricted, paused, hasPicker, hasAccessibility,
+                nativeHomeOurs, currentHomeComponent, secureAuthorized,
+                compatEnabled, serviceEnabled, serviceConnected,
+                guardMode, bootHomeEnabled, homeVerified, bootConfirmed,
+                bridgeConnected, bridgeVolumeReady, keyFilterStuck, false, false);
+    }
+
+    static Plan evaluate(String manufacturer, String brand, String model, String androidRelease, int sdkInt,
+                         boolean restricted, boolean paused, boolean hasPicker, boolean hasAccessibility,
+                         boolean nativeHomeOurs, String currentHomeComponent, boolean secureAuthorized,
+                         boolean compatEnabled, boolean serviceEnabled, boolean serviceConnected,
+                         HomeSetupPolicy.GuardMode guardMode, boolean bootHomeEnabled,
+                         boolean homeVerified, boolean bootConfirmed, boolean bridgeConnected,
+                         boolean bridgeVolumeReady, boolean keyFilterStuck,
+                         boolean bridgeHomeGuardActive, boolean bridgeHomeGuardSupported) {
         String family = HomeDeviceGuide.family(manufacturer, brand);
         String safeModel = (model == null || model.trim().isEmpty()) ? "Android TV" : model.trim();
         String safeRel = (androidRelease == null || androidRelease.trim().isEmpty()) ? String.valueOf(sdkInt) : androidRelease.trim();
@@ -125,41 +141,56 @@ final class HomeBrandStrategy {
         HomeSetupPolicy.GuardMode mode = guardMode == null ? HomeSetupPolicy.GuardMode.WINDOW_PULLBACK : guardMode;
 
         boolean nativeActive = !restricted && nativeHomeOurs;
-        boolean guardActive = !paused && !nativeActive && compatEnabled && serviceEnabled && serviceConnected
+        boolean accessibilityGuardActive = !paused && !nativeActive && compatEnabled && serviceEnabled && serviceConnected
                 && mode != HomeSetupPolicy.GuardMode.NATIVE_KEYS_ONLY;
+        boolean shellGuardActive = !paused && !nativeActive && compatEnabled && bridgeHomeGuardActive
+                && mode != HomeSetupPolicy.GuardMode.NATIVE_KEYS_ONLY;
+        boolean guardActive = accessibilityGuardActive || shellGuardActive;
         boolean nativeKeysOnly = !paused && !nativeActive && mode == HomeSetupPolicy.GuardMode.NATIVE_KEYS_ONLY;
         boolean ready = !paused && (nativeActive || guardActive);
-        boolean serviceUnbound = !paused && !nativeActive && compatEnabled && serviceEnabled && !serviceConnected;
-        boolean canDirectRebindLocal = !paused && !nativeActive && secureAuthorized
-                && (restricted || !hasPicker || approach == Approach.GUARD_FIRST || serviceUnbound);
+        boolean serviceUnbound = !paused && !nativeActive && !shellGuardActive
+                && compatEnabled && serviceEnabled && !serviceConnected;
+        // Only take the local-only (no-ADB) path when Shell Bridge Guard is already supported in-memory,
+        // or when accessibility hasn't hit a dead unbound state on a secure-authorized non-picker TV.
+        // If accessibility is stuck unbound and Shell Bridge Guard isn't running yet, route to RUN_AUTO_SETUP
+        // so one click connects local 5555 ADB and immediately activates the Shell Bridge Home Guard!
+        boolean canDirectRebindLocal = !paused && !nativeActive
+                && (bridgeHomeGuardSupported
+                        || (secureAuthorized && !serviceUnbound && (restricted || !hasPicker || approach == Approach.GUARD_FIRST)));
 
         // Step 1: Brand & capability identification
         String step1Detail;
         if (restricted) {
-            step1Detail = family + "（受限兼容版），不申请系统默认桌面，自动走桌面守护路线";
+            step1Detail = family + "（受限兼容版），不申请系统默认桌面，自动匹配实时桌面守护";
         } else if (hasPicker && approach != Approach.GUARD_FIRST) {
             step1Detail = family + " 开放系统默认桌面入口，可直接切换为原生默认桌面";
         } else if (approach == Approach.GUARD_FIRST && !hasPicker) {
-            step1Detail = family + " 系统锁定原厂桌面，自动匹配「桌面守护 + 开机自启」";
+            step1Detail = family + " 锁定原厂桌面，自动匹配「任务桥实时守护 ＋ 开机自启」";
         } else if (hasAccessibility) {
-            step1Detail = family + " 开放无障碍入口，可直接启用「桌面守护 + 开机自启」";
+            step1Detail = family + " 开放无障碍入口，支持无障碍或任务桥实时守护";
         } else {
-            step1Detail = family + " 未开放默认桌面/无障碍直达入口，支持本机 5555 自动授权";
+            step1Detail = family + " 未开放默认桌面/无障碍直达入口，支持本机 5555 一键匹配最优方案";
         }
         Step step1 = new Step("1. 识别电视品牌与系统能力", step1Detail, StepStatus.DONE);
 
         // Step 2: Permission / channel readiness
         Step step2;
         if (nativeActive) {
-            step2 = new Step("2. 授权与设置通道", "系统原生默认桌面已授权生效，无需额外调试", StepStatus.DONE);
-        } else if (secureAuthorized) {
-            step2 = new Step("2. 授权与设置通道", "已具备系统设置权限，免连电脑可直接启用与重绑守护", StepStatus.DONE);
+            step2 = new Step("2. 授权与实时通道", "系统原生默认桌面已生效，无需后台守护或调试", StepStatus.DONE);
+        } else if (shellGuardActive) {
+            step2 = new Step("2. 授权与实时通道", "任务桥实时守护通道已连接（免无障碍、断电重启可静默自启）", StepStatus.DONE);
+        } else if (bridgeHomeGuardSupported) {
+            step2 = new Step("2. 授权与实时通道", "实时任务桥已就绪，点右侧主按钮即可立即激活守护", StepStatus.DONE);
+        } else if (secureAuthorized && !serviceUnbound) {
+            step2 = new Step("2. 授权与实时通道", "已具备系统设置权限，点右侧即可直接启用守护或升级任务桥", StepStatus.DONE);
+        } else if (secureAuthorized && serviceUnbound) {
+            step2 = new Step("2. 授权与实时通道", "系统辅助服务未绑定；点右侧自动通过本机 5555 启动实时任务桥接管（无需重启）", StepStatus.ACTION);
         } else if (hasPicker && !restricted && approach != Approach.GUARD_FIRST) {
-            step2 = new Step("2. 授权与设置通道", "已检测到系统默认桌面选择器，无需开启 ADB 调试", StepStatus.DONE);
+            step2 = new Step("2. 授权与实时通道", "已检测到系统默认桌面选择器，无需开启 ADB 调试", StepStatus.DONE);
         } else if (hasAccessibility) {
-            step2 = new Step("2. 授权与设置通道", "已检测到系统无障碍入口，打开 Marco TV 开关即可（无需 ADB）", StepStatus.ACTION);
+            step2 = new Step("2. 授权与实时通道", "已检测到系统无障碍入口，打开 Marco TV 开关即可（无需 ADB）", StepStatus.ACTION);
         } else {
-            step2 = new Step("2. 授权与设置通道", "需在本机开启普通网络调试（5555 端口），再一键自动授权", StepStatus.ACTION);
+            step2 = new Step("2. 授权与实时通道", "需开启本机普通网络调试（5555），再点右侧一键完成授权与实时守护", StepStatus.ACTION);
         }
 
         // Step 3: Active takeover / guard binding
@@ -169,8 +200,12 @@ final class HomeBrandStrategy {
         } else if (paused) {
             step3 = new Step("3. 默认桌面与守护状态", "自动恢复守护已暂停（系统当前桌面保持不变）", StepStatus.WARNING);
         } else if (nativeActive) {
-            step3 = new Step("3. 默认桌面与守护状态", "系统默认桌面已生效，已停止额外 Home 拦截", StepStatus.DONE);
-        } else if (guardActive) {
+            step3 = new Step("3. 默认桌面与守护状态", "系统原生默认桌面已生效，已停止额外 Home 拦截", StepStatus.DONE);
+        } else if (shellGuardActive && accessibilityGuardActive) {
+            step3 = new Step("3. 默认桌面与守护状态", "双引擎守护运行中 · 任务桥实时直控 ＋ 辅助服务兜底", StepStatus.DONE);
+        } else if (shellGuardActive) {
+            step3 = new Step("3. 默认桌面与守护状态", "实时桌面守护已生效 · 任务桥直控 Home（音量和方向键交由系统处理）", StepStatus.DONE);
+        } else if (accessibilityGuardActive) {
             String modeDesc = mode == HomeSetupPolicy.GuardMode.KEY_FILTER
                     ? (bridgeVolumeReady ? "快速 Home ＋ 任务桥（音量辅助已就绪）" : "快速 Home（无桥临时让渡模式）")
                     : "窗口回拉（兼容模式，音量和方向键交由系统处理）";
@@ -178,7 +213,7 @@ final class HomeBrandStrategy {
         } else if (nativeKeysOnly) {
             step3 = new Step("3. 默认桌面与守护状态", "已选择原厂按键（不自动回拉，保留全部原厂按键手感）", StepStatus.DONE);
         } else if (serviceUnbound) {
-            step3 = new Step("3. 默认桌面与守护状态", "系统已写入允许列表但尚未绑定连接（点右侧一键重绑；小米覆盖安装后若仍未连可重启一次）", StepStatus.WARNING);
+            step3 = new Step("3. 默认桌面与守护状态", "本机辅助服务被系统挂起未绑定，点右侧一键启动任务桥即可立即生效", StepStatus.WARNING);
         } else {
             String currentShort = shortComponentName(currentHomeComponent);
             step3 = new Step("3. 默认桌面与守护状态", "尚未接管（当前原厂桌面：" + currentShort + "）", StepStatus.ACTION);
@@ -189,16 +224,16 @@ final class HomeBrandStrategy {
         if (paused || nativeKeysOnly) {
             step4 = new Step("4. 开机自启与 Home 实测", "当前未启用自动接管，按需恢复即可重新开启开机自启", StepStatus.PENDING);
         } else if (!ready) {
-            step4 = new Step("4. 开机自启与 Home 实测", bootHomeEnabled ? "开机自启已勾选，等待第 3 步生效后实测实体 Home 与重启" : "完成第 3 步后自动开启开机自启并进入 Home 验证", StepStatus.PENDING);
+            step4 = new Step("4. 开机自启与 Home 实测", bootHomeEnabled ? "开机自启已勾选，点右侧一键激活实时守护后即可实测实体 Home" : "完成第 3 步后自动开启开机自启并进入 Home 实测", StepStatus.PENDING);
         } else if (homeVerified && bootConfirmed) {
             step4 = new Step("4. 开机自启与 Home 实测", "开机自启已开 · 实体 Home 与重启效果均已验证", StepStatus.DONE);
         } else if (homeVerified) {
-            step4 = new Step("4. 开机自启与 Home 实测", "开机自启已开 · 实体 Home 已通过，方便时重启电视确认开机进入", StepStatus.DONE);
+            step4 = new Step("4. 开机自启与 Home 实测", "开机自启已开 · 实体 Home 已实测通过！", StepStatus.DONE);
         } else {
-            step4 = new Step("4. 开机自启与 Home 实测", "开机自启已开 · 请点右侧测试实体 Home 键返回效果", StepStatus.ACTION);
+            step4 = new Step("4. 开机自启与 Home 实测", "开机自启已开 · 点右侧立即实测实体 Home 键返回效果", StepStatus.ACTION);
         }
 
-        // Hero action: ONE clear advancing action, zero spinning popups
+        // Hero action: ONE clear advancing action that genuinely executes the best brand strategy
         HeroAction heroAction;
         String heroTitle;
         String heroSubtitle;
@@ -208,28 +243,34 @@ final class HomeBrandStrategy {
             heroSubtitle = "仅关闭 Marco 自身辅助服务以恢复原厂按键，不改动其他应用服务";
         } else if (paused) {
             heroAction = HeroAction.RESUME_SETUP;
-            heroTitle = "恢复推荐桌面守护与开机自启";
-            heroSubtitle = "按当前设备能力立即恢复，无需重新翻找菜单";
+            heroTitle = "一键恢复「" + family + "」推荐方案";
+            heroSubtitle = "按当前电视型号自动恢复原生桌面或任务桥实时守护并开启开机自启";
         } else if (ready) {
             heroAction = HeroAction.TEST_HOME_NOW;
             heroTitle = homeVerified ? "再次测试实体 Home 键" : "立即测试实体 Home 键返回";
             heroSubtitle = "返回桌面后打开任意应用再按 Home 键，90 秒内自动记录实测结果";
         } else if (canDirectRebindLocal) {
             heroAction = HeroAction.REBIND_GUARD_LOCAL;
-            heroTitle = serviceUnbound ? "一键重绑并激活桌面守护" : "一键启用桌面守护与开机自启";
-            heroSubtitle = "已具备系统权限，免连调试直接在本页完成重绑、守护启用与开机自启";
+            heroTitle = bridgeHomeGuardSupported ? "立即激活任务桥实时守护" : "一键启用桌面守护与开机自启";
+            heroSubtitle = bridgeHomeGuardSupported
+                    ? "实时任务桥已就绪，点击立即生效（无需重启、保留原厂音量手感）"
+                    : "已具备系统权限，在本页直接启用桌面守护与开机自启";
         } else if (!restricted && hasPicker && approach != Approach.GUARD_FIRST) {
             heroAction = HeroAction.ENABLE_NATIVE_PICKER;
-            heroTitle = "一键设为系统默认桌面";
+            heroTitle = "一键设为系统原生默认桌面";
             heroSubtitle = "直接调起系统默认桌面选择页，选择 Marco TV 并设为「始终」即可";
-        } else if (hasAccessibility) {
+        } else if (hasAccessibility && !serviceUnbound) {
             heroAction = HeroAction.OPEN_ACCESSIBILITY;
             heroTitle = "前往无障碍开启桌面守护";
             heroSubtitle = "无需 ADB 调试；在系统无障碍列表中打开 Marco TV，返回即自动完成";
         } else {
             heroAction = HeroAction.RUN_AUTO_SETUP;
-            heroTitle = "一键自动配置默认启动";
-            heroSubtitle = "在本页实时连接本机 5555 调试，自动授权并配置默认桌面 / 守护与开机自启";
+            heroTitle = serviceUnbound
+                    ? "一键启动实时任务桥守护（无需重启）"
+                    : "一键匹配「" + family + "」方案并生效";
+            heroSubtitle = serviceUnbound
+                    ? "自动通过本机 5555 启动任务桥直控 Home 与防退回，绕过系统辅助服务挂起"
+                    : "自动连接本机 5555：支持原生直设则设默认桌面，锁桌面则自动启动实时任务桥守护";
         }
 
         // Overall status badge
@@ -239,11 +280,11 @@ final class HomeBrandStrategy {
             overallLabel = "需释放按键过滤";
             overallStatus = StepStatus.WARNING;
         } else if (ready) {
-            overallLabel = nativeActive ? "原生桌面已生效" : "桌面守护运行中";
+            overallLabel = nativeActive ? "原生桌面已生效" : (shellGuardActive ? "实时守护运行中" : "桌面守护运行中");
             overallStatus = StepStatus.DONE;
         } else if (serviceUnbound) {
-            overallLabel = "待绑定连接";
-            overallStatus = StepStatus.WARNING;
+            overallLabel = "可一键启动任务桥";
+            overallStatus = StepStatus.ACTION;
         } else if (paused) {
             overallLabel = "已暂停守护";
             overallStatus = StepStatus.WARNING;
@@ -255,6 +296,8 @@ final class HomeBrandStrategy {
         String modeNote;
         if (nativeActive) {
             modeNote = "当前由系统原生 HOME 直接生效，额外守护拦截已自动停止。";
+        } else if (shellGuardActive && !accessibilityGuardActive) {
+            modeNote = "当前由任务桥实时守护直控 Home 与防退回（无需无障碍、无需重启），音量和方向键交由系统处理。";
         } else if (mode == HomeSetupPolicy.GuardMode.KEY_FILTER) {
             modeNote = bridgeVolumeReady
                     ? "快速 Home ＋ 任务桥：直接拦截实体 Home，音量长按辅助已验证就绪。"
@@ -263,7 +306,7 @@ final class HomeBrandStrategy {
             modeNote = "原厂按键：不拦截按键也不自动回拉，保留全部原厂遥控手感。";
         } else {
             modeNote = bridgeConnected
-                    ? "窗口回拉：音量和方向键交由系统处理；任务桥已连接，也可切换「快速 Home」验证直接拦截。"
+                    ? "窗口回拉：音量和方向键交由系统处理；任务桥已连接，可直控 Home 与开机/唤醒恢复。"
                     : "窗口回拉（无桥推荐）：音量和方向键交由系统处理，开机与返回自动拉回 Marco TV。";
         }
 

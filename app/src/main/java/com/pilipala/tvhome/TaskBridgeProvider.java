@@ -23,6 +23,17 @@ public final class TaskBridgeProvider extends ContentProvider {
                     }
                     return true;
                 }
+                if(code==TaskBridgeServer.EVENT_HOME_TRIGGER){
+                    if(Binder.getCallingUid()!=2000)throw new SecurityException("shell setup only");
+                    data.enforceInterface(TaskBridgeServer.DESCRIPTOR);
+                    String json=data.readString();
+                    if(json!=null&&json.length()<=2048){
+                        try{
+                            TaskBridgeClient.onBridgeHomeTrigger(getContext(),peer,new org.json.JSONObject(json));
+                        }catch(Exception ignored){}
+                    }
+                    return true;
+                }
                 return super.onTransact(code,data,reply,flags);
             }
         };

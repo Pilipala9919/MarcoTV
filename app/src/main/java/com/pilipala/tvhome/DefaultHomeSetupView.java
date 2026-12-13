@@ -116,7 +116,8 @@ final class DefaultHomeSetupView extends FrameLayout implements DefaultHomePanel
         titleBox.setOrientation(LinearLayout.VERTICAL);
         TextView title = makeText("桌面启用与开机自启", 42, DesignTokens.TEXT_WHITE, true);
         title.setShadowLayer(px(5), 0, px(2), DesignTokens.DRAWER_TITLE_SHADOW);
-        TextView sub = makeText("按当前电视自动匹配方案，在本页一步推进生效", 20, DesignTokens.TEXT_SECONDARY, false);
+        TextView sub = makeText("按当前电视自动匹配方案，在本页一步推进生效", 20, DesignTokens.TEXT_PRIMARY_SOFT, false);
+        sub.setShadowLayer(px(3), 0, px(1), DesignTokens.DRAWER_HELP_SHADOW);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         subLp.topMargin = px(4);
         titleBox.addView(title);
@@ -266,7 +267,8 @@ final class DefaultHomeSetupView extends FrameLayout implements DefaultHomePanel
         rightCol.addView(progressBanner, progLp);
 
         // 2. Mode Switcher (2x2)
-        TextView modeSection = makeText("接管模式（单击即时切换）", 19, DesignTokens.TEXT_SECONDARY, true);
+        TextView modeSection = makeText("接管模式（单击即时切换）", 19, DesignTokens.TEXT_PRIMARY_SOFT, true);
+        modeSection.setShadowLayer(px(3), 0, px(1), DesignTokens.DRAWER_HELP_SHADOW);
         LinearLayout.LayoutParams modeSecLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         modeSecLp.topMargin = px(20);
         modeSecLp.bottomMargin = px(10);
@@ -290,7 +292,8 @@ final class DefaultHomeSetupView extends FrameLayout implements DefaultHomePanel
         mRow2Lp.topMargin = px(12);
         rightCol.addView(modeRow2, mRow2Lp);
 
-        modeNoteView = makeText("", 18, DesignTokens.TEXT_SECONDARY, false);
+        modeNoteView = makeText("", 18, DesignTokens.TEXT_PRIMARY_SOFT, false);
+        modeNoteView.setShadowLayer(px(3), 0, px(1), DesignTokens.DRAWER_HELP_SHADOW);
         modeNoteView.setMaxLines(2);
         modeNoteView.setEllipsize(TextUtils.TruncateAt.END);
         modeNoteView.setLineSpacing(px(3), 1.0f);
@@ -299,7 +302,8 @@ final class DefaultHomeSetupView extends FrameLayout implements DefaultHomePanel
         rightCol.addView(modeNoteView, mnLp);
 
         // 3. Direct Tools (2x2)
-        TextView toolSection = makeText("快捷工具", 19, DesignTokens.TEXT_SECONDARY, true);
+        TextView toolSection = makeText("快捷工具", 19, DesignTokens.TEXT_PRIMARY_SOFT, true);
+        toolSection.setShadowLayer(px(3), 0, px(1), DesignTokens.DRAWER_HELP_SHADOW);
         LinearLayout.LayoutParams toolSecLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         toolSecLp.topMargin = px(20);
         toolSecLp.bottomMargin = px(10);
@@ -335,7 +339,8 @@ final class DefaultHomeSetupView extends FrameLayout implements DefaultHomePanel
         TextView footerLeft = makeText("方向键选择   ·   确定直接执行   ·   返回退出", 19, DesignTokens.DRAWER_HELP_TEXT, false);
         footerLeft.setShadowLayer(px(3), 0, px(1), DesignTokens.DRAWER_HELP_SHADOW);
         footer.addView(footerLeft, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        footerRightView = makeText("", 19, DesignTokens.TEXT_SECONDARY, false);
+        footerRightView = makeText("", 19, DesignTokens.DRAWER_HELP_TEXT, false);
+        footerRightView.setShadowLayer(px(3), 0, px(1), DesignTokens.DRAWER_HELP_SHADOW);
         footer.addView(footerRightView);
         LinearLayout.LayoutParams footerLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         footerLp.topMargin = px(16);
@@ -445,8 +450,10 @@ final class DefaultHomeSetupView extends FrameLayout implements DefaultHomePanel
         for (int i = 0; i < 4; i++) styleToolButton(i, toolButtons[i].isFocused());
 
         boolean bootOn = HomeSetup.prefs(host).getBoolean("boot_home", false);
+        String bridgeFooter = TaskBridgeClient.homeGuardActive() ? "实时守护中"
+                : (TaskBridgeClient.connected() ? "已连接" : "未连接");
         footerRightView.setText("开机自启：" + (bootOn ? "已开启" : "未开启")
-                + "   ·   任务桥：" + (TaskBridgeClient.connected() ? "已连接" : "未连接"));
+                + "   ·   任务桥：" + bridgeFooter);
         updateBannerView();
     }
 

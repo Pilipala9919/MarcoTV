@@ -47,9 +47,31 @@ final class SystemIntegration {
         if (choice == null) return;
         prefs(context).edit().putString(PREF_USER_DESKTOP_CHOICE, choice.prefValue).commit();
     }
+    static String apkPath(Context context) {
+        if (context == null) return "";
+        try {
+            ApplicationInfo ai = context.getApplicationInfo();
+            return ai != null && ai.sourceDir != null ? ai.sourceDir : "";
+        } catch (RuntimeException ignored) {
+            return "";
+        }
+    }
+    static boolean bridgeHomeGuardSupported() {
+        return TaskBridgeClient.homeGuardSupported();
+    }
+    static boolean bridgeHomeGuardActive() {
+        return TaskBridgeClient.homeGuardActive();
+    }
+    static boolean configureBridgeGuardNow(Context context) {
+        if (!TaskBridgeClient.homeGuardSupported()) return false;
+        try {
+            TaskBridgeClient.configure(context, false);
+        } catch (Exception ignored) { }
+        return TaskBridgeClient.homeGuardActive();
+    }
     static HomeSetupPolicy.DesktopState desktopState(Context context) {
         SharedPreferences p = prefs(context);
-        return HomeSetupPolicy.resolveDesktopState(
+        HomeSetupPolicy.DesktopState base = HomeSetupPolicy.resolveDesktopState(
                 desktopChoice(context),
                 BuildEdition.RESTRICTED,
                 HomeSetup.paused(context),
@@ -65,6 +87,21 @@ final class SystemIntegration {
                 HomeKeyService.runtimeKeyFilterRequested,
                 HomeKeyService.runtimeModeApplied,
                 HomeKeyService.runtimeVolumeYieldFailed);
+        boolean nativeActive = !BuildEdition.RESTRICTED && homeIsOurs(context);
+        HomeSetupPolicy.GuardMode mode = guardMode(context);
+        if (!nativeActive && !HomeSetup.paused(context) && p.getBoolean("home_compat", false)
+                && mode != HomeSetupPolicy.GuardMode.NATIVE_KEYS_ONLY
+                && TaskBridgeClient.homeGuardActive()
+                && !HomeKeyService.connected
+                && !base.keyFilterStillActiveUnexpectedly) {
+            String eff = "任务桥实时守护（直控 Home，音量和方向键交由系统处理）";
+            String reason = base.userChoice == HomeSetupPolicy.DesktopChoice.NATIVE_HOME
+                    ? "原生 HOME 被固件锁定，已自动切换为任务桥实时守护（无需无障碍，音量和方向键交由系统处理）"
+                    : "无（任务桥实时守护运行中，无需重启或无障碍即可响应实体 Home）";
+            return new HomeSetupPolicy.DesktopState(base.userChoice, base.userChoiceLabel, eff, reason,
+                    false, false, false, false, false);
+        }
+        return base;
     }
     static void setGuardMode(Context context, HomeSetupPolicy.GuardMode mode) {
         HomeSetupPolicy.GuardMode target = mode == null ? HomeSetupPolicy.GuardMode.WINDOW_PULLBACK : mode;
@@ -1528,8 +1565,14 @@ final class SystemIntegration {
     }
     static String bridgeStatusLabel(Context context) {
         if (!TaskBridgeClient.connected()) return "未连接";
+        if (TaskBridgeClient.homeGuardActive()) {
+            String detail = TaskBridgeClient.homeTaskListenerActive() && TaskBridgeClient.homeKeyDeviceCount() > 0
+                    ? "任务栈＋实体 Home 双通道守护中"
+                    : (TaskBridgeClient.homeTaskListenerActive() ? "任务栈实时守护中" : "实体 Home 守护中");
+            return "已连接 · " + detail;
+        }
         if ("bridge_update_required".equals(TaskBridgeClient.volumeAssistReason())) {
-            return "已连接旧版任务桥（最近任务正常，需重启更新以启用音量辅助）";
+            return "已连接旧版任务桥（点一键配置可自动升级启用实时守护）";
         }
         if (TaskBridgeClient.volumeAudioWriteFailed()) {
             return "已连接 · 上次调音写入被系统拒绝（切换快速 Home 可重试）";

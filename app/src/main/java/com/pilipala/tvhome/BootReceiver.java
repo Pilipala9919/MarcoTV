@@ -40,6 +40,9 @@ public final class BootReceiver extends BroadcastReceiver {
             }
         }
         if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) SystemIntegration.refreshHomeService(context);
+        if (Intent.ACTION_BOOT_COMPLETED.equals(action) || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
+            LocalHomeAuthorizer.ensureBridgeSilentAsync(context);
+        }
         if (Intent.ACTION_BOOT_COMPLETED.equals(action)
                 && (nativeReset || HomeSetup.shouldOpenAfterBoot(context, true))) {
             String token = HomeSetup.tryBeginBootRecoveryRequest(context);

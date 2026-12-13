@@ -25,10 +25,30 @@ final class TaskBridgeClient {
     private static volatile boolean volumeAudioWriteFailed;
     private static volatile int volumeInputDevices;
     private static volatile String volumeAssistReason="disconnected";
+    private static volatile boolean homeGuardSupportedFlag;
+    private static volatile boolean homeGuardReady;
+    private static volatile boolean homeTaskListenerReady;
+    private static volatile int homeKeyDevices;
+    private static volatile String homeGuardReason="disconnected";
     private static final java.util.concurrent.CopyOnWriteArraySet<Runnable> stateListeners=new java.util.concurrent.CopyOnWriteArraySet<>();
     static boolean connected(){
         IBinder binder=service;
         return binder!=null&&binder.isBinderAlive();
+    }
+    static boolean homeGuardSupported(){
+        return connected()&&homeGuardSupportedFlag;
+    }
+    static boolean homeGuardActive(){
+        return connected()&&homeGuardSupportedFlag&&homeGuardReady;
+    }
+    static boolean homeTaskListenerActive(){
+        return connected()&&homeTaskListenerReady;
+    }
+    static int homeKeyDeviceCount(){
+        return connected()?homeKeyDevices:0;
+    }
+    static String homeGuardReason(){
+        return connected()?homeGuardReason:"disconnected";
     }
     static boolean volumeAssistActive(){
         return connected()&&volumeAssistReady;
@@ -82,6 +102,11 @@ final class TaskBridgeClient {
             volumeAudioWriteFailed=false;
             volumeInputDevices=0;
             volumeAssistReason="disconnected";
+            homeGuardSupportedFlag=false;
+            homeGuardReady=false;
+            homeTaskListenerReady=false;
+            homeKeyDevices=0;
+            homeGuardReason="disconnected";
         }
         stateListeners.clear();
     }
@@ -101,6 +126,11 @@ final class TaskBridgeClient {
             volumeAudioWriteFailed=false;
             volumeInputDevices=0;
             volumeAssistReason=binder==null?"disconnected":"initializing";
+            homeGuardSupportedFlag=false;
+            homeGuardReady=false;
+            homeTaskListenerReady=false;
+            homeKeyDevices=0;
+            homeGuardReason=binder==null?"disconnected":"initializing";
         }
         if(binder==null){
             notifyStateListener();
@@ -120,6 +150,11 @@ final class TaskBridgeClient {
                         volumeAudioWriteFailed=false;
                         volumeInputDevices=0;
                         volumeAssistReason="disconnected";
+                        homeGuardSupportedFlag=false;
+                        homeGuardReady=false;
+                        homeTaskListenerReady=false;
+                        homeKeyDevices=0;
+                        homeGuardReason="disconnected";
                         cleared=true;
                     }
                 }
@@ -141,6 +176,11 @@ final class TaskBridgeClient {
                     volumeAudioWriteFailed=false;
                     volumeInputDevices=0;
                     volumeAssistReason="disconnected";
+                    homeGuardSupportedFlag=false;
+                    homeGuardReady=false;
+                    homeTaskListenerReady=false;
+                    homeKeyDevices=0;
+                    homeGuardReason="disconnected";
                 }
             }
         }
@@ -151,6 +191,44 @@ final class TaskBridgeClient {
                 &&status.has("volumeAudioReady")
                 &&status.has("volumeInputDeviceCount")
                 &&status.has("volumeAssistReason");
+    }
+    static boolean supportsHomeGuardProtocol(JSONObject status){
+        return status!=null
+                &&status.optInt("homeGuardProtocolVersion",0)>=TaskBridgeServer.HOME_GUARD_PROTOCOL_VERSION
+                &&status.has("homeGuardActive");
+    }
+    static void onBridgeHomeTrigger(Context context,IBinder sender,JSONObject payload){
+        if(payload==null)return;
+        ConnectionSlot slot=currentSlot;
+        if(sender==null||slot.binder!=sender)return;
+        Context ctx=context!=null?context.getApplicationContext():appContext;
+        if(ctx==null)return;
+        if(HomeSetup.paused(ctx)||SystemIntegration.homeIsOurs(ctx))return;
+        if(!SystemIntegration.prefs(ctx).getBoolean("home_compat",false))return;
+        if(SystemIntegration.guardMode(ctx)==HomeSetupPolicy.GuardMode.NATIVE_KEYS_ONLY)return;
+        String source=payload.optString("source","bridge_key");
+        boolean recentApps=payload.optBoolean("recentApps",false);
+        long now=SystemClock.elapsedRealtime();
+        Intent intent=SystemIntegration.homeIntent(ctx)
+                .addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                .putExtra("home_press_handled",true)
+                .putExtra("bridge_home_guard",true)
+                .putExtra("recent_apps",recentApps)
+                .putExtra("home_return_source",source)
+                .putExtra("home_return_at",now);
+        if(recentApps){
+            HomeSetup.cancelPendingShortPress();
+            HomeSetup.clearPendingHomeEvent(ctx);
+        }else{
+            String evSource="bridge_key".equals(source)?HomeSetup.SOURCE_COMPAT_KEY:HomeSetup.SOURCE_WINDOW_FALLBACK;
+            intent.putExtra(HomeSetup.EXTRA_EVENT_TOKEN,HomeSetup.issueHomeEvent(ctx,evSource));
+        }
+        try{
+            ctx.startActivity(intent);
+            Diagnostics.event("BRIDGE_HOME_GUARD_LAUNCH");
+        }catch(RuntimeException ignored){
+            if(!recentApps)HomeSetup.clearPendingHomeEvent(ctx);
+        }
     }
     static void onServerStateChanged(Context context,JSONObject status){
         ConnectionSlot slot=currentSlot;
@@ -163,9 +241,11 @@ final class TaskBridgeClient {
         if(context!=null)appContext=context.getApplicationContext();
         Context ctx=appContext;
         boolean allowed=ctx!=null&&shouldEnableVolumeAssist(ctx);
-        applyServerStatusForSlot(ctx,slot.gen,sender,allowed,status);
+        boolean guardAllowed=ctx!=null&&shouldEnableHomeGuard(ctx);
+        applyServerStatusForSlot(ctx,slot.gen,sender,allowed,guardAllowed,status);
     }
-    private static boolean applyServerStatusForSlot(Context ctx,long gen,IBinder pinned,boolean allowedByClient,JSONObject status){
+    private static boolean applyServerStatusForSlot(Context ctx,long gen,IBinder pinned,boolean allowedByClient,
+                                                    boolean guardAllowedByClient,JSONObject status){
         boolean changed;
         boolean readyChanged;
         synchronized(slotLock){
@@ -176,6 +256,11 @@ final class TaskBridgeClient {
             boolean prevWriteFailed=volumeAudioWriteFailed;
             int prevDevices=volumeInputDevices;
             String prevReason=volumeAssistReason;
+            boolean prevHgSupported=homeGuardSupportedFlag;
+            boolean prevHgReady=homeGuardReady;
+            boolean prevHgTask=homeTaskListenerReady;
+            int prevHgKeys=homeKeyDevices;
+            String prevHgReason=homeGuardReason;
             if(!supportsVolumeAssistProtocol(status)){
                 volumeAssistReady=false;
                 volumeAudioReady=false;
@@ -194,9 +279,25 @@ final class TaskBridgeClient {
                 volumeInputDevices=devices;
                 volumeAssistReason=nextReady?"ready":(!allowedByClient?"key_filter_inactive":reason);
             }
+            if(!supportsHomeGuardProtocol(status)){
+                homeGuardSupportedFlag=false;
+                homeGuardReady=false;
+                homeTaskListenerReady=false;
+                homeKeyDevices=0;
+                homeGuardReason=alive?"bridge_update_required":"disconnected";
+            }else{
+                homeGuardSupportedFlag=alive;
+                boolean nextHg=alive&&guardAllowedByClient&&status.optBoolean("homeGuardActive",false);
+                homeGuardReady=nextHg;
+                homeTaskListenerReady=alive&&status.optBoolean("homeTaskListenerActive",false);
+                homeKeyDevices=alive?status.optInt("homeKeyDeviceCount",0):0;
+                homeGuardReason=status.optString("homeGuardReason",nextHg?"ready":(!guardAllowedByClient?"disabled":"unavailable"));
+            }
             readyChanged=(prevReady!=volumeAssistReady);
             changed=readyChanged||(prevAudio!=volumeAudioReady)||(prevWriteFailed!=volumeAudioWriteFailed)
-                    ||(prevDevices!=volumeInputDevices)||!prevReason.equals(volumeAssistReason);
+                    ||(prevDevices!=volumeInputDevices)||!prevReason.equals(volumeAssistReason)
+                    ||(prevHgSupported!=homeGuardSupportedFlag)||(prevHgReady!=homeGuardReady)
+                    ||(prevHgTask!=homeTaskListenerReady)||(prevHgKeys!=homeKeyDevices)||!prevHgReason.equals(homeGuardReason);
         }
         if(changed){
             if(ctx!=null&&readyChanged)HomeKeyService.syncRuntimeKeyFilter(ctx);
@@ -220,12 +321,18 @@ final class TaskBridgeClient {
                 boolean cleared=false;
                 synchronized(slotLock){
                     if(currentSlot.gen==queued.gen&&!connected()
-                            &&(volumeAssistReady||volumeInputDevices!=0||volumeAudioReady||volumeAudioWriteFailed)){
+                            &&(volumeAssistReady||volumeInputDevices!=0||volumeAudioReady||volumeAudioWriteFailed
+                                    ||homeGuardSupportedFlag||homeGuardReady||homeTaskListenerReady||homeKeyDevices!=0)){
                         volumeAssistReady=false;
                         volumeAudioReady=false;
                         volumeAudioWriteFailed=false;
                         volumeInputDevices=0;
                         volumeAssistReason="disconnected";
+                        homeGuardSupportedFlag=false;
+                        homeGuardReady=false;
+                        homeTaskListenerReady=false;
+                        homeKeyDevices=0;
+                        homeGuardReason="disconnected";
                         cleared=true;
                     }
                 }
@@ -241,12 +348,18 @@ final class TaskBridgeClient {
                 boolean cleared=false;
                 synchronized(slotLock){
                     if(currentSlot.gen==queued.gen&&currentSlot.binder==active
-                            &&(volumeAssistReady||volumeInputDevices!=0||volumeAudioReady||volumeAudioWriteFailed)){
+                            &&(volumeAssistReady||volumeInputDevices!=0||volumeAudioReady||volumeAudioWriteFailed
+                                    ||homeGuardSupportedFlag||homeGuardReady||homeTaskListenerReady||homeKeyDevices!=0)){
                         volumeAssistReady=false;
                         volumeAudioReady=false;
                         volumeAudioWriteFailed=false;
                         volumeInputDevices=0;
                         volumeAssistReason="disconnected";
+                        homeGuardSupportedFlag=false;
+                        homeGuardReady=false;
+                        homeTaskListenerReady=false;
+                        homeKeyDevices=0;
+                        homeGuardReason="disconnected";
                         cleared=true;
                     }
                 }
@@ -317,8 +430,18 @@ final class TaskBridgeClient {
                 &&p.getBoolean("home_compat",false)
                 &&!p.getBoolean("setup_accessibility_pending",false)
                 &&SystemIntegration.guardMode(context).handlesWakeFallback()
-                &&HomeSetup.serviceEnabled(context)
+                &&(HomeSetup.serviceEnabled(context)||homeGuardSupported())
                 &&wakePref
+                &&!homePkg.isEmpty();
+    }
+    static boolean shouldEnableHomeGuard(Context context){
+        SharedPreferences p=SystemIntegration.prefs(context);
+        String homePkg=configuredHomePackage(context);
+        return !HomeSetup.paused(context)
+                &&!SystemIntegration.homeIsOurs(context)
+                &&p.getBoolean("home_compat",false)
+                &&!p.getBoolean("setup_accessibility_pending",false)
+                &&SystemIntegration.guardMode(context)!=HomeSetupPolicy.GuardMode.NATIVE_KEYS_ONLY
                 &&!homePkg.isEmpty();
     }
     static boolean shouldEnableVolumeAssist(Context context){
@@ -357,7 +480,15 @@ final class TaskBridgeClient {
             if(pinned==null||!pinned.isBinderAlive())throw new IOException("任务服务未连接");
             String homePkg=configuredHomePackage(context);
             boolean wake=shouldEnableWake(context);
+            boolean wantsHomeGuard=shouldEnableHomeGuard(context);
             boolean wantsVolAssist=shouldEnableVolumeAssist(context);
+            boolean recentsOn=false;
+            int doubleMs=400;
+            if(HomeSetup.unlocked(context)){
+                SharedPreferences homePrefs=context.getSharedPreferences("home",0);
+                recentsOn=homePrefs.getBoolean("recent_enabled",false);
+                doubleMs=homePrefs.getInt("recent_double_ms",400);
+            }
             boolean keyFilterTarget=isKeyFilterTargetActive(context);
             synchronized(slotLock){
                 if(!keyFilterTarget&&pendingRetryGeneration==gen){
@@ -373,7 +504,9 @@ final class TaskBridgeClient {
                     continue;
                 }
                 boolean peerSupportsCurrent=supportsVolumeAssistProtocol(preStatus);
+                boolean peerSupportsHomeGuard=supportsHomeGuardProtocol(preStatus);
                 boolean sendVolAssist=peerSupportsCurrent&&wantsVolAssist;
+                boolean sendHomeGuard=peerSupportsHomeGuard&&wantsHomeGuard;
                 boolean sendRetry=false;
                 synchronized(slotLock){
                     if(currentSlot.gen==gen&&currentSlot.binder==pinned){
@@ -387,7 +520,11 @@ final class TaskBridgeClient {
                         }
                     }
                 }
-                JSONObject req=new JSONObject().put("action","configure").put("wake",wake).put("home",homePkg).put("volumeAssist",sendVolAssist);
+                JSONObject req=new JSONObject().put("action","configure").put("wake",wake).put("home",homePkg)
+                        .put("volumeAssist",sendVolAssist)
+                        .put("homeGuard",sendHomeGuard)
+                        .put("recentsEnabled",recentsOn)
+                        .put("doublePressMs",doubleMs);
                 if(sendRetry)req.put("retryVolumeAssist",true);
                 callOn(pinned,req);
                 if(isSlotStale(gen,pinned)){
@@ -399,7 +536,7 @@ final class TaskBridgeClient {
                     if(currentSlot.binder==null)throw new IOException("任务服务连接已变更");
                     continue;
                 }
-                if(applyServerStatusForSlot(appContext,gen,pinned,sendVolAssist,status)){
+                if(applyServerStatusForSlot(appContext,gen,pinned,sendVolAssist,sendHomeGuard,status)){
                     return status;
                 }
                 if(currentSlot.binder==null)throw new IOException("任务服务连接已变更");

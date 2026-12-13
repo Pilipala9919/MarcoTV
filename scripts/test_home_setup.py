@@ -7,7 +7,7 @@ from build import ROOT, JDK, ANDROID, executable
 
 def run_checked(cmd, *, timeout=None):
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         if exc.stdout:
             out = exc.stdout.decode('utf-8', 'replace') if isinstance(exc.stdout, bytes) else exc.stdout
@@ -260,7 +260,7 @@ android_stubs={
  'android/content/BroadcastReceiver.java': '''package android.content;
  public abstract class BroadcastReceiver { public abstract void onReceive(Context context,Intent intent); }''',
  'android/content/pm/ApplicationInfo.java': '''package android.content.pm;
- public class ApplicationInfo { public static final int FLAG_SYSTEM=1; public boolean enabled=true; public int flags; }''',
+ public class ApplicationInfo { public static final int FLAG_SYSTEM=1; public boolean enabled=true; public int flags; public String sourceDir=""; }''',
  'android/content/pm/ActivityInfo.java': '''package android.content.pm;
  public class ActivityInfo { public String packageName,name; public boolean enabled=true,exported=true; public ApplicationInfo applicationInfo=new ApplicationInfo(); }''',
  'android/content/pm/ResolveInfo.java': '''package android.content.pm;
@@ -341,6 +341,7 @@ android_stubs={
   public Context getApplicationContext(){return this;}
   public Context createDeviceProtectedStorageContext(){return this;}
   public String getPackageName(){return "com.pilipala.tvhome";}
+  public android.content.pm.ApplicationInfo getApplicationInfo(){return new android.content.pm.ApplicationInfo();}
   public PackageManager getPackageManager(){return pm;}
   public ContentResolver getContentResolver(){return resolver;}
   public SharedPreferences getSharedPreferences(String name,int mode){return "system_integration".equals(name)?sysPrefs:homePrefs;}

@@ -17,8 +17,14 @@ import java.util.concurrent.*;
 public final class TaskBridgeServer {
     static final String DESCRIPTOR="com.pilipala.tvhome.TaskBridge.v1";
     static final int EVENT_VOLUME_STATE=IBinder.FIRST_CALL_TRANSACTION+1;
+    static final int EVENT_HOME_TRIGGER=IBinder.FIRST_CALL_TRANSACTION+2;
     // Protocol v3 distinguishes fixed sticky-write-failure + per-node scan tolerance from f0983a3/e33d5ae v2 bridges.
     static final int VOLUME_PROTOCOL_VERSION=3;
+    // Home Guard protocol v1 adds real-time ITaskStackListener + hardware KEY_HOME/KEY_HOMEPAGE guard.
+    static final int HOME_GUARD_PROTOCOL_VERSION=1;
+    static final int KEY_CODE_HOME=102;      // Linux KEY_HOME (0x0066)
+    static final int KEY_CODE_HOMEPAGE=172;  // Linux KEY_HOMEPAGE (0x00ac)
+    private static final String TASK_STACK_DESCRIPTOR="android.app.ITaskStackListener";
     static final int STREAM_MUSIC=3;
     private static final int USE_DEFAULT_STREAM_TYPE=Integer.MIN_VALUE;
     private static final int FLAG_SHOW_UI=1;
@@ -33,6 +39,15 @@ public final class TaskBridgeServer {
     private final Class<?> api,powerApi,audioApi;
     private volatile boolean wakeRecovery;
     private volatile boolean volumeAssist;
+    private volatile boolean homeGuard;
+    private volatile boolean homeRecentsEnabled;
+    private volatile int homeDoublePressMs=400;
+    private volatile boolean homeTaskListenerActive;
+    private volatile boolean homePollFallbackActive;
+    private volatile long homeGuardTriggers;
+    private volatile long lastHomeKeyDownAt=-10000L;
+    private volatile long lastHomeTaskTriggerAt=-10000L;
+    private volatile String lastHomeTaskTriggerPkg="";
     private volatile boolean audioReadFailed;
     private volatile boolean audioWriteFailed;
     private volatile String audioFailureReason="";
@@ -41,14 +56,43 @@ public final class TaskBridgeServer {
     private volatile boolean connected;
     private volatile IBinder clientLifetime;
     private volatile String lastPublishedVolumeKey="";
+    private volatile Object registeredTaskListener;
+    private final Object taskListenerLock=new Object();
     private final Object wakeMonitor=new Object();
     private final ScheduledExecutorService volumeScheduler=Executors.newSingleThreadScheduledExecutor(r->{
         Thread t=new Thread(r,"MarcoTV-vol-repeat");
         t.setDaemon(true);
         return t;
     });
+    private final ScheduledExecutorService homeGuardExecutor=Executors.newSingleThreadScheduledExecutor(r->{
+        Thread t=new Thread(r,"MarcoTV-home-guard");
+        t.setDaemon(true);
+        return t;
+    });
     private final ConcurrentMap<String,InputReader> inputReaders=new ConcurrentHashMap<>();
+    private final ConcurrentMap<String,InputReader> homeKeyReaders=new ConcurrentHashMap<>();
     private final VolumeRepeatEngine volumeEngine;
+    private final Binder taskStackBinder=new Binder(){
+        @Override protected boolean onTransact(int code,Parcel data,Parcel reply,int flags)throws RemoteException{
+            if(code==INTERFACE_TRANSACTION){
+                reply.writeString(TASK_STACK_DESCRIPTOR);
+                return true;
+            }
+            if(code>=FIRST_CALL_TRANSACTION&&code<=LAST_CALL_TRANSACTION){
+                try{
+                    data.enforceInterface(TASK_STACK_DESCRIPTOR);
+                }catch(SecurityException ignored){
+                    return super.onTransact(code,data,reply,flags);
+                }
+                scheduleHomeForegroundCheck("task_stack",0L);
+                if(reply!=null&&(flags&IBinder.FLAG_ONEWAY)==0){
+                    reply.writeNoException();
+                }
+                return true;
+            }
+            return super.onTransact(code,data,reply,flags);
+        }
+    };
     private static final class InputReader {
         final String path;
         volatile boolean stopped;
@@ -370,6 +414,130 @@ public final class TaskBridgeServer {
     static Set<String> parseVolumeCapableEventPaths(String geteventOutput){
         return parseVolumeScanOutput(geteventOutput).capablePaths;
     }
+    /**
+     * Parses `getevent -p` (or `getevent -lp`) output and returns `/dev/input/event*` paths
+     * whose EV_KEY (0001) table declares KEY_HOME (0066) or KEY_HOMEPAGE (00ac).
+     */
+    static VolumeScanResult parseHomeKeyScanOutput(String geteventOutput){
+        Set<String> capable=new LinkedHashSet<>();
+        Set<String> unreadable=new LinkedHashSet<>();
+        boolean directoryFailed=false;
+        if(geteventOutput==null||geteventOutput.isEmpty()){
+            return new VolumeScanResult(capable,unreadable,false);
+        }
+        String currentPath=null;
+        boolean inKeySection=false;
+        boolean hasHome=false;
+        for(String raw:geteventOutput.split("\\r?\\n")){
+            String trimmed=raw.trim();
+            if(trimmed.isEmpty())continue;
+            int errStart=findPerDeviceScanErrorStart(trimmed);
+            if(errStart>=0){
+                if(errStart>0&&currentPath!=null){
+                    String prefix=trimmed.substring(0,errStart).trim();
+                    if(prefix.startsWith("KEY (0001):")){
+                        inKeySection=true;
+                        prefix=prefix.substring("KEY (0001):".length());
+                    }
+                    if(inKeySection&&(containsKeyToken(prefix,"0066","KEY_HOME")
+                            ||containsKeyToken(prefix,"00ac","KEY_HOMEPAGE"))){
+                        hasHome=true;
+                    }
+                }
+                String errText=trimmed.substring(errStart);
+                String lower=errText.toLowerCase(Locale.US);
+                boolean nodeGone=lower.contains("no such file")||lower.contains("no such device");
+                java.util.regex.Matcher evMatcher=EVENT_PATH_PATTERN.matcher(errText);
+                boolean matchedEventNode=false;
+                while(evMatcher.find()){
+                    matchedEventNode=true;
+                    if(!nodeGone)unreadable.add(evMatcher.group(1));
+                }
+                if(!matchedEventNode){
+                    boolean mentionsOtherChild=INPUT_CHILD_PATH_PATTERN.matcher(errText).find();
+                    if(!mentionsOtherChild&&INPUT_DIR_ONLY_PATTERN.matcher(errText).find()&&!nodeGone){
+                        directoryFailed=true;
+                    }
+                }
+                continue;
+            }
+            if(trimmed.startsWith("add device ")){
+                if(currentPath!=null&&hasHome)capable.add(currentPath);
+                currentPath=null;
+                inKeySection=false;
+                hasHome=false;
+                int colon=trimmed.indexOf(':');
+                if(colon>=0){
+                    String candidate=trimmed.substring(colon+1).trim();
+                    if(candidate.matches("/dev/input/event[0-9]+"))currentPath=candidate;
+                }
+                continue;
+            }
+            if(currentPath==null)continue;
+            if(trimmed.startsWith("KEY (0001):")){
+                inKeySection=true;
+                String rest=trimmed.substring("KEY (0001):".length());
+                if(containsKeyToken(rest,"0066","KEY_HOME")||containsKeyToken(rest,"00ac","KEY_HOMEPAGE")){
+                    hasHome=true;
+                }
+                continue;
+            }
+            if(trimmed.startsWith("name:")||trimmed.startsWith("events:")||trimmed.startsWith("input props:")
+                    ||trimmed.matches("[A-Z]+ \\([0-9a-fA-F]{4}\\):.*")){
+                inKeySection=false;
+                continue;
+            }
+            if(inKeySection&&(containsKeyToken(trimmed,"0066","KEY_HOME")
+                    ||containsKeyToken(trimmed,"00ac","KEY_HOMEPAGE"))){
+                hasHome=true;
+            }
+        }
+        if(currentPath!=null&&hasHome)capable.add(currentPath);
+        return new VolumeScanResult(capable,unreadable,directoryFailed);
+    }
+    static boolean isGuardedOemHomePackage(String foregroundPkg,String configuredOriginalHome){
+        if(foregroundPkg==null||foregroundPkg.isEmpty()||"com.pilipala.tvhome".equals(foregroundPkg))return false;
+        if(configuredOriginalHome==null||configuredOriginalHome.isEmpty())return false;
+        if(foregroundPkg.equals(configuredOriginalHome))return true;
+        return "com.mitv.tvhome".equals(configuredOriginalHome)&&"com.xiaomi.eetv.litehome".equals(foregroundPkg);
+    }
+    static boolean shouldThrottleHomeGuardTrigger(String source,String foregroundPkg,long nowMs,
+                                                  long lastTaskTriggerAt,String lastTaskTriggerPkg){
+        if("bridge_key".equals(source))return false;
+        long delta=nowMs-lastTaskTriggerAt;
+        if(delta<0L)return false;
+        String pkg=foregroundPkg==null?"":foregroundPkg;
+        String prev=lastTaskTriggerPkg==null?"":lastTaskTriggerPkg;
+        if(!pkg.isEmpty()&&!pkg.equals(prev)){
+            // Different OEM launcher package (e.g. com.mitv.tvhome -> com.xiaomi.eetv.litehome):
+            // allow rapid re-pull after a minimal 50ms debounce.
+            return delta<50L;
+        }
+        return delta<120L;
+    }
+    static JSONObject buildHomeGuardStatusJson(boolean configured,boolean connected,boolean taskListenerActive,
+                                               int homeKeyDeviceCount,boolean pollFallbackActive,
+                                               long triggerCount,String configuredOriginalHome)throws JSONException{
+        boolean hasTarget=configuredOriginalHome!=null&&!configuredOriginalHome.isEmpty();
+        boolean active=configured&&connected&&hasTarget&&(taskListenerActive||homeKeyDeviceCount>0||pollFallbackActive);
+        String reason;
+        if(!configured)reason="disabled";
+        else if(!connected)reason="disconnected";
+        else if(!hasTarget)reason="no_oem_target";
+        else if(!active)reason="no_trigger_channel";
+        else if(taskListenerActive&&homeKeyDeviceCount>0)reason="task_stack_and_input";
+        else if(taskListenerActive)reason="task_stack";
+        else if(homeKeyDeviceCount>0)reason="hardware_key";
+        else reason="foreground_poll";
+        return new JSONObject()
+                .put("homeGuardProtocolVersion",HOME_GUARD_PROTOCOL_VERSION)
+                .put("homeGuard",configured)
+                .put("homeGuardActive",active)
+                .put("homeTaskListenerActive",taskListenerActive)
+                .put("homeKeyDeviceCount",homeKeyDeviceCount)
+                .put("homeGuardTriggers",triggerCount)
+                .put("homeGuardReason",reason);
+    }
     private static boolean containsKeyToken(String line,String hexCode,String symbolName){
         if(line==null||line.isEmpty())return false;
         for(String rawToken:line.trim().split("\\s+")){
@@ -465,15 +633,21 @@ public final class TaskBridgeServer {
         try{ p.getOutputStream().close(); }catch(Throwable ignored){}
         try{ p.getErrorStream().close(); }catch(Throwable ignored){}
     }
-    private static VolumeScanResult probeVolumeScanLive(){
+    private static String probeGeteventOutputLive(){
         try{
             java.lang.Process p=new ProcessBuilder("/system/bin/getevent","-p").redirectErrorStream(true).start();
-            String output=readProcessOutputWithTimeout(p,3000L,262144);
-            if(output==null)return null;
-            return parseVolumeScanOutput(output);
+            return readProcessOutputWithTimeout(p,3000L,262144);
         }catch(Throwable ignored){
             return null;
         }
+    }
+    private static VolumeScanResult probeVolumeScanLive(){
+        String output=probeGeteventOutputLive();
+        return output==null?null:parseVolumeScanOutput(output);
+    }
+    private static VolumeScanResult probeHomeKeyScanLive(){
+        String output=probeGeteventOutputLive();
+        return output==null?null:parseHomeKeyScanOutput(output);
     }
     /** Pure-testable evaluator shared by TaskBridgeServer status, hotplug push, and unit checks. */
     static JSONObject buildVolumeStatusJson(boolean configured,boolean connected,
@@ -621,9 +795,20 @@ public final class TaskBridgeServer {
             JSONObject vol=buildVolumeStatusJson(volumeAssist,connected,audio,audioApi,
                     audioReadFailed,audioWriteFailed,audioFailureReason,
                     inputReaders.size(),volumeEngine.totalAdjustments(),volumeEngine.lastStopReason());
+            JSONObject hg=buildHomeGuardStatusJson(homeGuard,connected,homeTaskListenerActive,
+                    homeKeyReaders.size(),homePollFallbackActive,homeGuardTriggers,originalHome);
+            vol.put("homeGuardProtocolVersion",hg.optInt("homeGuardProtocolVersion"))
+                    .put("homeGuard",hg.optBoolean("homeGuard"))
+                    .put("homeGuardActive",hg.optBoolean("homeGuardActive"))
+                    .put("homeTaskListenerActive",hg.optBoolean("homeTaskListenerActive"))
+                    .put("homeKeyDeviceCount",hg.optInt("homeKeyDeviceCount"))
+                    .put("homeGuardTriggers",hg.optLong("homeGuardTriggers"))
+                    .put("homeGuardReason",hg.optString("homeGuardReason"));
             String key=vol.optBoolean("volumeAssistActive")+"|"+vol.optInt("volumeInputDeviceCount")
                     +"|"+vol.optBoolean("volumeAudioReady")+"|"+vol.optBoolean("volumeAudioWriteFailed")
-                    +"|"+vol.optString("volumeAssistReason");
+                    +"|"+vol.optString("volumeAssistReason")
+                    +"|"+hg.optBoolean("homeGuardActive")+"|"+hg.optBoolean("homeTaskListenerActive")
+                    +"|"+hg.optInt("homeKeyDeviceCount")+"|"+hg.optString("homeGuardReason");
             if(key.equals(lastPublishedVolumeKey))return;
             lastPublishedVolumeKey=key;
             IBinder target=clientLifetime;
@@ -637,6 +822,225 @@ public final class TaskBridgeServer {
             }finally{
                 data.recycle();
             }
+        }catch(Throwable ignored){}
+    }
+    private void ensureTaskStackListener(){
+        synchronized(taskListenerLock){
+            if(!homeGuard||!connected||originalHome.isEmpty()){
+                unregisterTaskStackListenerLocked();
+                homePollFallbackActive=false;
+                return;
+            }
+            if(registeredTaskListener!=null&&homeTaskListenerActive)return;
+            try{
+                Class<?> stubCls=Class.forName("android.app.ITaskStackListener$Stub");
+                Class<?> ifaceCls=Class.forName("android.app.ITaskStackListener");
+                Object proxy=stubCls.getMethod("asInterface",IBinder.class).invoke(null,taskStackBinder);
+                if(proxy!=null){
+                    boolean ok=tryRegisterTaskStackListener(manager,api,ifaceCls,proxy);
+                    if(!ok){
+                        Object am=activityManager();
+                        Class<?> amApi=Class.forName("android.app.IActivityManager");
+                        ok=tryRegisterTaskStackListener(am,amApi,ifaceCls,proxy);
+                    }
+                    if(ok){
+                        registeredTaskListener=proxy;
+                        homeTaskListenerActive=true;
+                        homePollFallbackActive=false;
+                        return;
+                    }
+                }
+            }catch(Throwable ignored){}
+            homeTaskListenerActive=false;
+            homePollFallbackActive=true;
+        }
+    }
+    private static boolean tryRegisterTaskStackListener(Object target,Class<?> targetApi,Class<?> listenerIface,Object proxy){
+        if(target==null||targetApi==null||listenerIface==null||proxy==null)return false;
+        try{
+            targetApi.getMethod("registerTaskStackListener",listenerIface).invoke(target,proxy);
+            return true;
+        }catch(Throwable ignored){
+            return false;
+        }
+    }
+    private void unregisterTaskStackListenerLocked(){
+        Object proxy=registeredTaskListener;
+        registeredTaskListener=null;
+        homeTaskListenerActive=false;
+        if(proxy==null)return;
+        try{
+            Class<?> ifaceCls=Class.forName("android.app.ITaskStackListener");
+            try{
+                api.getMethod("unregisterTaskStackListener",ifaceCls).invoke(manager,proxy);
+            }catch(Throwable ignored){
+                Object am=activityManager();
+                Class<?> amApi=Class.forName("android.app.IActivityManager");
+                amApi.getMethod("unregisterTaskStackListener",ifaceCls).invoke(am,proxy);
+            }
+        }catch(Throwable ignored){}
+    }
+    private void syncHomeKeyReaders(){
+        ensureTaskStackListener();
+        if(!homeGuard||!connected||originalHome.isEmpty()){
+            stopHomeKeyReaders();
+            notifyClientVolumeStateIfChanged();
+            return;
+        }
+        VolumeScanResult scan=probeHomeKeyScanLive();
+        if(scan==null||scan.directoryFailed){
+            notifyClientVolumeStateIfChanged();
+            return;
+        }
+        Set<String> present=new HashSet<>();
+        for(String path:scan.capablePaths){
+            File f=new File(path);
+            if(!f.exists())continue;
+            present.add(path);
+            if(homeKeyReaders.containsKey(path))continue;
+            try{
+                FileInputStream fis=new FileInputStream(f);
+                InputReader reader=new InputReader(path);
+                reader.stream=fis;
+                if(homeKeyReaders.putIfAbsent(path,reader)!=null){
+                    try{ fis.close(); }catch(IOException ignored){}
+                    continue;
+                }
+                startHomeKeyReaderThread(reader);
+            }catch(Throwable ignored){}
+        }
+        for(String removedPath:devicesToRemoveAfterScan(homeKeyReaders.keySet(),present,scan.unreadablePaths)){
+            InputReader removed=homeKeyReaders.remove(removedPath);
+            if(removed!=null)removed.stop();
+        }
+        notifyClientVolumeStateIfChanged();
+    }
+    private void stopHomeKeyReaders(){
+        synchronized(taskListenerLock){
+            unregisterTaskStackListenerLocked();
+            homePollFallbackActive=false;
+        }
+        for(Map.Entry<String,InputReader> entry:new ArrayList<>(homeKeyReaders.entrySet())){
+            if(homeKeyReaders.remove(entry.getKey(),entry.getValue())){
+                entry.getValue().stop();
+            }
+        }
+    }
+    private void startHomeKeyReaderThread(InputReader reader){
+        final boolean is64=is64BitProcess();
+        final int evSize=VolumeRepeatEngine.eventSize(is64);
+        Thread thread=new Thread(()->{
+            byte[] buf=new byte[evSize];
+            try(FileInputStream fis=reader.stream){
+                while(!reader.stopped&&homeGuard&&connected){
+                    int offset=0;
+                    while(offset<evSize){
+                        int n=fis.read(buf,offset,evSize-offset);
+                        if(n<0)return;
+                        offset+=n;
+                    }
+                    VolumeRepeatEngine.InputKeyEvent ev=VolumeRepeatEngine.parseInputEvent(buf,is64);
+                    if(ev!=null&&ev.type==1&&ev.value==1&&(ev.code==KEY_CODE_HOME||ev.code==KEY_CODE_HOMEPAGE)){
+                        onHardwareHomeKeyDown();
+                    }
+                }
+            }catch(Throwable ignored){
+            }finally{
+                homeKeyReaders.remove(reader.path,reader);
+                notifyClientVolumeStateIfChanged();
+            }
+        },"MarcoTV-home-"+new File(reader.path).getName());
+        thread.setDaemon(true);
+        thread.start();
+    }
+    private void onHardwareHomeKeyDown(){
+        if(!homeGuard||!connected||!interactive())return;
+        long now=SystemClock.elapsedRealtime();
+        boolean isDouble=homeRecentsEnabled&&lastHomeKeyDownAt>0L
+                &&(now-lastHomeKeyDownAt)>=40L&&(now-lastHomeKeyDownAt)<=homeDoublePressMs;
+        lastHomeKeyDownAt=isDouble?-10000L:now;
+        homeGuardExecutor.execute(()->triggerMarcoHome("bridge_key","",isDouble));
+        if(!isDouble){
+            // Race net: catch OEM launcher entering foreground shortly after key-down,
+            // plus delayed secondary OEM launchers (e.g. MiTV UserMode -> eetv.litehome ~350-450ms later).
+            scheduleHomeForegroundCheck("bridge_key_followup",180L);
+            scheduleHomeForegroundCheck("bridge_key_followup",450L);
+        }
+    }
+    private void scheduleHomeForegroundCheck(final String source,long delayMs){
+        if(!homeGuard||!connected||originalHome.isEmpty())return;
+        Runnable task=()->{
+            if(!homeGuard||!connected||originalHome.isEmpty()||!interactive())return;
+            try{
+                String fg=foregroundPackage();
+                if(isGuardedOemHomePackage(fg,originalHome)){
+                    triggerMarcoHome(source,fg,false);
+                }
+            }catch(Throwable ignored){}
+        };
+        if(delayMs<=0L)homeGuardExecutor.execute(task);
+        else homeGuardExecutor.schedule(task,delayMs,TimeUnit.MILLISECONDS);
+    }
+    private void triggerMarcoHome(String source,String foregroundPkg,boolean recentApps){
+        if(!homeGuard||!interactive())return;
+        long now=SystemClock.elapsedRealtime();
+        boolean isKey="bridge_key".equals(source);
+        if(shouldThrottleHomeGuardTrigger(source,foregroundPkg,now,lastHomeTaskTriggerAt,lastHomeTaskTriggerPkg))return;
+        if(!isKey){
+            lastHomeTaskTriggerAt=now;
+            lastHomeTaskTriggerPkg=foregroundPkg==null?"":foregroundPkg;
+        }
+        homeGuardTriggers++;
+        boolean notified=false;
+        IBinder target=clientLifetime;
+        if(target!=null&&target.isBinderAlive()){
+            Parcel data=Parcel.obtain();
+            try{
+                JSONObject payload=new JSONObject()
+                        .put("source",source)
+                        .put("recentApps",recentApps)
+                        .put("at",now);
+                data.writeInterfaceToken(DESCRIPTOR);
+                data.writeString(payload.toString());
+                notified=target.transact(EVENT_HOME_TRIGGER,data,null,IBinder.FLAG_ONEWAY);
+            }catch(Throwable ignored){
+            }finally{
+                data.recycle();
+            }
+        }
+        if(!notified){
+            launchMarcoViaAm(recentApps);
+            return;
+        }
+        // Android 10+ BAL safety net: verify Marco reached foreground within 180ms; otherwise shell am start takes over.
+        final boolean wantRecents=recentApps;
+        homeGuardExecutor.schedule(()->{
+            if(!homeGuard||!interactive())return;
+            try{
+                String fg=foregroundPackage();
+                if(!"com.pilipala.tvhome".equals(fg)&&(isKey||isGuardedOemHomePackage(fg,originalHome))){
+                    launchMarcoViaAm(wantRecents);
+                }
+            }catch(Throwable ignored){}
+        },180L,TimeUnit.MILLISECONDS);
+    }
+    private void launchMarcoViaAm(boolean recentApps){
+        try{
+            ArrayList<String> cmd=new ArrayList<>();
+            cmd.add("/system/bin/am");
+            cmd.add("start");
+            cmd.add("-n");
+            cmd.add("com.pilipala.tvhome/.MainActivity");
+            cmd.add("--ez");
+            cmd.add("bridge_home_guard");
+            cmd.add("true");
+            if(recentApps){
+                cmd.add("--ez");
+                cmd.add("recent_apps");
+                cmd.add("true");
+            }
+            java.lang.Process process=new ProcessBuilder(cmd).redirectErrorStream(true).start();
+            readProcessOutputWithTimeout(process,3000L,8192);
         }catch(Throwable ignored){}
     }
     /** Returns currently-open reader paths that should be closed after a completed capability scan. */
@@ -896,6 +1300,8 @@ public final class TaskBridgeServer {
             JSONObject vol=buildVolumeStatusJson(volumeAssist,connected,audio,audioApi,
                     audioReadFailed,audioWriteFailed,audioFailureReason,
                     inputReaders.size(),volumeEngine.totalAdjustments(),volumeEngine.lastStopReason());
+            JSONObject hg=buildHomeGuardStatusJson(homeGuard,connected,homeTaskListenerActive,
+                    homeKeyReaders.size(),homePollFallbackActive,homeGuardTriggers,originalHome);
             answer=new JSONObject().put("version",ProjectInfo.VERSION).put("wake",wakeRecovery)
                     .put("canRemove",canRemove()||canRemoveSingleStack()).put("removeMode",canRemove()?"task":canRemoveSingleStack()?"single_task_stack":"unavailable")
                     .put("lastWake",lastWake).put("lastWakeTime",lastWakeTime)
@@ -908,7 +1314,14 @@ public final class TaskBridgeServer {
                     .put("volumeInputDeviceCount",vol.optInt("volumeInputDeviceCount"))
                     .put("volumeAdjustCount",vol.optLong("volumeAdjustCount"))
                     .put("volumeLastStopReason",vol.optString("volumeLastStopReason"))
-                    .put("volumeAssistReason",vol.optString("volumeAssistReason"));
+                    .put("volumeAssistReason",vol.optString("volumeAssistReason"))
+                    .put("homeGuardProtocolVersion",hg.optInt("homeGuardProtocolVersion"))
+                    .put("homeGuard",hg.optBoolean("homeGuard"))
+                    .put("homeGuardActive",hg.optBoolean("homeGuardActive"))
+                    .put("homeTaskListenerActive",hg.optBoolean("homeTaskListenerActive"))
+                    .put("homeKeyDeviceCount",hg.optInt("homeKeyDeviceCount"))
+                    .put("homeGuardTriggers",hg.optLong("homeGuardTriggers"))
+                    .put("homeGuardReason",hg.optString("homeGuardReason"));
         }
         else if(action.equals("configure")){
             wakeRecovery=request.optBoolean("wake",false);
@@ -917,6 +1330,10 @@ public final class TaskBridgeServer {
             boolean nextAssist=request.optBoolean("volumeAssist",false);
             boolean explicitRetry=request.optBoolean("retryVolumeAssist",false);
             volumeAssist=nextAssist;
+            homeGuard=request.optBoolean("homeGuard",false);
+            homeRecentsEnabled=request.optBoolean("recentsEnabled",false);
+            int dblMs=request.optInt("doublePressMs",400);
+            homeDoublePressMs=Math.max(200,Math.min(800,dblMs));
             // Clear sticky audio write failure ONLY on explicit user retry; never on passive false -> true
             // transitions (e.g. 5s no-bridge volume yield expiry, mode toggles, or periodic scans).
             if(shouldClearAudioFailureOnConfigure(nextAssist,explicitRetry)){
@@ -925,6 +1342,7 @@ public final class TaskBridgeServer {
                 audioFailureReason="";
             }
             syncVolumeReaders();
+            syncHomeKeyReaders();
             synchronized(wakeMonitor){wakeMonitor.notifyAll();}
             answer=new JSONObject();
         }
@@ -1007,6 +1425,7 @@ public final class TaskBridgeServer {
                     clientLifetime=null;
                     lastPublishedVolumeKey="";
                     stopVolumeReaders("bridge_disconnected");
+                    stopHomeKeyReaders();
                     synchronized(wakeMonitor){wakeMonitor.notifyAll();}
                 },0);
             }
@@ -1032,16 +1451,25 @@ public final class TaskBridgeServer {
                 try{
                     boolean activeMonitor=wakeRecovery&&!originalHome.isEmpty();
                     boolean volMonitor=volumeAssist&&connected;
-                    long sleepMs=(connected&&!activeMonitor&&ready==0)?(volMonitor?2500L:5000L):500L;
+                    boolean homeMonitor=homeGuard&&connected&&!originalHome.isEmpty();
+                    long sleepMs=homeMonitor&&homePollFallbackActive?250L
+                            :((connected&&!activeMonitor&&ready==0)?((volMonitor||homeMonitor)?2500L:5000L):500L);
                     synchronized(wakeMonitor){wakeMonitor.wait(sleepMs);}
                     long now=SystemClock.elapsedRealtime();
                     if(!connected&&now-lastPublish>5000){
                         publish();
                         lastPublish=now;
                     }
-                    if(volumeAssist&&connected&&now-lastInputScan>=2500){
-                        syncVolumeReaders();
+                    if((volumeAssist||homeGuard)&&connected&&now-lastInputScan>=2500){
+                        if(volumeAssist)syncVolumeReaders();
+                        if(homeGuard)syncHomeKeyReaders();
                         lastInputScan=now;
+                    }
+                    if(homeMonitor&&homePollFallbackActive&&interactive()){
+                        String fgNow=foregroundPackage();
+                        if(isGuardedOemHomePackage(fgNow,originalHome)){
+                            triggerMarcoHome("foreground_poll",fgNow,false);
+                        }
                     }
                     if(volumeEngine.isHolding()&&!interactive()){
                         volumeEngine.cancelActive("screen_off");

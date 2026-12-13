@@ -113,6 +113,12 @@ final class AotCompiler {
         new PrefsStore(app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)).markLocalAdbAuthorized();
     }
 
+    static boolean isLocalAdbAuthorized(Context context) {
+        if (context == null) return false;
+        Context app = context.getApplicationContext();
+        return new PrefsStore(app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)).localAdbAuthorized();
+    }
+
     static boolean canAutoTrigger(boolean hasKeyFile, boolean localAdbAuthorized) {
         return hasKeyFile && localAdbAuthorized;
     }

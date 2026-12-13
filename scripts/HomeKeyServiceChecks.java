@@ -1739,6 +1739,7 @@ class Diagnostics {
 class TaskBridgeServer {
     static final String DESCRIPTOR = "com.pilipala.tvhome.TaskBridge.v1";
     static final int VOLUME_PROTOCOL_VERSION = 3;
+    static final int HOME_GUARD_PROTOCOL_VERSION = 1;
 }
 class MainActivity extends android.app.Activity {
     DefaultHomePanel defaultHome;

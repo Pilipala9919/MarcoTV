@@ -71,9 +71,9 @@ final class HomeDeviceGuide {
         String fam = family(manufacturer, brand);
         if ("小米 / Redmi".equals(fam)) {
             if (secureAuthorized) {
-                return "本机已具备系统设置权限，点右侧主按钮即可直接重绑守护；若覆盖安装后系统仍未绑定，重启一次电视即可自动进入 Marco TV。";
+                return "小米电视固件锁定原厂桌面，点右侧主按钮自动通过本机 5555 启动「任务桥实时守护」立即生效（无需重启，保留原厂蓝牙音量手感）。";
             }
-            return "设置 → 账号与安全 → 允许「ADB 调试」（若看不到该项，先在「关于 → 产品型号」连续按确认至开发者提示），开启后点右侧一键自动配置。";
+            return "设置 → 账号与安全 → 允许「ADB 调试」（看不到请先在「关于 → 产品型号」连按确认），开启后点右侧一键自动启动实时守护。";
         }
         if ("TCL / 雷鸟".equals(fam)) {
             return "国内固件：设置 → 系统 → 本机信息，依次按 上、下、左、右 打开 ADB 开关；海外 Google TV 可直接点右侧设原生默认桌面。";

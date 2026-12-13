@@ -47,7 +47,8 @@ final class DefaultHomePanel {
                 p.getBoolean("home_compat", false), HomeSetup.serviceEnabled(host),
                 HomeKeyService.connected, mode, p.getBoolean("boot_home", false),
                 p.contains("setup_home_seen"), p.contains("setup_boot_confirmed"),
-                bridgeConnected, bridgeVolumeReady, state.keyFilterStillActiveUnexpectedly);
+                bridgeConnected, bridgeVolumeReady, state.keyFilterStillActiveUnexpectedly,
+                TaskBridgeClient.homeGuardActive(), TaskBridgeClient.homeGuardSupported());
     }
     private String defaultHomeMessage(){
         HomeSetupPolicy.Route route=HomeSetup.route(host);
@@ -223,11 +224,11 @@ final class DefaultHomePanel {
                     HomeSetup.acceptNative(host);
                     if(activeDashboard!=null)activeDashboard.setInlineFeedback(
                             HomeBrandStrategy.StepStatus.DONE,"已恢复系统默认桌面守护。",false);
-                }else if(SystemIntegration.authorized(host)){
+                }else if(TaskBridgeClient.homeGuardSupported()){
                     runAutomaticInline(true);
                 }else if(!BuildEdition.RESTRICTED&&HomeSetup.hasPicker(host)&&plan.approach!=HomeBrandStrategy.Approach.GUARD_FIRST){
                     request();
-                }else if(HomeSetup.hasAccessibilityEntry(host)){
+                }else if(HomeSetup.hasAccessibilityEntry(host)&&!SystemIntegration.authorized(host)){
                     openAccessibilitySettings();
                 }else{
                     runAutomaticInline(false);
@@ -277,12 +278,14 @@ final class DefaultHomePanel {
         }
         if(modeIndex==1){
             SystemIntegration.setGuardMode(host,HomeSetupPolicy.GuardMode.WINDOW_PULLBACK);
-            if(HomeSetup.prefs(host).getBoolean("home_compat",false)&&HomeSetup.serviceEnabled(host)&&HomeKeyService.connected&&!HomeSetup.paused(host)){
+            if(HomeSetup.prefs(host).getBoolean("home_compat",false)
+                    &&((HomeSetup.serviceEnabled(host)&&HomeKeyService.connected)||TaskBridgeClient.homeGuardActive())
+                    &&!HomeSetup.paused(host)){
                 if(activeDashboard!=null)activeDashboard.setInlineFeedback(
                         HomeBrandStrategy.StepStatus.DONE,"已切换为「窗口回拉（兼容模式）」，音量和方向键交由系统处理。",false);
-            }else if(SystemIntegration.authorized(host)){
+            }else if(TaskBridgeClient.homeGuardSupported()){
                 runAutomaticInline(true);
-            }else if(HomeSetup.hasAccessibilityEntry(host)){
+            }else if(HomeSetup.hasAccessibilityEntry(host)&&!SystemIntegration.authorized(host)){
                 openAccessibilitySettings();
             }else{
                 runAutomaticInline(false);
@@ -292,17 +295,21 @@ final class DefaultHomePanel {
         if(modeIndex==2){
             SystemIntegration.setGuardMode(host,HomeSetupPolicy.GuardMode.KEY_FILTER);
             TaskBridgeClient.retryVolumeAssist(host);
-            if(HomeSetup.prefs(host).getBoolean("home_compat",false)&&HomeSetup.serviceEnabled(host)&&HomeKeyService.connected&&!HomeSetup.paused(host)){
+            if(HomeSetup.prefs(host).getBoolean("home_compat",false)
+                    &&((HomeSetup.serviceEnabled(host)&&HomeKeyService.connected)||TaskBridgeClient.homeGuardActive())
+                    &&!HomeSetup.paused(host)){
                 boolean bridgeVol=TaskBridgeClient.volumeAssistActive()
                         ||(TaskBridgeClient.volumeAudioReady()&&TaskBridgeClient.volumeInputDeviceCount()>0);
                 if(activeDashboard!=null)activeDashboard.setInlineFeedback(
                         HomeBrandStrategy.StepStatus.DONE,
-                        bridgeVol?"已切换为「快速 Home ＋ 任务桥」，直接拦截实体 Home 并支持音量长按辅助。"
-                                :"已切换为「快速 Home（无桥）」：调音量请先点一下松手后再长按，或随时切回「窗口回拉」。",
+                        TaskBridgeClient.homeGuardActive()&&!HomeKeyService.connected
+                                ?"任务桥实时守护已运行：直接响应实体 Home，音量和方向键交由系统处理。"
+                                :(bridgeVol?"已切换为「快速 Home ＋ 任务桥」，直接拦截实体 Home 并支持音量长按辅助。"
+                                        :"已切换为「快速 Home（无桥）」：调音量请先点一下松手后再长按，或随时切回「窗口回拉」。"),
                         false);
-            }else if(SystemIntegration.authorized(host)){
+            }else if(TaskBridgeClient.homeGuardSupported()){
                 runAutomaticInline(true);
-            }else if(HomeSetup.hasAccessibilityEntry(host)){
+            }else if(HomeSetup.hasAccessibilityEntry(host)&&!SystemIntegration.authorized(host)){
                 openAccessibilitySettings();
             }else{
                 runAutomaticInline(false);
@@ -372,12 +379,14 @@ final class DefaultHomePanel {
                 dash.setInlineFeedback(HomeBrandStrategy.StepStatus.DONE,
                         route==HomeSetupPolicy.Route.NATIVE_READY
                                 ?"✓ 原生默认桌面与开机自启已生效！现在可按上方按钮测试实体 Home 键。"
-                                :"✓ 桌面守护已连接运行，开机自启已开启！现在可按上方按钮测试实体 Home 键。",
+                                :(TaskBridgeClient.homeGuardActive()
+                                        ?"✓ 任务桥实时桌面守护已生效（无需重启，保留原厂音量手感），开机自启已开启！现在可直接按实体 Home 键体验。"
+                                        :"✓ 桌面守护已连接运行，开机自启已开启！现在可按上方按钮测试实体 Home 键。"),
                         false);
             }else if(HomeSetup.serviceEnabled(host)&&!HomeKeyService.connected){
                 dash.setInlineFeedback(HomeBrandStrategy.StepStatus.WARNING,
-                        "权限与守护配置已写回，但当前系统仍保留旧的未绑定服务；请重启一次电视即可自动绑定并开机进入 Marco TV。",
-                        false);
+                        "本机辅助服务未绑定且尚未连上本机 5555 调试启动任务桥；请确认「ADB 调试」已开启后再点上方按钮一键启动实时守护。",
+                        true);
             }else if(active.issue()==HomeDeviceGuide.Issue.CONNECTION){
                 dash.setInlineFeedback(HomeBrandStrategy.StepStatus.WARNING,
                         "尚未连上本机 5555 调试：请按左侧品牌提示开启「ADB 调试」，或直接点下方「打开调试 / 系统设置」（返回后自动继续）。",
