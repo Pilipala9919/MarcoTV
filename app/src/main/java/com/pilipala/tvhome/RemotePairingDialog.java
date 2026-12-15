@@ -349,14 +349,16 @@ final class RemotePairingDialog {
     }
 
     private static Bitmap renderQrBitmap(String content) {
-        QrCode q = QrCode.encodeText(content, QrCode.Ecc.MEDIUM);
+        QrCode q = QrCode.encodeText(content, QrCode.Ecc.LOW);
         int margin = 4;
         int side = q.size + margin * 2;
-        int scale = Math.max(4, 360 / Math.max(1, side));
+        int scale = Math.max(6, 520 / Math.max(1, side));
         Bitmap bmp = Bitmap.createBitmap(side * scale, side * scale, Bitmap.Config.RGB_565);
         Canvas c = new Canvas(bmp);
         c.drawColor(Color.WHITE);
         Paint p = new Paint();
+        p.setAntiAlias(false);
+        p.setFilterBitmap(false);
         p.setColor(Color.BLACK);
         for (int y = 0; y < q.size; y++) {
             for (int x = 0; x < q.size; x++) {
