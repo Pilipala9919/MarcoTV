@@ -95,6 +95,7 @@ final class RecentApps {
         load();
         describe();
         host.home.invalidate();
+        if (host.remoteControl != null) host.remoteControl.onSurfaceChanged();
     }
     /** User Back reverses the reveal; lifecycle and Home retain immediate close(). */
     void dismiss(){
@@ -121,6 +122,7 @@ final class RecentApps {
         host.home.describeFocus();
         host.home.invalidate();
         host.armIdle();
+        if (host.remoteControl != null) host.remoteControl.onSurfaceChanged();
     }
     void cancelLoads(){
         generation++;

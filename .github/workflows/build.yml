@@ -32,10 +32,11 @@ jobs:
         run: |
           python scripts/bootstrap.py
           python scripts/bootstrap_lite.py
-      - name: Build and verify Standard, Restricted, Lite, and Lite Restricted APKs
+      - name: Build and verify Standard, Restricted, RemoteTest, Lite, and Lite Restricted APKs
         run: |
           python scripts/build.py
           python scripts/build.py --restricted
+          python scripts/build.py --remote-test
           python scripts/build_lite.py
           python scripts/build_lite.py --restricted
       - name: Run all offline host, transport, feedback, Lite, and release checks
@@ -53,6 +54,13 @@ jobs:
           python scripts/test_lite_stability.py --compile-only
       - name: Package source
         run: python scripts/package.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MarcoTV-RemoteTest-APK
+          path: |
+            dist/*-RemoteTest.apk
+            dist/*-RemoteTest.apk.sha256
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
           name: MarcoTV-CI-development-build

@@ -44,6 +44,7 @@ SUITES = [
     'test_wallpapers.py',
     'test_phone_http.py',
     'test_cast_protocol.py',
+    'test_remote_protocol_v1.py',
     'test_task_bridge.py',
     'test_restricted.py',
     'test_lite.py',

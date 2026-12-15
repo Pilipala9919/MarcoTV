@@ -138,6 +138,8 @@ final class SettingsTaxonomy {
                         new Item("wifi", "Wi-Fi 与网络", Item.DRILL,
                                 "查看当前网络状态、开关 Wi-Fi、连接附近无线网络或跳转电视系统网络设置。")),
                 new Section("投屏与手机互联",
+                        new Item("remote_control", "手机遥控（MarcoRemote）", Item.DRILL,
+                                "通过 TLS 加密与证书指纹校验配对 MarcoRemote 手机 App，支持滑动触控板、方向导航、分组切换与单台撤销授权；默认关闭配对窗口，需电视前台点允许。"),
                         new Item("cast", "无线投屏与镜像", Item.DRILL,
                                 "支持手机视频 App DLNA 投屏、扫码快投照片视频，以及启动系统无线镜像。"),
                         new Item("phone", "Marco 互联", Item.DRILL,

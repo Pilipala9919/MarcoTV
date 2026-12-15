@@ -33,6 +33,7 @@ public final class MainActivity extends Activity {
     WeatherRepository weather;
     PhoneManager phone;
     CastManager cast;
+    RemoteControlManager remoteControl;
     PreviewPreferences previewPreferences;
     PreviewPreferences localPreview;
     AppearanceSession appearanceSession;
@@ -71,6 +72,7 @@ public final class MainActivity extends Activity {
         if(folderOverlay!=null)folderOverlay.closeImmediate();
         home.resetKeyTrackingState();
         controlCenter.open(home.captureFocusSnapshot());
+        if(remoteControl!=null)remoteControl.onSurfaceChanged();
     }
     void openFolder(Tile folder, RectF anchorRect){
         if(folder==null||!folder.isFolder()||folderOverlay==null||home==null||dialogs.open())return;
@@ -81,7 +83,9 @@ public final class MainActivity extends Activity {
                 home.describeFocus();
                 home.invalidate();
             }
+            if(remoteControl!=null)remoteControl.onSurfaceChanged();
         });
+        if(remoteControl!=null)remoteControl.onSurfaceChanged();
     }
     private final HomePressTracker homePressTracker=new HomePressTracker();
     String focusAfterLoad;
@@ -152,6 +156,7 @@ public final class MainActivity extends Activity {
     void idleChanged(boolean idle) {
         screensaver.changed(idle);
         scheduleClock();
+        if (remoteControl != null) remoteControl.onSurfaceChanged();
     }
     private static long nextClockDelay(boolean drifting) {
         long toMinute = 60000L - (System.currentTimeMillis() % 60000L) + 20L;
@@ -275,6 +280,7 @@ public final class MainActivity extends Activity {
         setContentView(stage);
         phone = new PhoneManager(this);
         cast = new CastManager(this);
+        remoteControl = new RemoteControlManager(this);
         home.requestFocus();
         loadWallpaper();
         loadApplications();
@@ -392,6 +398,7 @@ public final class MainActivity extends Activity {
         if(network!=null)network.resume();
         if(controlCenter!=null)controlCenter.resumeStatus();
         if(cast!=null)cast.resume();
+        if(remoteControl!=null)remoteControl.onActivityResume();
         if(playback!=null)playback.refresh();
         if(home!=null&&!home.rows.isEmpty())sortCurrentApps();
         if(updates!=null)updates.resume();
@@ -456,6 +463,7 @@ public final class MainActivity extends Activity {
             }
         }
         syncLiveWallpaper();
+        if (remoteControl != null) remoteControl.onSurfaceChanged();
     }
 
     @Override protected void onPause() {
@@ -476,6 +484,7 @@ public final class MainActivity extends Activity {
         if(network!=null)network.pause();
         if(controlCenter!=null)controlCenter.pauseStatus();
         if(cast!=null)cast.pause();
+        if(remoteControl!=null)remoteControl.onActivityPause();
         Diagnostics.foreground(false);
         if(playback!=null)playback.stop();
         handler.removeCallbacks(clock);
@@ -495,6 +504,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStop() {
         if (home != null) home.cancelLaunchTransition();
+        if (remoteControl != null) remoteControl.onActivityStop();
         super.onStop();
     }
 
@@ -523,6 +533,7 @@ public final class MainActivity extends Activity {
         arrivalGate.onDestroy();
         if(defaultHome!=null)defaultHome.destroy();
         if(cast!=null)cast.destroy();
+        if(remoteControl!=null)remoteControl.destroy();
         if(stage!=null)stage.liveWallpaper.destroy();
         if(phone!=null)phone.destroy();
         handler.removeCallbacksAndMessages(null);

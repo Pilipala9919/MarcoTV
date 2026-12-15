@@ -48,9 +48,13 @@ def signer_sha256(apk):
     raise RuntimeError('Unable to read APK signer certificate digest')
 
 
-def build(restricted=False, release=False):
+def build(restricted=False, release=False, remote_test=False):
     global BUILD
-    BUILD = ROOT / 'build' / 'restricted' if restricted else ROOT / 'build'
+    if remote_test:
+        restricted = True
+        BUILD = ROOT / 'build' / 'remote-test'
+    else:
+        BUILD = ROOT / 'build' / 'restricted' if restricted else ROOT / 'build'
     import shutil
     info = (SOURCE / 'java/com/pilipala/tvhome/ProjectInfo.java').read_text(encoding='utf-8')
     if f'VERSION="{VERSION}"' not in info:
@@ -74,7 +78,7 @@ def build(restricted=False, release=False):
             previous.unlink()
     run(executable(TOOLS,'aapt2'), 'compile', '--dir', SOURCE / 'res', '-o', BUILD / 'resources.zip')
     manifest = SOURCE / 'AndroidManifest.xml'
-    if restricted:
+    if restricted or remote_test:
         tree = ET.parse(manifest)
         app = tree.getroot().find('application')
         ns = '{http://schemas.android.com/apk/res/android}'
@@ -82,12 +86,22 @@ def build(restricted=False, release=False):
             if alias.get(ns+'name') == '.HomeActivity': app.remove(alias)
         if any(c.get(ns+'name') == 'android.intent.category.HOME' for c in tree.iter('category')):
             raise RuntimeError('Restricted package must not declare HOME')
-        ET.SubElement(app, 'meta-data', {ns+'name':'com.pilipala.tvhome.EDITION', ns+'value':'restricted'})
+        ET.SubElement(app, 'meta-data', {ns+'name':'com.pilipala.tvhome.EDITION', ns+'value':'remote-test' if remote_test else 'restricted'})
+        if remote_test:
+            app.set(ns+'label', 'Marco TV 遥控测试版')
+            for provider in app.findall('provider'):
+                auth = provider.get(ns+'authorities', '')
+                if auth.startswith('com.pilipala.tvhome.'):
+                    provider.set(ns+'authorities', auth.replace('com.pilipala.tvhome.', 'com.pilipala.tvhome.remotetest.', 1))
         manifest = BUILD / 'AndroidManifest.xml'
         ET.register_namespace('android', 'http://schemas.android.com/apk/res/android')
         tree.write(manifest, encoding='utf-8', xml_declaration=True)
-    run(executable(TOOLS,'aapt2'), 'link', '-o', BUILD / 'resources.apk', '--manifest', manifest,
-        '-I', ANDROID, '--auto-add-overlay', '-A', SOURCE / 'assets', BUILD / 'resources.zip')
+    link_args = [executable(TOOLS,'aapt2'), 'link', '-o', BUILD / 'resources.apk', '--manifest', manifest,
+                 '-I', ANDROID, '--auto-add-overlay', '-A', SOURCE / 'assets']
+    if remote_test:
+        link_args.extend(['--rename-manifest-package', 'com.pilipala.tvhome.remotetest'])
+    link_args.append(BUILD / 'resources.zip')
+    run(*link_args)
     excluded_from_apk = {'BackgroundPlaybackSession.java'}
     sources = sorted(p for p in (SOURCE / 'java').rglob('*.java') if p.name not in excluded_from_apk)
     if restricted:
@@ -137,7 +151,8 @@ def build(restricted=False, release=False):
         run(executable(JDK/'bin','keytool'), '-genkeypair', '-keystore', keystore, '-storetype', 'PKCS12',
             '-alias', alias, '-storepass:env', 'MARCOTV_STORE_PASSWORD', '-keypass:env', 'MARCOTV_STORE_PASSWORD', '-keyalg', 'RSA',
             '-keysize', '2048', '-validity', '10000', '-dname', 'CN=Pilipala, OU=Marco TV')
-    apk = DIST / f'MarcoTV-{VERSION}{"-Restricted" if restricted else ""}.apk'
+    suffix = '-RemoteTest' if remote_test else ('-Restricted' if restricted else '')
+    apk = DIST / f'MarcoTV-{VERSION}{suffix}.apk'
     run(executable(JDK/'bin','java'), '-jar', TOOLS / 'lib/apksigner.jar', 'sign',
         '--min-sdk-version', '23', '--v1-signing-enabled', 'true', '--v2-signing-enabled', 'true', '--v3-signing-enabled', 'true',
         '--ks', keystore, '--ks-key-alias', alias, '--ks-pass', 'env:MARCOTV_STORE_PASSWORD', '--out', apk, BUILD / 'aligned.apk')
@@ -155,6 +170,7 @@ if __name__ == '__main__':
     import argparse
     parser=argparse.ArgumentParser()
     parser.add_argument('--restricted', action='store_true', help='Build without HOME declaration for restricted firmware')
+    parser.add_argument('--remote-test', action='store_true', help='Build side-by-side MarcoRemote test APK (coexists with official Marco TV)')
     parser.add_argument('--release', action='store_true', help='Require existing official release signing key and verify certificate digest')
     args=parser.parse_args()
-    build(args.restricted, args.release)
+    build(args.restricted, args.release, args.remote_test)

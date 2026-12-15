@@ -73,6 +73,7 @@ final class CardMover {
                 ? "左右换位 · 停留 0.6 秒进入合并预备 · 确定放下 · 返回取消"
                 : "左右移动 · 确定放下 · 返回取消");
         view.invalidate();
+        if (host.remoteControl != null) host.remoteControl.onSurfaceChanged();
     }
 
     void finish(boolean save) {
@@ -90,6 +91,10 @@ final class CardMover {
         view.animateFocus();
         view.describeFocus();
         view.invalidate();
+        if (host.remoteControl != null) {
+            if (save) host.remoteControl.onLayoutChanged();
+            else host.remoteControl.onSurfaceChanged();
+        }
     }
 
     private void persistRowOrder(Row targetRow) {

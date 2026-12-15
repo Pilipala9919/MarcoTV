@@ -480,6 +480,9 @@ final class HomeView extends View {
     private boolean edgeOpen;
     private int edgeSelected;
     private final String[] edgeItems={"添加应用","分组管理","编辑当前卡片","卡片外观","时钟与屏保","桌面设置"};
+    boolean isEdgeOpen(){
+        return edgeOpen;
+    }
     void edge(boolean open){
         if(open&&headerMenu.isExpanded()){
             headerMenu.collapseToBrand();
@@ -489,6 +492,7 @@ final class HomeView extends View {
         edge.target(open?1:0);
         animateFocus();
         describeFocus();
+        if(host.remoteControl!=null)host.remoteControl.onSurfaceChanged();
     }
     private void edgeAction(){
         int action=edgeSelected;
@@ -2603,6 +2607,7 @@ final class HomeView extends View {
         }
         if (row != prevRow || (row >= 0 && r.selected != prevSelected)) {
             KeySoundPolicy.playNavigation(this, appearanceCache.keySoundEnabled, code);
+            if (host.remoteControl != null) host.remoteControl.onLocalFocusChanged();
         }
         ensureVisible();
         animateFocus();

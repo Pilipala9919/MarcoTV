@@ -114,6 +114,7 @@ final class DialogStack {
         dialog.show();
         host.home.preview(dialog.previewKey());
         host.syncLiveWallpaper();
+        if(host.remoteControl!=null)host.remoteControl.onSurfaceChanged();
     }
 
     private void menuBack(){
@@ -148,5 +149,6 @@ final class DialogStack {
         }
         for(int i=leaving.size()-1;i>=0;i--)leaving.get(i).leave();
         host.syncLiveWallpaper();
+        if(host.remoteControl!=null)host.remoteControl.onSurfaceChanged();
     }
 }

@@ -320,12 +320,14 @@ final class ControlCenter extends View {
         if (revealMotion != null) revealMotion.snap(0f);
         reveal = 0f;
         setVisibility(GONE);
+        if (host.remoteControl != null) host.remoteControl.onSurfaceChanged();
     }
 
     private void finishClose() {
         closing = false;
         reveal = 0f;
         setVisibility(GONE);
+        if (host.remoteControl != null) host.remoteControl.onSurfaceChanged();
     }
 
     private void restoreHomeFocus(ControlCenterModel.FocusSnapshot snap) {

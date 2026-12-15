@@ -809,6 +809,8 @@ final class SettingsScreen extends LinearLayout {
                 return "Magic Desktop";
             case "wifi":
                 return networkShortStatus();
+            case "remote_control":
+                return host.remoteControl != null ? host.remoteControl.settingsSummary() : "扫码配对";
             case "cast": {
                 int m = host.cast.mode();
                 return m == CastManager.MODE_OFF ? "DLNA 已关闭" : m == CastManager.MODE_ALWAYS ? "始终可发现" : "打开页可发现";
@@ -999,6 +1001,9 @@ final class SettingsScreen extends LinearLayout {
                 break;
             case "wifi":
                 host.network.show();
+                break;
+            case "remote_control":
+                if (host.remoteControl != null) host.remoteControl.show();
                 break;
             case "cast":
                 host.cast.show();

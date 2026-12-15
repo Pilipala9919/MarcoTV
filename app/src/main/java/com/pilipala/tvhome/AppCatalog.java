@@ -451,6 +451,7 @@ final class AppCatalog {
                     host.home.describeFocus();
                     host.home.invalidate();
                     if(host.phone!=null)host.phone.catalogChanged();
+                    if(host.remoteControl!=null)host.remoteControl.onLayoutChanged();
                     for (ComposeTask task : pendingCompose) {
                         TileComposer.composeAsync(task.packageName, task.cacheKey, task.iconBitmap, task.label, task.lean,
                                 composed -> host.handler.post(() -> {
