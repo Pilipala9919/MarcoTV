@@ -227,6 +227,13 @@ public final class TaskBridgeCompatChecks {
             System.out.flush();
             return;
         }
+        check("boot_top_exact", "stock".equals(TaskBridgeServer.bootForeground(0,0,0,true,true,"vendor.home")));
+        check("boot_top_hdmi_same_package", "other".equals(TaskBridgeServer.bootForeground(0,0,0,true,false,"vendor.home")));
+        check("boot_top_player", "other".equals(TaskBridgeServer.bootForeground(0,0,0,true,false,"player")));
+        check("boot_top_self", "self".equals(TaskBridgeServer.bootForeground(0,0,0,true,false,"com.pilipala.tvhome")));
+        check("boot_top_invisible", "unknown".equals(TaskBridgeServer.bootForeground(0,0,0,false,true,"vendor.home")));
+        check("boot_top_other_user", "unknown".equals(TaskBridgeServer.bootForeground(0,10,0,true,true,"vendor.home")));
+        check("boot_top_unknown_display", "unknown".equals(TaskBridgeServer.bootForeground(0,0,-1,true,true,"vendor.home")));
         final String atm = FakeActivityTaskManager.class.getName();
         final String am = FakeActivityManager.class.getName();
         final String amNoGet = FakeActivityManagerNoGetService.class.getName();

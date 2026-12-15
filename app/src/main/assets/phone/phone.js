@@ -173,11 +173,40 @@ if($('uploadVideo'))$('uploadVideo').onclick=async()=>{if(!videoFile)return;$('u
 if($('importVideoUrl'))$('importVideoUrl').onclick=async()=>{const url=$('videoUrl').value.trim();if(!url){toast('请输入视频直链');return;}$('importVideoUrl').disabled=true;$('videoUrlStatus').textContent='电视正在下载视频并生成预览帧，请稍候…';try{const title=$('videoUrlName')?$('videoUrlName').value.trim():'';state=await request('/import-video-url',{revision:state.revision,url,title});draw();$('videoUrlStatus').textContent='已下载保存到「我的壁纸」并设为动态壁纸';$('videoUrl').value='';if($('videoUrlName'))$('videoUrlName').value='';}catch(e){$('videoUrlStatus').textContent=e.message;await refresh().catch(()=>{});}finally{$('importVideoUrl').disabled=false;}};
 function crop(){if(!image)return;const c=$('canvas'),ctx=c.getContext('2d'),scale=Math.max(c.width/image.width,c.height/image.height)*Number($('zoom').value)/100,w=image.width*scale,h=image.height*scale,x=(c.width-w)*Number($('cropX').value)/100,y=(c.height-h)*Number($('cropY').value)/100;ctx.fillStyle='#152334';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(image,x,y,w,h);}
 for(const id of ['zoom','cropX','cropY'])$(id).oninput=crop;
-function upload(path,file,onProgress,extraHeaders){return new Promise((resolve,reject)=>{const x=new XMLHttpRequest();x.open('POST',path);x.timeout=120000;x.setRequestHeader('Content-Type','application/octet-stream');x.setRequestHeader('X-Marco-Csrf',csrf);x.setRequestHeader('X-Marco-Revision',String(state.revision));if(extraHeaders)for(const [k,v] of Object.entries(extraHeaders))x.setRequestHeader(k,v);x.upload.onprogress=e=>{if(e.lengthComputable)onProgress(Math.round(e.loaded*100/e.total));};x.onerror=x.ontimeout=()=>reject(new Error('上传中断，请检查网络后重试'));x.onload=()=>{let d;try{d=JSON.parse(x.responseText);}catch{d={error:x.responseText};}if(x.status!==200)reject(new Error(d.error||'上传失败'));else resolve(d);};x.send(file);});}
+function upload(path,file,onProgress,extraHeaders){return new Promise((resolve,reject)=>{const x=new XMLHttpRequest();x.open('POST',path);x.timeout=path==='/receive-file'?600000:120000;x.setRequestHeader('Content-Type','application/octet-stream');x.setRequestHeader('X-Marco-Csrf',csrf);x.setRequestHeader('X-Marco-Revision',String(state.revision));if(extraHeaders)for(const [k,v] of Object.entries(extraHeaders))x.setRequestHeader(k,v);x.upload.onprogress=e=>{if(e.lengthComputable)onProgress(Math.round(e.loaded*100/e.total));};x.onerror=x.ontimeout=()=>reject(new Error('上传中断，请检查网络后重试'));x.onload=()=>{let d;try{d=JSON.parse(x.responseText);}catch{d={error:x.responseText};}if(x.status!==200)reject(new Error(d.error||'上传失败'));else resolve(d);};x.send(file);});}
 if($('castMedia'))$('castMedia').onchange=async()=>{const f=$('castMedia').files[0];if(!f)return;const isVid=f.type.startsWith('video/')||/\.(mp4|webm|mov|m4v|mkv)$/i.test(f.name);if(f.size>(isVid?128:24)*1024*1024){toast(isVid?'视频请小于 128 MB':'照片请小于 24 MB');$('castMedia').value='';return;}try{$('castProgress').hidden=false;$('castMediaStatus').textContent='正在发送到电视…';state=await upload('/cast',f,n=>$('castProgress').value=n,{'X-Marco-Cast-Kind':isVid?'video':'image','X-Marco-Cast-Name':encodeURIComponent(f.name)});draw();$('castMediaStatus').textContent='已在电视投屏显示：'+f.name;}catch(e){$('castMediaStatus').textContent=e.message;}finally{$('castProgress').hidden=true;$('castMedia').value='';}};
 if($('castUrlBtn'))$('castUrlBtn').onclick=async()=>{const u=$('castUrl').value.trim();if(!u){toast('请输入视频或直播链接');return;}if(await act({op:'cast_url',url:u,title:u.split('/').pop().split('?')[0]||'网页视频投屏'}))toast('已发送到电视播放');};
 document.querySelectorAll('[data-cast]').forEach(b=>b.onclick=()=>act({op:'cast_control',cmd:b.dataset.cast}));
 $('upload').onclick=()=>{if(!image)return;$('upload').disabled=true;$('canvas').toBlob(async blob=>{try{if(!blob)throw new Error('图片处理失败');$('progress').hidden=false;$('uploadStatus').textContent='正在上传…';const title=$('photoName')?$('photoName').value.trim():'';state=await upload('/upload',blob,n=>$('progress').value=n,title?{'X-Marco-Wallpaper-Name':encodeURIComponent(title)}:undefined);draw();$('uploadStatus').textContent='已保存到「我的壁纸」并应用到电视';}catch(e){$('uploadStatus').textContent=e.message;}finally{$('upload').disabled=false;$('progress').hidden=true;}},'image/jpeg',.92);};
+$('sendFiles').onchange=async()=>{
+    const input=$('sendFiles'), files=Array.from(input.files);
+    const progress=$('fileProgress'), status=$('fileStatus'), receipts=$('fileReceipts');
+    if(!files.length)return;
+    input.disabled=true;
+    receipts.replaceChildren();
+    let saved=0;
+    try{
+        for(const file of files){
+            progress.hidden=false;
+            progress.value=0;
+            status.textContent='正在发送 '+file.name;
+            try{
+                if(file.size>256*1024*1024)throw new Error('超过 256 MB 限制');
+                const receipt=await upload('/receive-file',file,n=>progress.value=n,
+                    {'X-Marco-File-Name':encodeURIComponent(file.name)});
+                receipts.append(el('li','电视已接收 '+receipt.name));
+                saved++;
+            }catch(error){
+                receipts.append(el('li',file.name+' · '+error.message));
+            }
+        }
+        status.textContent='已接收 '+saved+' / '+files.length+' 个文件';
+    }finally{
+        input.value='';
+        input.disabled=false;
+        progress.hidden=true;
+    }
+};
 async function download(path,name){const response=await fetch(path,{credentials:'same-origin'});if(!response.ok){const d=await response.json();throw new Error(d.error||'下载失败');}saveBlob(await response.blob(),name);}
 function saveBlob(blob,name){const url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
 $('backup').onclick=async()=>{$('backup').disabled=true;try{await download('/backup','MarcoTV-backup.zip');toast('备份已交给浏览器保存');}catch(e){toast(e.message);}finally{$('backup').disabled=false;}};

@@ -52,9 +52,16 @@ final class LocalFiles {
             try{
                 File folder=host.getExternalFilesDir("exports");
                 if(folder==null)throw new IOException();
-                folder.mkdirs();
-                File target=new File(folder,file.getName());
-                copy(file,new FileOutputStream(target));
+                if(!folder.isDirectory()&&!folder.mkdirs())throw new IOException("Export folder unavailable");
+                String name=file.getName();
+                int dot=name.lastIndexOf('.');
+                String base=dot>0?name.substring(0,dot):name;
+                String suffix=dot>0?name.substring(dot):"";
+                File candidate=new File(folder,name);
+                for(int n=2;!candidate.createNewFile();n++)candidate=new File(folder,base+" ("+n+")"+suffix);
+                final File target=candidate;
+                try{copy(file,new FileOutputStream(target));}
+                catch(IOException error){target.delete();throw error;}
                 host.handler.post(()->{
                     if(epoch==host.menuEpoch)host.showDialog(new TvDialog.Builder(host).setTitle("文件已导出")
                             .setMessage("电视没有文件保存页面，已保存至：\n"+target.getAbsolutePath()+"\n\n可用文件管理器复制到 U 盘或电脑。此目录会随卸载删除，请及时移出电视。")

@@ -1,0 +1,10 @@
+{
+  "version": "0.22.2-rc.2",
+  "version_code": 50,
+  "date": "2026-12-01",
+  "release_channel": "local-candidate",
+  "published": false,
+  "apk_sha256": "9258816fb091328b4a08a13a9414f5e9869934e0a248c652e1dcee94b5fb9832",
+  "restricted_apk_sha256": "ffe62456c53cbd0fe82db5e6ad78ced514e1174b4893aac1112e73536a2282e4",
+  "signer_sha256": "484874b8ec541bfb73f10bb584e8f814cb81ba08ec0926cebe4aa94f407c74c9"
+}

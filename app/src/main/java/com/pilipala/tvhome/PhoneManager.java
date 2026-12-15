@@ -66,13 +66,17 @@ final class PhoneManager implements PhoneHttp.Handler {
         host=h;
         for(String g:BackupStore.GROUPS)host.getSharedPreferences(g,0).registerOnSharedPreferenceChangeListener(changed);
     }
-    boolean active(){
-        return !closed;
-    }
     int receivePercent(){return server==null?-1:server.receivePercent;}
     boolean receiveFailed(){return server!=null&&server.recentFileFailure();}
     boolean paired(){return active()&&approved;}
     boolean awaitingConfirmation(){return active()&&!approved&&!nonce.isEmpty();}
+    void showControlAuthorization(){
+        if(!active()||approved)show();
+        else qr(0);
+    }
+    boolean active(){
+        return !closed;
+    }
     void catalogChanged(){
         revision++;
     }
@@ -90,22 +94,70 @@ final class PhoneManager implements PhoneHttp.Handler {
         initialTab="desktop";
         initialCardId="";
         initialCardLabel="";
-        if(active()){
-            host.showDialog(new TvDialog.Builder(host).setPageId("phone").setTitle("Marco 互联")
-                    .setMessage((approved?"手机已连接":"等待手机扫码确认")+"\n仅限当前局域网；15 分钟未操作自动关闭。\n关闭连接会取消未保存的外观预览。")
-                    .setItems(new String[]{"显示连接二维码","无线投屏与镜像","断开并关闭 Marco 互联"},(d,w)->{
-                if(w==0)qr(0);
-                else if(w==1)host.cast.show();
-                else{
-                    stop();
-                    host.exitMenus();
-                    host.toast("手机连接已关闭");
-                }
-            }).setNegativeButton("返回桌面",null).create());
+        if(!active()){
+            startServerAndShowQr(0);
             return;
         }
-        startServerAndShowQr(0);
+        host.showDialog(new TvDialog.Builder(host).setPageId("phone").setTitle("Marco 互联")
+                .setMessage((approved?"手机已连接":"等待手机扫码确认")+"\n仅限当前局域网；15 分钟未操作自动关闭。")
+                .setItems(new String[]{"显示连接二维码","无线投屏与镜像","已接收文件","断开并关闭 Marco 互联"},(d,w)->{
+                    if(w==0)qr(0);
+                    else if(w==1)host.cast.show();
+                    else if(w==2)showInbox();
+                    else{
+                        stop();
+                        host.exitMenus();
+                        host.toast("手机连接已关闭");
+                    }
+                }).setNegativeButton("返回桌面",null).create());
     }
+    private File inboxDir(){
+        return new File(host.getFilesDir(),"received-files");
+    }
+
+    private void showInbox(){
+        File[] files=inboxDir().listFiles(File::isFile);
+        if(files==null)files=new File[0];
+        Arrays.sort(files,(a,b)->Long.compare(b.lastModified(),a.lastModified()));
+        final File[] entries=files;
+        String[] labels=new String[entries.length];
+        for(int i=0;i<entries.length;i++)
+            labels[i]=entries[i].getName()+"　"+WallpaperCatalogPolicy.formatSize(entries[i].length());
+        TvDialog.Builder page=new TvDialog.Builder(host).setPageId("phone_files").setTitle("已接收文件")
+                .setNegativeButton("返回",null);
+        if(entries.length==0)page.setMessage("暂无文件。在手机扫码连接后，打开「文件」即可发送。");
+        else page.setItems(labels,(d,w)->showReceivedFile(entries[w]));
+        host.showDialog(page.create());
+    }
+
+    private void showReceivedFile(File file){
+        String mime=UpdateApkProvider.inboxMime(file);
+        host.showDialog(new TvDialog.Builder(host).setTitle(file.getName())
+                .setItems(new String[]{mime.equals("application/vnd.android.package-archive")?"打开系统安装器":"打开文件","另存到…","删除文件"},(d,w)->{
+                    if(w==1){host.files.export(file,mime);return;}
+                    if(w==2){
+                        host.showDialog(new TvDialog.Builder(host).setTitle("删除 "+file.getName()+"？")
+                                .setPositiveButton("删除",(confirm,which)->{
+                                    if(!file.delete())host.toast("删除失败");
+                                    showInbox();
+                                }).setNegativeButton("取消",null).create());
+                        return;
+                    }
+                    Intent open=new Intent(Intent.ACTION_VIEW).setDataAndType(UpdateApkProvider.inboxUri(file),mime)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    host.launchAfterWallpaperRelease(result -> {
+                        try {
+                            host.startActivity(open);
+                        } catch (RuntimeException unavailable) {
+                            host.toast("系统未允许打开或没有适用应用，可选择「另存到…」");
+                            result.finished(false);
+                            return;
+                        }
+                        result.finished(true);
+                    });
+                }).setNegativeButton("返回",null).create());
+    }
+
     void showWallpaperImport(){
         initialTab="wallpaper";
         initialCardId="";
@@ -154,6 +206,7 @@ final class PhoneManager implements PhoneHttp.Handler {
     private void startServerAndShowQr(int mode){
         String address=address();
         if(address==null){
+            if(mode==0)showInbox();
             host.toast("请先连接可用的 Wi-Fi 或有线局域网");
             return;
         }
@@ -249,8 +302,14 @@ final class PhoneManager implements PhoneHttp.Handler {
                 ?"1  手机与电视连接同一 Wi-Fi\n2  手机相机扫码，浏览器直接进入壁纸页\n3  在电视确认允许后，选择照片或 MP4 视频上传\n\n支持静态壁纸（≤ 50 MB）与 MP4 / WebM 动态壁纸（≤ 80 MB）\n上传后自动保存到「我的壁纸」并立即设为桌面壁纸\n二维码 5 分钟有效 · 无需安装手机 App"
                 :cardMode
                 ?"1  手机与电视连接同一 Wi-Fi\n2  手机相机扫码，直接打开「"+initialCardLabel+"」卡片编辑页\n3  在电视确认允许后，选图裁切上传或调整长宽高\n\n支持 JPG / PNG / WebP（≤ 50 MB）\n支持所有应用与信号源卡片 · 上传后电视即时生效\n二维码 5 分钟有效 · 无需安装手机 App"
-                :"1  手机与电视连接同一网络\n2  用手机相机扫码，浏览器打开\n3  在电视上确认允许连接\n\n整理卡片 · 上传封面 · 调整长宽高 · 投屏与壁纸\n同时已开启 DLNA，视频 App 可直接投屏\n二维码 5 分钟有效 · 无需手机 App");
+                :"1  手机与电视连接同一网络\n2  用手机相机扫码，浏览器打开\n3  在电视上确认允许连接\n\n手机网页选「文件」可发送 APK、ZIP 等文件\n同时已开启 DLNA，视频 App 可直接投屏\n二维码 5 分钟有效 · 无需手机 App");
         instructions.addView(text);
+        if(mode==0){
+            Button inbox=new Button(host);
+            inbox.setText("已接收文件");
+            inbox.setOnClickListener(v->showInbox());
+            instructions.addView(inbox);
+        }
         box.addView(instructions,new LinearLayout.LayoutParams(0,-2,1));
         TvDialog.Builder builder=new TvDialog.Builder(host).centered()
                 .setPageId(wallpaperMode?"wallpaper_qr":cardMode?"card_qr":"phone_qr")
@@ -321,6 +380,10 @@ final class PhoneManager implements PhoneHttp.Handler {
         if(r.path.equals("/pair"))return r.method.equals("POST")?null:fail(405,"不支持的操作");
         if(!authorized(r))return fail(401,"请扫码并在电视确认连接");
         if(r.method.equals("POST")&&!secretEquals(csrf,r.header("x-marco-csrf")))return fail(403,"连接校验失败，请刷新");
+        if(r.path.equals("/receive-file")){
+            if(!r.method.equals("POST"))return fail(405,"请使用文件上传页面");
+            if(r.length<=PhoneHttp.MAX_FILE_BYTES)until=SystemClock.elapsedRealtime()+15*60000;
+        }
         return null;
     }
     public PhoneHttp.Response handle(PhoneHttp.Request r)throws Exception{
@@ -357,6 +420,24 @@ final class PhoneManager implements PhoneHttp.Handler {
                     return fail(404,"页面不存在");
             }
         }
+        if(r.path.equals("/receive-file")){
+            String name;
+            try{
+                name=URLDecoder.decode(r.header("x-marco-file-name"),"UTF-8");
+                if(!PhoneInbox.validName(name))return fail(400,"请使用不含路径的文件名（最多 180 字节）");
+            }catch(IllegalArgumentException invalid){
+                return fail(400,"文件名编码无效");
+            }
+            return main(()->{
+                PhoneHttp.Response invalid=check(r);
+                if(invalid!=null)return invalid;
+                File saved=PhoneInbox.save(inboxDir(),name,r.body);
+                host.controlCenter.receivedFile();
+                if(host.foreground)host.toast("已接收 "+saved.getName());
+                if(host.isPage("phone_files"))showInbox();
+                return json(new JSONObject().put("name",saved.getName()).put("size",saved.length()));
+            });
+        }
         if(r.path.equals("/upload"))return upload(r);
         if(r.path.equals("/upload-cover"))return uploadCover(r);
         if(r.path.equals("/upload-video"))return uploadVideo(r);
@@ -377,7 +458,7 @@ final class PhoneManager implements PhoneHttp.Handler {
             clientAddress=r.remoteAddress;
             final String expected=nonce,expectedIp=clientAddress;
             TvDialog approveDialog=new TvDialog.Builder(host).setPageId("phone_approve").setTitle("允许手机通过 Marco 互联连接？")
-                    .setMessage("请求设备："+expectedIp+"\n仅允许你刚刚扫码的手机连接。\n手机可读取应用卡片、调整外观、上传壁纸和下载备份。\n无需 ADB；可随时在“Marco 互联”断开。")
+                    .setMessage("请求设备："+expectedIp+"\n仅允许你刚刚扫码的手机连接。\n手机可发送文件到电视、整理卡片、上传壁纸和下载备份。\n无需 ADB；可随时在“Marco 互联”断开。")
                     .setPositiveButton("允许连接",(d,w)->{
                 if(!closed&&nonce.equals(expected)&&clientAddress.equals(expectedIp)){
                     approved=true;
@@ -879,6 +960,8 @@ final class PhoneManager implements PhoneHttp.Handler {
                     fileName.isEmpty()?"动态壁纸":WallpaperLibrary.cleanTitle(fileName,"动态壁纸"));
             try{
                 imported=host.wallpaperLibrary.importVideo(r.body,title,fileName);
+            }catch(InterruptedIOException error){
+                return fail(409,error.getMessage());
             }catch(IOException error){
                 return fail(400,error.getMessage()==null?"视频无法识别，请使用 MP4（H.264）格式":error.getMessage());
             }
@@ -886,7 +969,7 @@ final class PhoneManager implements PhoneHttp.Handler {
             PhoneHttp.Response res=main(()->{
                 if(closed||!approved)return fail(401,"连接已关闭");
                 if(host.localPreview!=null)return fail(409,"电视正在调整外观，请先退出后再上传");
-                if(expected!=revision||!host.foreground)return fail(409,"电视状态已变化，请刷新后上传");
+                if(expected!=revision||!host.canDecodeWallpaperFrames())return fail(409,"电视状态已变化，请刷新后上传");
                 ownEdit=true;
                 try{
                     host.wallpaperLibrary.applyEntry(host,entry);
@@ -939,6 +1022,8 @@ final class PhoneManager implements PhoneHttp.Handler {
             }
             try{
                 imported=host.wallpaperLibrary.importVideo(temp,title,fileName);
+            }catch(InterruptedIOException error){
+                return fail(409,error.getMessage());
             }catch(IOException error){
                 return fail(400,error.getMessage()==null?"视频无法识别，请使用标准 MP4（H.264）链接":error.getMessage());
             }
@@ -946,7 +1031,7 @@ final class PhoneManager implements PhoneHttp.Handler {
             PhoneHttp.Response res=main(()->{
                 if(closed||!approved)return fail(401,"连接已关闭");
                 if(host.localPreview!=null)return fail(409,"电视正在调整外观，请先退出后再导入");
-                if(expected!=revision||!host.foreground)return fail(409,"电视状态已变化，请刷新后重试");
+                if(expected!=revision||!host.canDecodeWallpaperFrames())return fail(409,"电视状态已变化，请刷新后重试");
                 ownEdit=true;
                 try{
                     host.wallpaperLibrary.applyEntry(host,entry);
@@ -992,7 +1077,7 @@ final class PhoneManager implements PhoneHttp.Handler {
                     continue;
                 }
                 if(code!=200)throw new IOException("视频下载失败（HTTP "+code+"）");
-                long cl=conn.getContentLengthLong();
+                long cl=WallpaperCatalogPolicy.contentLength(conn.getHeaderField("Content-Length"));
                 if(cl>WallpaperLibrary.MAX_VIDEO_BYTES)throw new IOException("视频文件超过 80 MB 限制");
                 long total=0;
                 try(InputStream in=conn.getInputStream();OutputStream out=new FileOutputStream(target)){

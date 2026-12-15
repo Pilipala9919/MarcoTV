@@ -9,6 +9,9 @@ final class WallpaperLoader {
     private final MainActivity host;
     private volatile int wallpaperGeneration;
     private volatile int publishedGeneration;
+    private boolean visible;
+    // Stays set until the newest request publishes, including across a cancelled background read.
+    private boolean loadPending;
 
     WallpaperLoader(MainActivity host) {
         this.host = host;
@@ -19,6 +22,30 @@ final class WallpaperLoader {
     }
 
     void load() {
+        loadPending = true;
+        if (visible) startLoad();
+    }
+
+    void setVisible(boolean visible) {
+        if (this.visible == visible) return;
+        this.visible = visible;
+        if (!loadPending) return;
+        if (visible) {
+            // A deferred change may have selected a different video or a static wallpaper.
+            // Keep the old path inactive until the new poster and video path can be published together.
+            if (host.stage != null) host.stage.liveWallpaper.setVideoPath("");
+            startLoad();
+        } else {
+            ++wallpaperGeneration;
+            host.wallpaperReads.cancelPending();
+        }
+    }
+
+    private boolean stale(int generation) {
+        return generation != wallpaperGeneration || Thread.currentThread().isInterrupted();
+    }
+
+    private void startLoad() {
         final int generation = ++wallpaperGeneration;
         final String uri=host.appearance().getString("wallpaper","");
         final String videoPath=host.appearance().getString("wallpaper_video","");
@@ -26,8 +53,12 @@ final class WallpaperLoader {
         final int width=host.home.getWidth()>0?host.home.getWidth():host.getResources().getDisplayMetrics().widthPixels;
         final int height=host.home.getHeight()>0?host.home.getHeight():host.getResources().getDisplayMetrics().heightPixels;
         host.wallpaperReads.execute(() -> {
-            if(generation!=wallpaperGeneration||Thread.currentThread().isInterrupted())return;
+            if (stale(generation)) return;
             Bitmap ready = WallpaperSource.load(host,uri,builtin);
+            if (stale(generation)) {
+                if (ready != null) ready.recycle();
+                return;
+            }
             PreviewBackdrop backdrop=new PreviewBackdrop();
             backdrop.prepare(ready,width,height,generation);
             final float topLeftLum = DesktopContrast.sampleTopLeftLuminance(ready);
@@ -36,6 +67,7 @@ final class WallpaperLoader {
             host.handler.post(() -> {
                 if (!host.isDestroyed() && generation == wallpaperGeneration) {
                     publishedGeneration = generation;
+                    loadPending = false;
                     Bitmap previous = host.home.wallpaper;
                     host.home.setWallpaper(ready);
                     host.home.setWallpaperLuminance(topLeftLum, topRightLum, shelfLum);

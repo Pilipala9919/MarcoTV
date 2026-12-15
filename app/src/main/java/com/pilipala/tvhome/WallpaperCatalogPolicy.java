@@ -17,6 +17,16 @@ final class WallpaperCatalogPolicy {
     static final long MAX_PIXELS = 100_000_000L;
     static final int MAX_ITEMS = 60;
 
+    // URLConnection.getContentLengthLong is unavailable on Android 6.
+    static long contentLength(String header) {
+        if (header == null) return -1;
+        try {
+            return Math.max(-1L, Long.parseLong(header.trim()));
+        } catch (NumberFormatException ignored) {
+            return -1;
+        }
+    }
+
     static String[] catalogUrls() {
         return new String[]{MIRROR_BASE + "catalog.json", FALLBACK_BASE + "catalog.json"};
     }

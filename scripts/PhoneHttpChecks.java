@@ -32,9 +32,14 @@ public final class PhoneHttpChecks {
             deadlineRejected=true;
         }
         check("header_deadline_enforced",deadlineRejected);
+        File inbox=Files.createTempDirectory("received-files").toFile();
         PhoneHttp server=new PhoneHttp(InetAddress.getByName("127.0.0.1"),0,folder,new PhoneHttp.Handler(){
             public PhoneHttp.Response check(PhoneHttp.Request r){return r.path.equals("/denied")?PhoneHttp.Response.text(401,"denied"):null;}
             public PhoneHttp.Response handle(PhoneHttp.Request r)throws Exception{
+                if(r.path.equals("/receive-file")){
+                    File saved=PhoneInbox.save(inbox,r.header("x-marco-file-name"),r.body);
+                    return PhoneHttp.Response.text(200,saved.getName());
+                }
                 if(r.path.equals("/cast"))return PhoneHttp.Response.text(200,"cast:"+(r.body==null?0:r.body.length()));
                 if(r.path.equals("/upload"))return PhoneHttp.Response.text(200,"upload:"+(r.body==null?0:r.body.length()));
                 if(r.path.equals("/upload-cover"))return PhoneHttp.Response.text(200,"upload-cover:"+(r.body==null?0:r.body.length()));
@@ -66,6 +71,19 @@ public final class PhoneHttpChecks {
             check("video_upload_over_80mb_rejected_413",send(port,"POST /upload-video HTTP/1.1\r\nHost: localhost\r\nContent-Length: "+(PhoneHttp.MAX_VIDEO_UPLOAD_BYTES+1)+"\r\n\r\n").startsWith("HTTP/1.1 413"));
             check("csp_allows_blob_video_preview",response.contains("media-src 'self' blob:"));
             check("authorization_precedes_upload",send(port,"POST /denied HTTP/1.1\r\nHost: localhost\r\nContent-Length: 70000\r\n\r\n").startsWith("HTTP/1.1 401"));
+            String filePost="POST /receive-file HTTP/1.1\r\nHost: localhost\r\nX-Marco-File-Name: ";
+            for(String name:new String[]{"tv.apk","archive.zip","notes.txt","empty.bin"}){
+                String payload=name.equals("empty.bin")?"":largePayload;
+                String head=filePost+name+"\r\nContent-Length: "+payload.length()+"\r\n\r\n";
+                check("save_"+name,send(port,head+payload).endsWith(name)
+                        && java.util.Arrays.equals(Files.readAllBytes(new File(inbox,name).toPath()),payload.getBytes(StandardCharsets.US_ASCII)));
+            }
+            check("duplicate_file_preserves_original",send(port,filePost+"tv.apk\r\nContent-Length: 1\r\n\r\nb").endsWith("tv (2).apk")
+                    &&new File(inbox,"tv.apk").length()==largePayload.length());
+            check("over_file_limit",send(port,filePost+"big.zip\r\nContent-Length: 268435457\r\n\r\n").startsWith("HTTP/1.1 413"));
+            check("file_name_validation",!PhoneInbox.validName("../foo")&&!PhoneInbox.validName("a\\b")&&!PhoneInbox.validName(".")&&PhoneInbox.validName("中文 文件.zip"));
+            for(File f:inbox.listFiles())f.delete();
+            inbox.delete();
             check("temporary_bodies_removed",folder.list().length==0);
         }finally{server.close();folder.delete();}
         boolean stopped=false;try{new Socket("127.0.0.1",port).close();}catch(IOException e){stopped=true;}check("server_stops_listening",stopped);

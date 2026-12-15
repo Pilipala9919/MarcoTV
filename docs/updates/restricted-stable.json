@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "edition": "restricted",
+  "versionCode": 52,
+  "versionName": "0.22.3",
+  "minSdk": 23,
+  "size": 1823173,
+  "sha256": "ecf96cdeb7e3a4de8a658e9b8360dfd663e64fb301c6844d823d1f875a12639a",
+  "url": "https://github.com/Pilipala9919/MarcoTV/releases/download/v0.22.3/MarcoTV-0.22.3-Restricted.apk",
+  "prerelease": false,
+  "notes": "离开桌面打开应用时，Marco TV 会释放动态壁纸的视频解码器。回到桌面并显示壁纸后，动态壁纸自动恢复。图库和手机导入也会在桌面退到后台时停止提取新的视频封面。\n\n在小米 MiTV-ASTP0（Android 9）上，用本次修复的标准版候选包和 Marco Movie 实播 3840 × 2160、71.0 Mb/s 的 HEVC 测试片。27 次播放中采样的壁纸解码器占用均为 0，按 Home 回桌面后原壁纸恢复出帧。\n\n标准版与受限系统兼容版均适用于 Android 6.0 及以上，请选择与当前安装一致的版本。\n"
+}

@@ -111,6 +111,10 @@ public final class MainActivity extends Activity {
     private boolean desktopSessionActive;
     private final StabilityGuards.FirstFrameGuard firstFrameGuard = new StabilityGuards.FirstFrameGuard();
     private Runnable firstFrameWatchdog;
+    private volatile boolean wallpaperFramesAllowed;
+    private enum AppHandoff { NONE, RELEASING, DISPATCHED }
+    private AppHandoff appHandoff = AppHandoff.NONE;
+    private int appLaunchGeneration;
     final Handler handler = new Handler(Looper.getMainLooper());
     final ExecutorService loader = Executors.newSingleThreadExecutor();
     final LatestTaskQueue appReads=new LatestTaskQueue("Marco-apps");
@@ -137,7 +141,7 @@ public final class MainActivity extends Activity {
     boolean foreground;
     final HomeSetup.ArrivalGate arrivalGate = new HomeSetup.ArrivalGate();
     private boolean isPanelWindowFocused() {
-        return panels != null && panels.isShowing() && panels.getWindow() != null
+        return panels != null && (panels.isShowing() || panels.isAnimatingClose()) && panels.getWindow() != null
                 && panels.getWindow().getDecorView().hasWindowFocus();
     }
     boolean isDesktopVisible() {
@@ -445,22 +449,20 @@ public final class MainActivity extends Activity {
             }
             if (foreground) {
                 fullscreen();
-                syncLiveWallpaper();
                 if (firstFrameWatchdog == null) armFirstFrameWatchdog();
                 if (weather != null && weather.enabled() && weather.current() == null) {
                     weather.refresh(false);
                 }
             }
         }
+        syncLiveWallpaper();
     }
 
     @Override protected void onPause() {
-        if(phone!=null)phone.clearPreview();
-        if(updates!=null)updates.pause();
-        if(network!=null)network.pause();
-        if(controlCenter!=null)controlCenter.pauseStatus();
         foreground = false;
         desktopSessionActive = true;
+        appLaunchGeneration++;
+        appHandoff = AppHandoff.NONE;
         cancelFirstFrameWatchdog();
         cancelPendingAutoLaunch();
         arrivalGate.onPause();
@@ -469,6 +471,10 @@ public final class MainActivity extends Activity {
             home.coverWithPosterImmediately();
         }
         syncLiveWallpaper();
+        if(phone!=null)phone.clearPreview();
+        if(updates!=null)updates.pause();
+        if(network!=null)network.pause();
+        if(controlCenter!=null)controlCenter.pauseStatus();
         if(cast!=null)cast.pause();
         Diagnostics.foreground(false);
         if(playback!=null)playback.stop();
@@ -510,6 +516,9 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        foreground = false;
+        wallpaperFramesAllowed = false;
+        appLaunchGeneration++;
         cancelFirstFrameWatchdog();
         arrivalGate.onDestroy();
         if(defaultHome!=null)defaultHome.destroy();
@@ -544,6 +553,8 @@ public final class MainActivity extends Activity {
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        appLaunchGeneration++;
+        appHandoff = AppHandoff.NONE;
         setIntent(intent);
         boolean recent=intent.getBooleanExtra("recent_apps",false);
         if(!intent.getBooleanExtra("home_press_handled",false)&&intent.hasCategory(Intent.CATEGORY_HOME)&&recents.enabled())recent=homePressTracker.press(SystemClock.elapsedRealtime(),
@@ -568,6 +579,7 @@ public final class MainActivity extends Activity {
             }
         }
         if(recent)recents.show();
+        syncLiveWallpaper();
     }
 
     void armIdle() {
@@ -669,23 +681,62 @@ public final class MainActivity extends Activity {
         boolean opaqueDialog = dialogs.isOpaqueFullscreen();
         boolean animatingClose = panels != null && panels.isAnimatingClose();
         boolean castPlaying = cast != null && cast.isPlaying();
-        boolean allow = foreground
+        boolean desktopFocused = hasWindowFocus() || isPanelWindowFocused();
+        if (!desktopFocused && appHandoff == AppHandoff.DISPATCHED) appHandoff = AppHandoff.NONE;
+        wallpaperFramesAllowed = foreground && desktopFocused && appHandoff == AppHandoff.NONE
                 && !isDestroyed()
                 && !isFinishing()
                 && !screensaver.sleepReleased
-                && !castPlaying
-                && !opaqueDialog
-                && !animatingClose;
+                && !castPlaying;
+        boolean allow = wallpaperFramesAllowed && !opaqueDialog && !animatingClose;
         if (stage.liveWallpaper.hasVideo() && (!liveWallpaperLoggedOnce || allow != lastLiveWallpaperAllowed)) {
             liveWallpaperLoggedOnce = true;
             lastLiveWallpaperAllowed = allow;
             android.util.Log.i("MarcoTV", "Live wallpaper sync allow=" + allow
-                    + " fg=" + foreground + " sleepReleased=" + screensaver.sleepReleased
+                    + " fg=" + foreground + " focused=" + desktopFocused + " handoff=" + appHandoff
+                    + " sleepReleased=" + screensaver.sleepReleased
                     + " cast=" + castPlaying + " opaqueDialog=" + opaqueDialog
                     + " closingPanel=" + animatingClose);
         }
         stage.liveWallpaper.setPreferHardwareOverlay(effectivePerformanceTier() != PerformanceTier.TIER_QUALITY);
+        wallpapers.setVisible(wallpaperFramesAllowed);
         stage.liveWallpaper.setActive(allow);
+    }
+
+    boolean canDecodeWallpaperFrames() {
+        return wallpaperFramesAllowed;
+    }
+
+    interface AppLaunch {
+        void start(AppLaunchResult result);
+    }
+
+    interface AppLaunchResult {
+        void finished(boolean dispatched);
+    }
+
+    // Tile launches, media-session intents and recent-task switches all share the decoder handoff.
+    void launchAfterWallpaperRelease(AppLaunch launch) {
+        final int request = ++appLaunchGeneration;
+        appHandoff = AppHandoff.RELEASING;
+        syncLiveWallpaper();
+        stage.liveWallpaper.afterPlayerReleased(() ->
+                wallpaperLibrary.afterFrameReadersReleased(() -> dispatchAppLaunch(request, launch)));
+    }
+
+    private void dispatchAppLaunch(int request, AppLaunch launch) {
+        if (request != appLaunchGeneration) return;
+        if (!foreground || isFinishing() || isDestroyed() || !(hasWindowFocus() || isPanelWindowFocused())) {
+            if (home != null) home.cancelLaunchTransition();
+            appHandoff = AppHandoff.NONE;
+            syncLiveWallpaper();
+            return;
+        }
+        launch.start(dispatched -> {
+            if (request != appLaunchGeneration) return;
+            appHandoff = dispatched ? AppHandoff.DISPATCHED : AppHandoff.NONE;
+            syncLiveWallpaper();
+        });
     }
 
     void loadApplications() {
@@ -694,6 +745,11 @@ public final class MainActivity extends Activity {
 
     void sortCurrentApps() {
         catalog.sortCurrent();
+    }
+
+    @Override public void onUserInteraction() {
+        super.onUserInteraction();
+        HomeSetup.endNativeBootCover(this);
     }
 
     private SharedPreferences autoLaunchStatePrefs() {
@@ -837,6 +893,7 @@ public final class MainActivity extends Activity {
             return;
         }
         if (tile.intent == null) return;
+        HomeSetup.endNativeBootCover(this);
         boolean animateFromHome = launchTransitionEnabled()
                 && home != null
                 && foreground
@@ -851,20 +908,26 @@ public final class MainActivity extends Activity {
     }
 
     private void startTileActivity(Tile tile, boolean fromLaunchTransition) {
-        try {
-            if (stage != null && home != null && StabilityGuards.shouldCoverWithPosterOnTransition(
-                    stage.liveWallpaper.hasVideo(), true, stage.liveWallpaper.isVideoReady())) {
-                home.coverWithPosterImmediately();
+        HomeSetup.endNativeBootCover(this);
+        if (stage != null && home != null && StabilityGuards.shouldCoverWithPosterOnTransition(
+                stage.liveWallpaper.hasVideo(), true, stage.liveWallpaper.isVideoReady())) {
+            home.coverWithPosterImmediately();
+        }
+        launchAfterWallpaperRelease(done -> {
+            boolean dispatched = false;
+            try {
+                startActivity(tile.intent);
+                dispatched = true;
+                if (fromLaunchTransition) overridePendingTransition(0, 0);
+                if(tile.kind==0)AppOrder.opened(preferences,tile.id);
+            } catch (ActivityNotFoundException | SecurityException ex) {
+                if (home != null) home.cancelLaunchTransition();
+                Diagnostics.event("APP_OPEN_FAILED");
+                toast("暂时无法打开「" + tile.label + "」");
+            } finally {
+                done.finished(dispatched);
             }
-            startActivity(tile.intent);
-            if (fromLaunchTransition) overridePendingTransition(0, 0);
-            if(tile.kind==0)AppOrder.opened(preferences,tile.id);
-        }
-        catch (ActivityNotFoundException | SecurityException ex) {
-            if (home != null) home.cancelLaunchTransition();
-            Diagnostics.event("APP_OPEN_FAILED");
-            toast("暂时无法打开「" + tile.label + "」");
-        }
+        });
     }
 
     // Entry points used by HomeView; the panels live in SettingsNavigator.
