@@ -506,15 +506,16 @@ final class RemoteSessionServer {
             }
             tls.setSoTimeout(3000);
             tls.setTcpNoDelay(true);
+            tls.setKeepAlive(true);
             tls.startHandshake();
             String proto = tls.getSession().getProtocol();
             if (!"TLSv1.3".equals(proto) && !"TLSv1.2".equals(proto)) {
                 return;
             }
             connectionsAccepted.incrementAndGet();
-            tls.setSoTimeout(250);
+            tls.setSoTimeout((int) Math.max(2000L, Math.min(idleTimeoutMs, 6000L)));
 
-            long firstDeadline = clock.monoMs() + Math.min(idleTimeoutMs, 5000);
+            long firstDeadline = clock.monoMs() + Math.min(idleTimeoutMs, 6000);
             Map<String, Object> first = readFrameUntil(tls, firstDeadline);
             if (first == null) return;
             framesReceivedTotal.incrementAndGet();
@@ -532,6 +533,9 @@ final class RemoteSessionServer {
             session = handleAuthHello(tls, first);
             if (session == null) return;
 
+            // Use full idleTimeoutMs instead of tight 250ms polling so Wi-Fi jitter or concurrent
+            // state.update writes never trigger mid-frame SocketTimeoutException on Android Conscrypt.
+            tls.setSoTimeout((int) Math.max(1000L, idleTimeoutMs));
             serveAuthenticatedLoop(session);
         } catch (EOFException | SSLException | RemoteProtocolV1Codec.ProtocolException ignored) {
             // Expected on wrong pin, client disconnect, or invalid frame.
@@ -556,15 +560,12 @@ final class RemoteSessionServer {
 
     private Map<String, Object> readFrameUntil(SSLSocket tls, long deadlineMs)
             throws IOException, RemoteProtocolV1Codec.ProtocolException {
-        while (running.get()) {
-            if (clock.monoMs() >= deadlineMs) return null;
-            try {
-                return RemoteProtocolV1Codec.readFrame(tls.getInputStream());
-            } catch (SocketTimeoutException ignored) {
-                // Loop and check deadline + running state.
-            }
+        if (!running.get() || clock.monoMs() >= deadlineMs) return null;
+        try {
+            return RemoteProtocolV1Codec.readFrame(tls.getInputStream());
+        } catch (SocketTimeoutException timeout) {
+            return null;
         }
-        return null;
     }
 
     private void handlePairRequest(SSLSocket tls, Map<String, Object> msg)
@@ -730,6 +731,7 @@ final class RemoteSessionServer {
         }
 
         ActiveSession session;
+        ActiveSession superseded = null;
         synchronized (lock) {
             PairedClient rec = pairedClients.get(clientId);
             if (rec == null) {
@@ -745,9 +747,12 @@ final class RemoteSessionServer {
                 sendSimpleReject(tls, "auth.rejected", "unauthorized");
                 return null;
             }
-            if (activeSession != null) {
+            if (activeSession != null && !clientId.equals(activeSession.clientId)) {
                 sendSimpleReject(tls, "auth.rejected", "busy");
                 return null;
+            }
+            if (activeSession != null) {
+                superseded = activeSession;
             }
             epochCounter++;
             session = new ActiveSession(
@@ -758,6 +763,9 @@ final class RemoteSessionServer {
                     tls,
                     clock.monoMs());
             activeSession = session;
+        }
+        if (superseded != null) {
+            closeAsync(superseded.socket);
         }
 
         Map<String, Object> limits = new LinkedHashMap<>();
