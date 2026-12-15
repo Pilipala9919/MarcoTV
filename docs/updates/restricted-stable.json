@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "edition": "restricted",
-  "versionCode": 52,
-  "versionName": "0.22.3",
+  "versionCode": 57,
+  "versionName": "0.26.0",
   "minSdk": 23,
-  "size": 1823173,
-  "sha256": "ecf96cdeb7e3a4de8a658e9b8360dfd663e64fb301c6844d823d1f875a12639a",
-  "url": "https://github.com/Pilipala9919/MarcoTV/releases/download/v0.22.3/MarcoTV-0.22.3-Restricted.apk",
+  "size": 1945451,
+  "sha256": "a196c50c8dd602df1444388aaf4644baaf21815986f501c7ae268c0c3cc5d265",
+  "url": "https://github.com/Pilipala9919/MarcoTV/releases/download/v0.26.0/MarcoTV-0.26.0-Restricted.apk",
   "prerelease": false,
-  "notes": "离开桌面打开应用时，Marco TV 会释放动态壁纸的视频解码器。回到桌面并显示壁纸后，动态壁纸自动恢复。图库和手机导入也会在桌面退到后台时停止提取新的视频封面。\n\n在小米 MiTV-ASTP0（Android 9）上，用本次修复的标准版候选包和 Marco Movie 实播 3840 × 2160、71.0 Mb/s 的 HEVC 测试片。27 次播放中采样的壁纸解码器占用均为 0，按 Home 回桌面后原壁纸恢复出帧。\n\n标准版与受限系统兼容版均适用于 Android 6.0 及以上，请选择与当前安装一致的版本。\n"
+  "notes": "Marco TV 0.26.0 · 全量整合与低配流畅度优化版\n\n- 全量整合 0.22.2 / 0.22.3 与近期桌面增强：保留离开桌面自动释放动态壁纸解码器（播放 4K 高码率视频不抢解码器，回桌自动恢复）、Marco 互联手机发送文件收件夹、Android 6 壁纸传输修复，并集成新版控制中心（含 iPhoneDuo 顶栏状态徽标、实时网速/内存、音量与亮度滑块）、毛玻璃「全部应用」抽屉、自定义首页分组、悬停合并文件夹、自动磁贴合成、焦点视差、启动转场、性能档位、开机/唤醒直达、照片轮播屏保与必应每日一图。\n- 默认桌面与 Home 守护修复：升级全屏品牌化桌面启用向导与 Shell TaskBridge 实时 Home 守护，自动清理 Android 9 残留 DEAD 无障碍绑定并自动重连，解决按 Home 返回原厂桌面与界面显示「未连接」问题。\n- 桌面天气开箱即用与多源回退：默认启用桌面天气并修复冷启动与重启后不显示、清除缓存崩溃；内置约 100 座中国城市离线秒搜、无密钥 HTTPS 城市自动识别与三级天气源自动回退（Open-Meteo → MET Norway → wttr.in）。\n- 低配电视流畅度优化：低内存或非效果优先档位默认使用 SurfaceView HWC 硬件叠加播放动态壁纸（静置 GPU 0 帧）；新增首页静置卡片与焦点玻璃层缓存，小米 MiTV-ASTP0 实测滚动 TessellationCache 降至 0.91%、掉帧率由 39.28% 降至 17.05%、P50 由 15ms 降至 10ms。\n\n标准版与受限系统兼容版均适用于 Android 6.0 及以上，请选择与当前安装一致的版本。本软件免费开源，如果你付费购买了本软件，请尽快向购买平台申请退款。\n"
 }

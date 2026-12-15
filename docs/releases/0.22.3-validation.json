@@ -1,0 +1,35 @@
+{
+  "version": "0.22.3",
+  "version_code": 52,
+  "date": "2026-12-05",
+  "release_channel": "stable",
+  "apk_sha256": "7eb01a24c0a1dbda95908b63cda8d8ed409d3f106888ea9d7b803f32c9dde857",
+  "restricted_apk_sha256": "ecf96cdeb7e3a4de8a658e9b8360dfd663e64fb301c6844d823d1f875a12639a",
+  "signer_sha256": "484874b8ec541bfb73f10bb584e8f814cb81ba08ec0926cebe4aa94f407c74c9",
+  "hardware_baseline": {
+    "model": "Xiaomi MiTV-ASTP0",
+    "system": "Android 9",
+    "edition": "standard",
+    "tested_build": "0.22.2 signed wallpaper-fix candidate; 0.22.3 changes only the app version fields relative to the tested app source.",
+    "tested_apk_sha256": "621ccf9bcaaf251274d3d55a1068747262c4a9ca03d2cf8ad76219e5b8e02afd",
+    "player": "Marco Movie TV 0.7.3 (115)",
+    "test_media": "HEVC Main, 3840 x 2160 at 30 fps, average video bitrate 71.0 Mb/s",
+    "verified": [
+      "Signed in-place upgrade on the TV and active hardware-decoded wallpaper before opening the player.",
+      "All 32 samples from player launch through playback showed zero wallpaper playback clients and wallpaper file handles while the launcher process stayed alive. All 27 PLAYING samples showed only the movie player's HEVC video decoder.",
+      "Home was pressed during playback at 30 s. The original looping wallpaper and its hardware decoder returned and the rendered frame count advanced from 1 to 81."
+    ],
+    "observations": [
+      "The movie progress briefly stalled near 6 s and 24 s while wallpaper decoder use remained zero."
+    ]
+  },
+  "emulator_baseline": {
+    "system": "Android 6.0 (API 23)",
+    "tested_build": "wallpaper-fix candidate",
+    "device_ui_checks_passed": 56
+  },
+  "not_verified": [
+    "4K playback on Restricted firmware or other physical TV models",
+    "Frame-perfect movie playback or playback quality across sources"
+  ]
+}
