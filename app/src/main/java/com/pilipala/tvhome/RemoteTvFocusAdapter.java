@@ -26,6 +26,7 @@ final class RemoteTvFocusAdapter {
     private int lastPushedFocusRev = -1;
     private int lastPushedLayoutRev = -1;
     private int lastPushedStateRev = -1;
+    private boolean dispatchingRemoteKey = false;
 
     RemoteTvFocusAdapter(MainActivity host, RemoteSessionServer.Clock clock) {
         this.host = host;
@@ -50,6 +51,7 @@ final class RemoteTvFocusAdapter {
 
     /** Called on UI thread when physical remote moves focus on HomeView. */
     void onLocalFocusChanged() {
+        if (dispatchingRemoteKey) return;
         syncFromHomeUiThread(true, false);
         pushStateIfChangedUiThread();
     }
@@ -196,6 +198,10 @@ final class RemoteTvFocusAdapter {
                 syncFromHomeUiThread(false, false);
                 pushStateIfChangedUiThread();
                 scheduleSurfaceSyncUiThread();
+                return new RemoteSessionServer.CommandResult(
+                        "applied", null,
+                        model.focusRevision(), model.layoutRevision(), model.stateRevision(),
+                        res.data);
             }
             return res;
         }
@@ -208,9 +214,18 @@ final class RemoteTvFocusAdapter {
             RemoteSessionServer.CommandResult res = model.execute(cmdType, payload);
             if ("applied".equals(res.result)) {
                 String dir = RemoteProtocolV1Codec.asString(payload, "dir");
-                dispatchBrowseStepUiThread(dir);
+                dispatchingRemoteKey = true;
+                try {
+                    dispatchBrowseStepUiThread(dir);
+                } finally {
+                    dispatchingRemoteKey = false;
+                }
                 recordPushedRevisions();
                 scheduleSurfaceSyncUiThread();
+                return new RemoteSessionServer.CommandResult(
+                        "applied", null,
+                        model.focusRevision(), model.layoutRevision(), model.stateRevision(),
+                        res.data);
             }
             return res;
         }
@@ -218,10 +233,19 @@ final class RemoteTvFocusAdapter {
             String action = RemoteProtocolV1Codec.asString(payload, "action");
             RemoteSessionServer.CommandResult res = model.execute(cmdType, payload);
             if ("applied".equals(res.result)) {
-                dispatchBrowseActionUiThread(action);
+                dispatchingRemoteKey = true;
+                try {
+                    dispatchBrowseActionUiThread(action);
+                } finally {
+                    dispatchingRemoteKey = false;
+                }
                 syncFromHomeUiThread(false, false);
                 pushStateIfChangedUiThread();
                 scheduleSurfaceSyncUiThread();
+                return new RemoteSessionServer.CommandResult(
+                        "applied", null,
+                        model.focusRevision(), model.layoutRevision(), model.stateRevision(),
+                        res.data);
             }
             return res;
         }
