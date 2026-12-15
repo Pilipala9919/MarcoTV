@@ -217,6 +217,7 @@ public final class MainActivity extends Activity {
         }
         boolean firstInstall=getSharedPreferences("home",0).getAll().isEmpty();
         SystemIntegration.rememberHome(this);
+        SystemIntegration.ensureHomeKeyServiceComponentEnabled(this);
         SystemIntegration.refreshHomeService(this);
         SystemIntegration.startRecovery(this);
         preferences = getSharedPreferences("home", MODE_PRIVATE);
@@ -446,6 +447,9 @@ public final class MainActivity extends Activity {
                 fullscreen();
                 syncLiveWallpaper();
                 if (firstFrameWatchdog == null) armFirstFrameWatchdog();
+                if (weather != null && weather.enabled() && weather.current() == null) {
+                    weather.refresh(false);
+                }
             }
         }
     }
@@ -493,6 +497,7 @@ public final class MainActivity extends Activity {
         Diagnostics.event("MEMORY_PRESSURE");
         ArtworkCache.clear();
         InputIconDrawable.clearTileCache();
+        if (home != null) home.clearBannerCache();
     }
 
     @Override public void onTrimMemory(int level) {
@@ -500,6 +505,7 @@ public final class MainActivity extends Activity {
         if (level >= TRIM_MEMORY_BACKGROUND) {
             ArtworkCache.clear();
             InputIconDrawable.clearTileCache();
+            if (home != null) home.clearBannerCache();
         }
     }
 
@@ -678,6 +684,7 @@ public final class MainActivity extends Activity {
                     + " cast=" + castPlaying + " opaqueDialog=" + opaqueDialog
                     + " closingPanel=" + animatingClose);
         }
+        stage.liveWallpaper.setPreferHardwareOverlay(effectivePerformanceTier() != PerformanceTier.TIER_QUALITY);
         stage.liveWallpaper.setActive(allow);
     }
 

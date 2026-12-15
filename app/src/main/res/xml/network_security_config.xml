@@ -14,6 +14,10 @@
         <domain includeSubdomains="true">github.com</domain>
         <domain includeSubdomains="true">githubusercontent.com</domain>
         <domain includeSubdomains="true">open-meteo.com</domain>
+        <domain includeSubdomains="true">api.met.no</domain>
+        <domain includeSubdomains="true">wttr.in</domain>
+        <domain includeSubdomains="true">whois.pconline.com.cn</domain>
+        <domain includeSubdomains="true">myip.ipip.net</domain>
         <domain includeSubdomains="true">bing.com</domain>
         <domain includeSubdomains="true">bing.net</domain>
     </domain-config>

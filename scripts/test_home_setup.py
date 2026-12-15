@@ -276,6 +276,7 @@ android_stubs={
   public final List<ResolveInfo> homes=Collections.synchronizedList(new ArrayList<>());
   public final Map<String,ResolveInfo> actions=Collections.synchronizedMap(new HashMap<>());
   public final Map<String,Integer> appEnabledStates=Collections.synchronizedMap(new HashMap<>());
+  public final Map<String,Integer> componentStates=Collections.synchronizedMap(new HashMap<>());
   public ResolveInfo resolveActivity(Intent i,int flags){
    if(i.getTargetClass()!=null){
     if(failResolveMainActivity)return null;
@@ -300,8 +301,21 @@ android_stubs={
    }
    return 0;
   }
-  public int getComponentEnabledSetting(ComponentName c){return alias;}
-  public void setComponentEnabledSetting(ComponentName c,int v,int flags){if(failAlias)throw new IllegalStateException("alias");alias=v;}
+  public int getComponentEnabledSetting(ComponentName c){
+   if(c!=null&&!"com.pilipala.tvhome.HomeActivity".equals(c.getClassName())){
+    Integer s=componentStates.get(c.flattenToString());
+    return s!=null?s:COMPONENT_ENABLED_STATE_DEFAULT;
+   }
+   return alias;
+  }
+  public void setComponentEnabledSetting(ComponentName c,int v,int flags){
+   if(c!=null&&!"com.pilipala.tvhome.HomeActivity".equals(c.getClassName())){
+    componentStates.put(c.flattenToString(),v);
+    return;
+   }
+   if(failAlias)throw new IllegalStateException("alias");
+   alias=v;
+  }
   public int getApplicationEnabledSetting(String pkg){
    if(throwOnAppEnabledState)throw new SecurityException("getApplicationEnabledSetting blocked");
    Integer explicit=appEnabledStates.get(pkg);

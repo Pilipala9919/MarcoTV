@@ -15,6 +15,7 @@ public final class BootReceiver extends BroadcastReceiver {
                 && !Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action)
                 && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) return;
         if (!HomeSetup.consumeBootBroadcast(context, action)) return;
+        SystemIntegration.ensureHomeKeyServiceComponentEnabled(context);
         SystemIntegration.prefs(context).edit().putString("last_boot_action", action)
                 .putLong("last_boot_time", System.currentTimeMillis()).apply();
         Diagnostics.event("BOOT_RECOVERY_REQUESTED");

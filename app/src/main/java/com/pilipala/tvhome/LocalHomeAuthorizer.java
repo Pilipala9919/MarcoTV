@@ -399,7 +399,7 @@ final class LocalHomeAuthorizer {
                                     notifyProgress(progress, 3, 4, "固件锁定原厂桌面，正在自动启动实时任务桥守护…");
                                     try {
                                         commands.startTaskBridge(apkPath, android.os.Process.myUid());
-                                        for (int wait = 0; wait < 40; wait++) {
+                                        for (int wait = 0; wait < 60; wait++) {
                                             check();
                                             if (SystemIntegration.bridgeHomeGuardSupported()) break;
                                             sleepMs(100);
@@ -457,7 +457,7 @@ final class LocalHomeAuthorizer {
         });
         if (ready != null) return ready;
         notifyProgress(progress, 3, 4, "正在启用桌面守护并检查实时通道…");
-        boolean rebind = onMain(() -> {
+        boolean needsDeadBindReset = onMain(() -> {
             // When falling back to compatibility after a native HOME attempt failed (or from prior NATIVE_KEYS_ONLY),
             // switch runtime guard mode to WINDOW_PULLBACK while preserving user's NATIVE_HOME preference.
             HomeSetupPolicy.DesktopChoice choice = SystemIntegration.desktopChoice(context);
@@ -467,21 +467,18 @@ final class LocalHomeAuthorizer {
                 SystemIntegration.setGuardModePreservingChoice(context, HomeSetupPolicy.GuardMode.WINDOW_PULLBACK);
             }
             HomeSetup.requestCompatibility(context);
-            // An allowed-but-dead binding survives some reinstalls/firmware restarts.
+            SystemIntegration.ensureHomeKeyServiceComponentEnabled(context);
+            // An allowed-but-dead binding survives some reinstalls/firmware restarts on Android 9+.
             // Skip toggling our AccessibilityService component when Shell Bridge Home Guard is already ready.
             if (!SystemIntegration.bridgeHomeGuardSupported() && HomeSetup.serviceEnabled(context) && !HomeKeyService.connected) {
                 Diagnostics.event("HOME_AUTO_SERVICE_REBIND_REQUESTED");
-                boolean removed = SystemIntegration.removeOwnHomeService(context);
-                SystemIntegration.toggleOwnHomeServiceComponent(context);
-                return removed;
+                SystemIntegration.removeOwnHomeService(context);
+                return true;
             }
             return false;
         });
-        if (rebind) {
-            notifyProgress(progress, 3, 4, "正在清理旧服务绑定并同步守护状态…");
-            // Let AccessibilityManager observe the removal & component refresh before adding our entry back.
-            sleepMs(700);
-            check();
+        if (needsDeadBindReset) {
+            purgeDeadAccessibilityBinding(progress);
         }
         notifyProgress(progress, 4, 4, "正在激活实时桌面守护与开机自启…");
         onMain(() -> {
@@ -493,11 +490,36 @@ final class LocalHomeAuthorizer {
         if (SystemIntegration.bridgeHomeGuardSupported()) {
             SystemIntegration.configureBridgeGuardNow(context);
         }
-        for (int i=0; i<30; i++) {
+        int initialPolls = needsDeadBindReset ? 20 : 10;
+        for (int i=0; i<initialPolls; i++) {
             check();
             if (SystemIntegration.bridgeHomeGuardActive() || HomeKeyService.connected) break;
             if (!SystemIntegration.bridgeHomeGuardSupported() && !onMain(() -> HomeSetup.serviceEnabled(context))) break;
             sleepMs(100);
+        }
+        // Even if HomeKeyService was disabled before clicking (e.g. user toggled it off and back on),
+        // Android 9 can still retain a stale DEAD ConnectionRecord in mBindingServices.
+        // If recover() enabled it in Settings.Secure but the system still did not bind it, purge once.
+        if (!needsDeadBindReset && !SystemIntegration.bridgeHomeGuardActive() && !HomeKeyService.connected
+                && !SystemIntegration.bridgeHomeGuardSupported()
+                && onMain(() -> SystemIntegration.authorized(context) && HomeSetup.serviceEnabled(context))) {
+            onMain(() -> {
+                Diagnostics.event("HOME_AUTO_SERVICE_REBIND_POST_RECOVER");
+                SystemIntegration.removeOwnHomeService(context);
+                return null;
+            });
+            purgeDeadAccessibilityBinding(progress);
+            onMain(() -> {
+                SystemIntegration.recover(context);
+                HomeSetup.finishCompatibilityConsent(context);
+                SystemIntegration.startRecovery(context);
+                return null;
+            });
+            for (int i = 0; i < 12; i++) {
+                check();
+                if (HomeKeyService.connected || !onMain(() -> HomeSetup.serviceEnabled(context))) break;
+                sleepMs(100);
+            }
         }
         return onMain(() -> {
             if (SystemIntegration.bridgeHomeGuardActive()) {
@@ -512,6 +534,28 @@ final class LocalHomeAuthorizer {
                     + "\n系统实际 Home 入口未改为 Marco TV，使用兼容方式返回；仍需检查实体 Home 和实际重启。"
                     : "已获得设置授权，但电视未允许启用 Home 服务。请在其他设置方式中打开系统辅助功能。";
         });
+    }
+
+    private void purgeDeadAccessibilityBinding(ProgressListener progress) throws Exception {
+        notifyProgress(progress, 3, 4, "正在重置系统无障碍绑定以清除残留状态…");
+        boolean disabled = onMain(() -> SystemIntegration.setHomeKeyServiceComponentEnabled(context, false));
+        try {
+            // Allow PackageManagerService to dispatch batched ACTION_PACKAGE_CHANGED so
+            // AccessibilityManagerService drops the stale DEAD ConnectionRecord from mBindingServices.
+            sleepMs(disabled ? 550 : 300);
+            check();
+        } finally {
+            if (disabled) {
+                try {
+                    onMainUnchecked(() -> SystemIntegration.setHomeKeyServiceComponentEnabled(context, true));
+                } catch (Exception ignored) {
+                    SystemIntegration.setHomeKeyServiceComponentEnabled(context, true);
+                }
+            }
+        }
+        notifyProgress(progress, 3, 4, "正在重新注册 Home 兼容服务并同步状态…");
+        sleepMs(350);
+        check();
     }
 
     private boolean hasUnavailableRecordedTarget() {

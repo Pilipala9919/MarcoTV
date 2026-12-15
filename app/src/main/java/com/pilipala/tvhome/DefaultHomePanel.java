@@ -27,6 +27,7 @@ final class DefaultHomePanel {
     private int pendingEpoch;
     private LocalHomeAuthorizer authorizer;
     private DashboardSurface activeDashboard;
+    private Runnable pendingForegroundOutcome;
     private final HomeDeviceGuide.ReturnGate guideReturn = new HomeDeviceGuide.ReturnGate();
     DefaultHomePanel(MainActivity h){
         host=h;
@@ -200,6 +201,7 @@ final class DefaultHomePanel {
     }
 
     void cancelInlineOperation(){
+        pendingForegroundOutcome=null;
         if(authorizer!=null){
             authorizer.cancel();
             authorizer=null;
@@ -369,41 +371,49 @@ final class DefaultHomePanel {
             dash.setInlineRunning(true,"步骤 "+step+"/"+total+"："+msg);
         };
         LocalHomeAuthorizer.Result cb=result->{
-            if(authorizer!=active||!host.foreground)return;
-            authorizer=null;
-            if(activeDashboard!=dash)return;
-            HomeSetupPolicy.Route route=HomeSetup.route(host);
-            boolean readyNow=route==HomeSetupPolicy.Route.NATIVE_READY||route==HomeSetupPolicy.Route.COMPAT_READY;
-            if(active.issue()==HomeDeviceGuide.Issue.NONE)AotCompiler.triggerAsync(host);
-            if(readyNow){
-                dash.setInlineFeedback(HomeBrandStrategy.StepStatus.DONE,
-                        route==HomeSetupPolicy.Route.NATIVE_READY
-                                ?"✓ 原生默认桌面与开机自启已生效！现在可按上方按钮测试实体 Home 键。"
-                                :(TaskBridgeClient.homeGuardActive()
-                                        ?"✓ 任务桥实时桌面守护已生效（无需重启，保留原厂音量手感），开机自启已开启！现在可直接按实体 Home 键体验。"
-                                        :"✓ 桌面守护已连接运行，开机自启已开启！现在可按上方按钮测试实体 Home 键。"),
-                        false);
-            }else if(HomeSetup.serviceEnabled(host)&&!HomeKeyService.connected){
-                dash.setInlineFeedback(HomeBrandStrategy.StepStatus.WARNING,
-                        "本机辅助服务未绑定且尚未连上本机 5555 调试启动任务桥；请确认「ADB 调试」已开启后再点上方按钮一键启动实时守护。",
-                        true);
-            }else if(active.issue()==HomeDeviceGuide.Issue.CONNECTION){
-                dash.setInlineFeedback(HomeBrandStrategy.StepStatus.WARNING,
-                        "尚未连上本机 5555 调试：请按左侧品牌提示开启「ADB 调试」，或直接点下方「打开调试 / 系统设置」（返回后自动继续）。",
-                        true);
-            }else if(active.issue()==HomeDeviceGuide.Issue.AUTHORIZATION){
-                dash.setInlineFeedback(HomeBrandStrategy.StepStatus.WARNING,
-                        "本机调试尚未授权：请在电视系统弹窗中选择「允许」后再次点击上方按钮。",
-                        false);
-            }else if(active.issue()==HomeDeviceGuide.Issue.TIMEOUT){
-                dash.setInlineFeedback(HomeBrandStrategy.StepStatus.WARNING,
-                        "等待授权超时：准备好调试开关后可再次点上方按钮继续。",
-                        false);
-            }else{
-                dash.setInlineFeedback(HomeBrandStrategy.StepStatus.WARNING,
-                        "配置尚未全部生效："+firstLine(result),
-                        false);
+            if(authorizer!=active)return;
+            Runnable deliver=()->{
+                if(authorizer!=active)return;
+                authorizer=null;
+                if(activeDashboard!=dash)return;
+                HomeSetupPolicy.Route route=HomeSetup.route(host);
+                boolean readyNow=route==HomeSetupPolicy.Route.NATIVE_READY||route==HomeSetupPolicy.Route.COMPAT_READY;
+                if(active.issue()==HomeDeviceGuide.Issue.NONE)AotCompiler.triggerAsync(host);
+                if(readyNow){
+                    dash.setInlineFeedback(HomeBrandStrategy.StepStatus.DONE,
+                            route==HomeSetupPolicy.Route.NATIVE_READY
+                                    ?"✓ 原生默认桌面与开机自启已生效！现在可按上方按钮测试实体 Home 键。"
+                                    :(TaskBridgeClient.homeGuardActive()
+                                            ?"✓ 任务桥实时桌面守护已生效（无需重启，保留原厂音量手感），开机自启已开启！现在可直接按实体 Home 键体验。"
+                                            :"✓ 桌面守护已连接运行，开机自启已开启！现在可按上方按钮测试实体 Home 键。"),
+                            false);
+                }else if(HomeSetup.serviceEnabled(host)&&!HomeKeyService.connected){
+                    dash.setInlineFeedback(HomeBrandStrategy.StepStatus.WARNING,
+                            "本机辅助服务未绑定且尚未连上本机 5555 调试启动任务桥；请确认「ADB 调试」已开启后再点上方按钮一键启动实时守护。",
+                            true);
+                }else if(active.issue()==HomeDeviceGuide.Issue.CONNECTION){
+                    dash.setInlineFeedback(HomeBrandStrategy.StepStatus.WARNING,
+                            "尚未连上本机 5555 调试：请按左侧品牌提示开启「ADB 调试」，或直接点下方「打开调试 / 系统设置」（返回后自动继续）。",
+                            true);
+                }else if(active.issue()==HomeDeviceGuide.Issue.AUTHORIZATION){
+                    dash.setInlineFeedback(HomeBrandStrategy.StepStatus.WARNING,
+                            "本机调试尚未授权：请在电视系统弹窗中选择「允许」后再次点击上方按钮。",
+                            false);
+                }else if(active.issue()==HomeDeviceGuide.Issue.TIMEOUT){
+                    dash.setInlineFeedback(HomeBrandStrategy.StepStatus.WARNING,
+                            "等待授权超时：准备好调试开关后可再次点上方按钮继续。",
+                            false);
+                }else{
+                    dash.setInlineFeedback(HomeBrandStrategy.StepStatus.WARNING,
+                            "配置尚未全部生效："+firstLine(result),
+                            false);
+                }
+            };
+            if(!host.foreground){
+                pendingForegroundOutcome=deliver;
+                return;
             }
+            deliver.run();
         };
         if(localGuardOnly)active.rebindGuardLocal(prog,cb);
         else active.start(prog,cb);
@@ -609,10 +619,14 @@ final class DefaultHomePanel {
         }
         if(enabled){
             host.showDialog(new TvDialog.Builder(host).setPageId("home_compat_unbound").setTitle("Home 服务已允许但尚未连接")
-                    .setMessage("系统已允许 Marco TV 辅助功能，但服务目前尚未绑定连接，还不能确认按键接管已就绪。\n\n可在辅助功能中重新开关一次 Marco TV，或先进入检查页查看状态。")
-                    .setItems(new String[]{"重新打开辅助功能设置","检查使用效果","更多设置方式"},(d,w)->{
-                        if(w==0)openAccessibilitySettings();
-                        else if(w==1)verification();
+                    .setMessage("系统已允许 Marco TV 辅助功能，但服务目前尚未绑定连接，还不能确认按键接管已就绪。\n\n可点第一项自动重置系统残留绑定，或进入检查页查看状态。")
+                    .setItems(new String[]{"自动重置残留绑定并重连","重新打开辅助功能设置","检查使用效果","更多设置方式"},(d,w)->{
+                        if(w==0){
+                            if(SystemIntegration.authorized(host))runLocalGuardRebindDialog();
+                            else runAutomatic(false);
+                        }
+                        else if(w==1)openAccessibilitySettings();
+                        else if(w==2)verification();
                         else help();
                     }).setNegativeButton("返回",null).create());
             return;
@@ -635,6 +649,12 @@ final class DefaultHomePanel {
     void resumed(){
         HomeSetup.resolvePendingPicker(host);
         HomeSetup.finishCompatibilityConsent(host);
+        Runnable deferred=pendingForegroundOutcome;
+        if(deferred!=null){
+            pendingForegroundOutcome=null;
+            host.handler.post(()->{if(host.foreground)deferred.run();});
+            return;
+        }
         if(!bootResetOffered&&HomeSetup.nativeResetPending(host)&&!host.dialogs.open()){
             bootResetOffered=true;
             host.handler.post(()->{if(host.foreground&&!host.dialogs.open())bootReset();});
@@ -749,6 +769,14 @@ final class DefaultHomePanel {
                         +"\n无需启用 ADB；只管理 Marco TV 自身服务，保留其他辅助服务。")
                 .setPositiveButton("继续",(d,w)->{
                     if(SystemIntegration.authorized(host)){
+                        if(HomeSetup.serviceEnabled(host)&&!HomeKeyService.connected&&!TaskBridgeClient.homeGuardSupported()){
+                            if(activeDashboard!=null){
+                                runAutomaticInline(true);
+                            }else{
+                                runLocalGuardRebindDialog();
+                            }
+                            return;
+                        }
                         HomeSetup.requestCompatibility(host);
                         SystemIntegration.recover(host);
                         HomeSetup.finishCompatibilityConsent(host);
@@ -814,6 +842,43 @@ final class DefaultHomePanel {
         }catch(RuntimeException ignored){guideReturn.cancel();}
         host.toast("电视没有开放直接入口，请按本页指引进入原厂设置，返回后选择继续。");
     }
+    private void runLocalGuardRebindDialog(){
+        TvDialog progress=new TvDialog.Builder(host).setPageId("home_local_authorize")
+                .setTitle("正在重绑 Home 兼容服务")
+                .setMessage("正在清除系统残留绑定并重新连接 Home 兼容服务，请稍候…")
+                .setNegativeButton("取消",null).create();
+        destroy();authorizer=new LocalHomeAuthorizer(host);
+        final LocalHomeAuthorizer active=authorizer;
+        progress.onLeave(active::cancel);
+        host.showDialog(progress);
+        active.rebindGuardLocal(null,result->{
+            if(authorizer!=active)return;
+            Runnable deliver=()->{
+                if(authorizer!=active||!host.isPage("home_local_authorize"))return;
+                authorizer=null;
+                boolean bound=(HomeSetup.serviceEnabled(host)&&HomeKeyService.connected)||TaskBridgeClient.homeGuardActive();
+                host.dialogs.replace(progress,new TvDialog.Builder(host).setPageId("home_local_result")
+                        .setTitle(bound?"Home 兼容服务已连接":"Home 服务已允许但尚未连接")
+                        .setMessage(bound?HomeSetup.summary(host):"系统已允许 Marco TV 辅助功能，但服务目前尚未绑定连接。\n\n"+result)
+                        .setItems(bound
+                                ?new String[]{"检查使用效果","更多设置方式"}
+                                :new String[]{"一键启动实时任务桥守护","重新打开辅助功能设置","检查使用效果"},(d,w)->{
+                            if(bound){
+                                if(w==0)verification();else help();
+                            }else{
+                                if(w==0)runAutomatic(false);
+                                else if(w==1)openAccessibilitySettings();
+                                else verification();
+                            }
+                        }).setNegativeButton("返回",null).create());
+            };
+            if(!host.foreground){
+                pendingForegroundOutcome=deliver;
+                return;
+            }
+            deliver.run();
+        });
+    }
     private void runAutomatic(boolean restore){
         TvDialog progress=new TvDialog.Builder(host).setPageId("home_local_authorize")
                 .setTitle(restore?"正在恢复桌面设置":"正在自动设置")
@@ -824,22 +889,30 @@ final class DefaultHomePanel {
         progress.onLeave(active::cancel);
         host.showDialog(progress);
         LocalHomeAuthorizer.Result callback=result->{
-            if(authorizer!=active||!host.foreground||!host.isPage("home_local_authorize"))return;
-            HomeSetupPolicy.Route route=HomeSetup.route(host);
-            boolean restoreIncomplete=restore&&HomeSetup.prefs(host).getBoolean(HomeSetupSnapshot.PREFIX+"saved",false);
-            HomeDeviceGuide.Issue issue=active.issue()!=HomeDeviceGuide.Issue.NONE?active.issue():
-                    restoreIncomplete?HomeDeviceGuide.Issue.SYSTEM:
-                    !restore&&route!=HomeSetupPolicy.Route.NATIVE_READY&&route!=HomeSetupPolicy.Route.COMPAT_READY
-                            ?HomeDeviceGuide.Issue.SYSTEM:HomeDeviceGuide.Issue.NONE;
-            if(!restore&&active.issue()==HomeDeviceGuide.Issue.NONE)AotCompiler.triggerAsync(host);
-            host.dialogs.replace(progress,new TvDialog.Builder(host).setPageId("home_local_result").setTitle(restore?"恢复结果":"自动设置结果")
-                    .setMessage(restore?result:issue==HomeDeviceGuide.Issue.NONE?HomeSetup.summary(host):HomeDeviceGuide.explanation(issue))
-                    .setItems(new String[]{issue==HomeDeviceGuide.Issue.NONE?"检查使用效果":restore?"重试恢复":"按本机指引继续设置","其他设置方式","恢复设置前的桌面","查看执行详情"},(d,w)->{
-                        if(w==0){if(issue==HomeDeviceGuide.Issue.NONE)verification();else if(restore)restore();else deviceGuide(issue);}
-                        else if(w==1)help();else if(w==2)restore();
-                        else host.showDialog(new TvDialog.Builder(host).setPageId("home_execution_detail").setTitle("执行详情")
-                                .setMessage(result).setNegativeButton("返回",null).create());
-                    }).setNegativeButton("返回",null).create());
+            if(authorizer!=active)return;
+            Runnable deliver=()->{
+                if(authorizer!=active||!host.isPage("home_local_authorize"))return;
+                HomeSetupPolicy.Route route=HomeSetup.route(host);
+                boolean restoreIncomplete=restore&&HomeSetup.prefs(host).getBoolean(HomeSetupSnapshot.PREFIX+"saved",false);
+                HomeDeviceGuide.Issue issue=active.issue()!=HomeDeviceGuide.Issue.NONE?active.issue():
+                        restoreIncomplete?HomeDeviceGuide.Issue.SYSTEM:
+                        !restore&&route!=HomeSetupPolicy.Route.NATIVE_READY&&route!=HomeSetupPolicy.Route.COMPAT_READY
+                                ?HomeDeviceGuide.Issue.SYSTEM:HomeDeviceGuide.Issue.NONE;
+                if(!restore&&active.issue()==HomeDeviceGuide.Issue.NONE)AotCompiler.triggerAsync(host);
+                host.dialogs.replace(progress,new TvDialog.Builder(host).setPageId("home_local_result").setTitle(restore?"恢复结果":"自动设置结果")
+                        .setMessage(restore?result:issue==HomeDeviceGuide.Issue.NONE?HomeSetup.summary(host):HomeDeviceGuide.explanation(issue))
+                        .setItems(new String[]{issue==HomeDeviceGuide.Issue.NONE?"检查使用效果":restore?"重试恢复":"按本机指引继续设置","其他设置方式","恢复设置前的桌面","查看执行详情"},(d,w)->{
+                            if(w==0){if(issue==HomeDeviceGuide.Issue.NONE)verification();else if(restore)restore();else deviceGuide(issue);}
+                            else if(w==1)help();else if(w==2)restore();
+                            else host.showDialog(new TvDialog.Builder(host).setPageId("home_execution_detail").setTitle("执行详情")
+                                    .setMessage(result).setNegativeButton("返回",null).create());
+                        }).setNegativeButton("返回",null).create());
+            };
+            if(!host.foreground){
+                pendingForegroundOutcome=deliver;
+                return;
+            }
+            deliver.run();
         };
         if(restore)active.restore(callback);else active.start(callback);
     }
@@ -878,6 +951,7 @@ final class DefaultHomePanel {
         pickerCancelled=false;
         compatibilityPending=false;
         returnToHelp=false;
+        pendingForegroundOutcome=null;
         guideReturn.cancel();
         if(authorizer!=null){authorizer.cancel();authorizer=null;}
     }

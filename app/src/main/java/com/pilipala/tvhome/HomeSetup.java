@@ -260,6 +260,7 @@ final class HomeSetup {
     static void begin(Context c) {
         cancelPendingShortPress();
         SystemIntegration.refreshTrackedHomeForSetup(c);
+        SystemIntegration.ensureHomeKeyServiceComponentEnabled(c);
         SystemIntegration.enableHome(c, true);
         prefs(c).edit().putBoolean("setup_requested", true).putBoolean("setup_paused", false)
                 .remove("setup_pause_reason").remove("setup_native_seen")

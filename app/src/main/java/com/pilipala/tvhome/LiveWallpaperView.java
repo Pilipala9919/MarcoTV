@@ -64,6 +64,8 @@ final class LiveWallpaperView extends FrameLayout {
     private boolean ready;
     private boolean surfaceFallbackTriedForPath;
     private boolean useSurfaceForPath;
+    private boolean preferHardwareOverlay;
+    private final boolean leanHardwareDefault;
     private int renderedFrames;
     private int framesAtReveal;
     private int durationMs;
@@ -91,6 +93,20 @@ final class LiveWallpaperView extends FrameLayout {
         setClipChildren(true);
         setClipToPadding(true);
         setVisibility(GONE);
+        this.leanHardwareDefault = isLeanVideoHardware(context);
+    }
+
+    private static boolean isLeanVideoHardware(Context context) {
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am == null) return false;
+            if (am.isLowRamDevice()) return true;
+            android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+            am.getMemoryInfo(mi);
+            return mi.totalMem > 0L && mi.totalMem <= 2300L * 1024L * 1024L;
+        } catch (RuntimeException ignored) {
+            return false;
+        }
     }
 
     void setListeners(ReadyListener readyListener, ErrorListener errorListener) {
@@ -166,8 +182,16 @@ final class LiveWallpaperView extends FrameLayout {
         mediaExecutor.shutdown();
     }
 
+    void setPreferHardwareOverlay(boolean prefer) {
+        if (preferHardwareOverlay == prefer) return;
+        preferHardwareOverlay = prefer;
+        if (hasVideo()) {
+            syncPlaybackState();
+        }
+    }
+
     private LiveWallpaperPolicy.Backend effectiveBackend() {
-        return (preferSurfaceView || useSurfaceForPath)
+        return (preferSurfaceView || useSurfaceForPath || preferHardwareOverlay || leanHardwareDefault)
                 ? LiveWallpaperPolicy.Backend.SURFACE
                 : LiveWallpaperPolicy.Backend.TEXTURE;
     }

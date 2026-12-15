@@ -346,7 +346,7 @@ final class HomeView extends View {
     }
     private final Paint surfacePaint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.DITHER_FLAG);
     private final Paint shadowPaint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG|Paint.DITHER_FLAG);
-    private static final float SHADOW_PAD = 80f;
+    private static final float SHADOW_PAD = 60f;
     private static final float CONTACT_SHADOW_PAD = 28f;
     private static final float SHADOW_SCALE = 0.5f;
     private static final Path STAR_ICON_PATH = buildStarIconPath();
@@ -378,6 +378,72 @@ final class HomeView extends View {
     private static final float CARD_GAP = 30f;
     private static final float SHELF_START_X = 112f;
     private static final int MAX_SHADOW_CACHE = 12;
+    private static final int MAX_ROUNDED_BANNER_CACHE = 24;
+    private static final class RoundedCardKey {
+        final String id;
+        final int artHash, artGen, kind, bw, bh, br, tint, surfPct;
+        final boolean banner;
+        final String label, glyph, inputIcon;
+        RoundedCardKey(Tile tile, int bw, int bh, int br, int surfPct) {
+            this.id = tile.id == null ? "" : tile.id;
+            boolean hasArt = tile.artwork != null && !tile.artwork.isRecycled();
+            this.artHash = hasArt ? System.identityHashCode(tile.artwork) : 0;
+            this.artGen = hasArt ? tile.artwork.getGenerationId() : 0;
+            this.kind = tile.kind;
+            this.banner = tile.banner;
+            this.bw = bw;
+            this.bh = bh;
+            this.br = br;
+            this.tint = tile.tint;
+            this.surfPct = surfPct;
+            this.label = tile.label == null ? "" : tile.label;
+            this.glyph = tile.glyph == null ? "" : tile.glyph;
+            this.inputIcon = tile.inputIcon == null ? "" : tile.inputIcon;
+        }
+        @Override public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof RoundedCardKey)) return false;
+            RoundedCardKey k = (RoundedCardKey) o;
+            return artHash == k.artHash && artGen == k.artGen && kind == k.kind && banner == k.banner
+                    && bw == k.bw && bh == k.bh && br == k.br && tint == k.tint && surfPct == k.surfPct
+                    && id.equals(k.id) && label.equals(k.label) && glyph.equals(k.glyph)
+                    && inputIcon.equals(k.inputIcon);
+        }
+        @Override public int hashCode() {
+            int h = id.hashCode();
+            h = 31 * h + artHash;
+            h = 31 * h + artGen;
+            h = 31 * h + kind;
+            h = 31 * h + (banner ? 1 : 0);
+            h = 31 * h + bw;
+            h = 31 * h + bh;
+            h = 31 * h + br;
+            h = 31 * h + tint;
+            h = 31 * h + surfPct;
+            h = 31 * h + label.hashCode();
+            return h;
+        }
+    }
+    private final LinkedHashMap<RoundedCardKey, Bitmap> roundedCardCache = new LinkedHashMap<RoundedCardKey, Bitmap>(32, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<RoundedCardKey, Bitmap> eldest) {
+            if (size() > MAX_ROUNDED_BANNER_CACHE) {
+                Bitmap b = eldest.getValue();
+                if (b != null && !b.isRecycled()) b.recycle();
+                return true;
+            }
+            return false;
+        }
+    };
+    private final LinkedHashMap<Long, Bitmap> focusedOverlayCache = new LinkedHashMap<Long, Bitmap>(12, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<Long, Bitmap> eldest) {
+            if (size() > 8) {
+                Bitmap b = eldest.getValue();
+                if (b != null && !b.isRecycled()) b.recycle();
+                return true;
+            }
+            return false;
+        }
+    };
     private final LinkedHashMap<Long, Bitmap[]> shadowCache = new LinkedHashMap<Long, Bitmap[]>(16, 0.75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<Long, Bitmap[]> eldest) {
             if (size() > MAX_SHADOW_CACHE) {
@@ -927,6 +993,7 @@ final class HomeView extends View {
         clockScene.release();
         overviewRenderer.detach();
         recycleShadows();
+        clearBannerCache();
         super.onDetachedFromWindow();
     }
 
@@ -1827,6 +1894,24 @@ final class HomeView extends View {
             canvas.drawRoundRect(surfaceBounds, Math.max(0, cardRadius - 0.8f * zoom), Math.max(0, cardRadius - 0.8f * zoom), surfacePaint);
             surfacePaint.setStyle(Paint.Style.FILL);
         }
+        boolean usePrebakedCard = !isFolderHoverTarget && !tile.isFolder() && detailScale > 0.01f;
+        Bitmap prebakedCard = usePrebakedCard
+                ? ensurePrebakedRestingCard(tile, baseWidth, baseHeight, baseRad, surfaceStrength)
+                : null;
+        if (prebakedCard != null) {
+            artworkPaint.setShader(null);
+            artworkPaint.setAlpha(Math.round(255 * opacity));
+            canvas.drawBitmap(prebakedCard, null, rect, artworkPaint);
+            if (surfaceStrength > 0f && emphasis > 0.01f && detailScale > 0.01f) {
+                Bitmap focusOverlay = ensureFocusedOverlay(baseWidth, baseHeight, baseRad, appearanceCache.sheenEnabled);
+                if (focusOverlay != null) {
+                    surfacePaint.setShader(null);
+                    surfacePaint.setStyle(Paint.Style.FILL);
+                    surfacePaint.setAlpha(Math.round(255f * opacity * detailScale * surfaceStrength * emphasis));
+                    canvas.drawBitmap(focusOverlay, null, rect, surfacePaint);
+                }
+            }
+        } else {
         boolean isOpaqueInputTile = !tile.isFolder() && tile.tint == 0
                 && (tile.artwork == null || tile.artwork.isRecycled())
                 && tile.kind == 1;
@@ -1906,6 +1991,7 @@ final class HomeView extends View {
             canvas.drawRoundRect(surfaceBounds, Math.max(0, cardRadius - inset), Math.max(0, cardRadius - inset), surfacePaint);
             surfacePaint.setShader(null);
             surfacePaint.setStyle(Paint.Style.FILL);
+        }
         }
         if (isFolderHoverTarget) {
             paint.setShader(null);
@@ -2102,6 +2188,157 @@ final class HomeView extends View {
         surfaceBounds.set(rect.left - pad, rect.top - pad + dy, rect.right + pad, rect.bottom + pad + dy);
         shadowPaint.setAlpha(Math.max(0, Math.min(255, Math.round(255f * alpha))));
         canvas.drawBitmap(bmp, null, surfaceBounds, shadowPaint);
+    }
+
+    private Bitmap ensurePrebakedRestingCard(Tile tile, float baseWidth, float baseHeight, float baseRadius, float surfStrength) {
+        if (tile == null || tile.isFolder()) return null;
+        int bw = Math.max(60, Math.round(baseWidth));
+        int bh = Math.max(40, Math.round(baseHeight));
+        if (bw > 640 || bh > 420) return null;
+        int br = Math.max(0, Math.round(Math.min(baseRadius, Math.min(bw, bh) * 0.5f)));
+        int surfPct = Math.max(0, Math.min(100, Math.round(surfStrength * 100f)));
+        RoundedCardKey key = new RoundedCardKey(tile, bw, bh, br, surfPct);
+        Bitmap cached = roundedCardCache.get(key);
+        if (cached != null && !cached.isRecycled()) return cached;
+        try {
+            Bitmap bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(bmp);
+            RectF r = new RectF(0f, 0f, bw, bh);
+            RectF ib = new RectF();
+            Path ip = new Path();
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
+            float contentScale = Math.min(1f, Math.min(bw / 320f, bh / 180f));
+            boolean hasArt = tile.artwork != null && !tile.artwork.isRecycled();
+            boolean isOpaqueInputTile = tile.tint == 0 && !hasArt && tile.kind == 1;
+            boolean skipOpaqueBase = isOpaqueInputTile || (tile.tint == 0 && hasArt && tile.banner && !tile.artwork.hasAlpha());
+            if (!skipOpaqueBase) {
+                p.setColor(tile.tint != 0 ? tile.tint : tile.banner ? Color.BLACK : DesignTokens.TILE_FALLBACK_BG);
+                c.drawRoundRect(r, br, br, p);
+            }
+            if (hasArt) {
+                if (tile.banner) {
+                    if (tile.shader == null) {
+                        tile.shader = new BitmapShader(tile.artwork, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+                    }
+                    float fit = Math.max(bw / (float) tile.artwork.getWidth(), bh / (float) tile.artwork.getHeight());
+                    Matrix m = new Matrix();
+                    m.setScale(fit, fit);
+                    m.postTranslate((bw - tile.artwork.getWidth() * fit) * 0.5f, (bh - tile.artwork.getHeight() * fit) * 0.5f);
+                    tile.shader.setLocalMatrix(m);
+                    p.setShader(tile.shader);
+                    p.setAlpha(255);
+                    c.drawRoundRect(r, br, br, p);
+                    p.setShader(null);
+                } else {
+                    float size = 116f * contentScale;
+                    ib.set(r.centerX() - size * 0.5f, r.centerY() - size * 0.5f,
+                            r.centerX() + size * 0.5f, r.centerY() + size * 0.5f);
+                    p.setAlpha(255);
+                    c.drawBitmap(tile.artwork, null, ib, p);
+                }
+            } else if (tile.tint != 0) {
+                if (tile.kind == 1) {
+                    InputIconDrawable.drawGlyph(c, tile.inputIcon, r.centerX(), r.centerY() - 20f * contentScale,
+                            68f * contentScale, DesignTokens.TILE_COVER_GLYPH, p, ib, ip);
+                } else {
+                    icon(c, tile.glyph, r.centerX(), r.centerY() - 20f * contentScale, 60f * contentScale, DesignTokens.TILE_COVER_GLYPH);
+                }
+                float coverMax = Math.max(100f, bw - 85f);
+                if (tile.coverLabel == null || Math.abs(tile.coverLabelWidth - coverMax) > 1f) {
+                    tile.coverLabelWidth = coverMax;
+                    tile.coverLabel = clippedLabel(tile.label, coverMax, DesignTokens.TEXT_BODY);
+                }
+                c.save();
+                c.translate(r.centerX(), r.centerY() + 48f * contentScale);
+                c.scale(contentScale, contentScale);
+                p.setColor(Color.WHITE);
+                p.setTypeface(bold);
+                p.setTextSize(DesignTokens.TEXT_BODY);
+                p.setTextAlign(Paint.Align.CENTER);
+                c.drawText(tile.coverLabel, 0f, 0f, p);
+                c.restore();
+            } else if (tile.kind == 1) {
+                InputIconDrawable.drawInputTile(c, r, br, contentScale, tile.inputIcon, tile.label, 1f, 0f, 0f, p, ib, ip, bold);
+            } else {
+                icon(c, "\ue859", r.centerX(), r.centerY(), 112f * contentScale, Color.WHITE);
+            }
+            if (surfStrength > 0f) {
+                Matrix sm = new Matrix();
+                sm.setScale(bw, bh);
+                surfaceGradient.setLocalMatrix(sm);
+                p.setStyle(Paint.Style.FILL);
+                p.setShader(surfaceGradient);
+                p.setAlpha(Math.round(255f * surfStrength));
+                c.drawRoundRect(r, br, br, p);
+                float stroke = 1.1f;
+                float inset = stroke * 0.55f;
+                RectF rim = new RectF(inset, inset, bw - inset, bh - inset);
+                rimGradient.setLocalMatrix(sm);
+                p.setShader(rimGradient);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(stroke);
+                p.setAlpha(Math.round(255f * surfStrength * 0.28f));
+                c.drawRoundRect(rim, Math.max(0f, br - inset), Math.max(0f, br - inset), p);
+            }
+            roundedCardCache.put(key, bmp);
+            return bmp;
+        } catch (OutOfMemoryError ignored) {
+            clearBannerCache();
+            return null;
+        }
+    }
+
+    private Bitmap ensureFocusedOverlay(float baseWidth, float baseHeight, float baseRadius, boolean sheenEnabled) {
+        int bw = Math.max(60, Math.round(baseWidth));
+        int bh = Math.max(40, Math.round(baseHeight));
+        if (bw > 640 || bh > 420) return null;
+        int br = Math.max(0, Math.round(Math.min(baseRadius, Math.min(bw, bh) * 0.5f)));
+        long key = (((long) bw) << 33) | (((long) bh) << 17) | (((long) br) << 1) | (sheenEnabled ? 1L : 0L);
+        Bitmap cached = focusedOverlayCache.get(key);
+        if (cached != null && !cached.isRecycled()) return cached;
+        try {
+            Bitmap bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(bmp);
+            RectF r = new RectF(0f, 0f, bw, bh);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+            Matrix sm = new Matrix();
+            sm.setScale(bw, bh);
+            if (sheenEnabled) {
+                sheenGradient.setLocalMatrix(sm);
+                p.setStyle(Paint.Style.FILL);
+                p.setShader(sheenGradient);
+                p.setAlpha(255);
+                c.drawRoundRect(r, br, br, p);
+            }
+            float stroke = 2.25f;
+            float inset = stroke * 0.55f;
+            RectF rim = new RectF(inset, inset, bw - inset, bh - inset);
+            rimGradient.setLocalMatrix(sm);
+            p.setShader(rimGradient);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(stroke);
+            p.setAlpha(Math.round(255f * 0.72f));
+            c.drawRoundRect(rim, Math.max(0f, br - inset), Math.max(0f, br - inset), p);
+            focusedOverlayCache.put(key, bmp);
+            return bmp;
+        } catch (OutOfMemoryError ignored) {
+            for (Bitmap b : focusedOverlayCache.values()) {
+                if (b != null && !b.isRecycled()) b.recycle();
+            }
+            focusedOverlayCache.clear();
+            return null;
+        }
+    }
+
+    void clearBannerCache() {
+        for (Bitmap b : roundedCardCache.values()) {
+            if (b != null && !b.isRecycled()) b.recycle();
+        }
+        roundedCardCache.clear();
+        for (Bitmap b : focusedOverlayCache.values()) {
+            if (b != null && !b.isRecycled()) b.recycle();
+        }
+        focusedOverlayCache.clear();
     }
 
     private void recycleShadows() {

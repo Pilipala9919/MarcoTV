@@ -527,6 +527,7 @@ public final class HomeKeyService extends AccessibilityService {
             scheduleWakeCheck(900);
         }
         TaskBridgeClient.sync(this);
+        TaskBridgeClient.notifyStateChanged();
         Diagnostics.event("HOME_SERVICE_CONNECTED");
     }
     private final Handler handler = new Handler(Looper.getMainLooper());

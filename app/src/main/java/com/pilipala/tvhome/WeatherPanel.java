@@ -96,10 +96,15 @@ final class WeatherPanel {
                 })
                 .setNegativeButton("返回", (d, w) -> repo.listen(null))
                 .create();
-        page.setOnDismissListener(dialog -> {
-            if (!host.isPage("weather")) repo.listen(null);
+        page.onReturn(() -> {
+            repo.listen(this::refreshView);
+            refreshView();
         });
+        page.onLeave(() -> repo.listen(null));
         host.showDialog(page);
+        if (on && repo.current() == null) {
+            repo.refresh(false);
+        }
     }
 
     private void chooseSource() {
@@ -107,7 +112,7 @@ final class WeatherPanel {
         host.showDialog(new TvDialog.Builder(host)
                 .setPageId("weather_source")
                 .setTitle("天气数据来源")
-                .setMessage("自动模式优先读取电视系统/厂商内置天气，若缺少温度范围或降雨概率则由已选城市的在线气象补齐。")
+                .setMessage("自动模式优先读取电视内置天气；若本机未开放，则自动匹配所在城市并通过多源加密气象接口（Open-Meteo / MET Norway / wttr.in）获取实况、温差与降水概率。")
                 .setSingleChoiceItems(WeatherSnapshot.SOURCE_MODES, current, (d, which) -> {
                     host.preferences.edit().putInt("weather_source", which).apply();
                     repo.refresh(true);

@@ -242,12 +242,12 @@ final class ClockScene {
     }
     private void drawWeather(Canvas c,SharedPreferences prefs,float ambient,boolean pure,
                              float clockVis,int ink,int shadowPct,float dateY,long now){
-        if(!prefBool(prefs,"weather_enabled",false)||pure)return;
+        if(!prefBool(prefs,"weather_enabled",true)||pure)return;
         boolean showAmbient=prefBool(prefs,"ambient_weather",true);
         float weatherVis=(ambient<=0.01f?1f:(showAmbient?1f:Math.max(0f,1f-ambient*2.5f)))*clockVis;
         if(weatherVis<=0.01f)return;
         WeatherSnapshot snap=weather;
-        if(snap!=null&&snap.fetchedAtMs>0&&now-snap.fetchedAtMs>6L*3600L*1000L&&!forceWeatherPreview){
+        if(snap!=null&&snap.fetchedAtMs>0&&now-snap.fetchedAtMs>12L*3600L*1000L&&!forceWeatherPreview){
             snap=null;
         }
         if(snap==null&&forceWeatherPreview){

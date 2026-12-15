@@ -1096,6 +1096,7 @@ final class SystemIntegration {
      * last saw the service present (a runtime removal pauses and clears that marker).
      */
     static boolean restoreCompatAfterBoot(Context context) {
+        ensureHomeKeyServiceComponentEnabled(context);
         SharedPreferences p = prefs(context);
         if (!authorized(context) || !HomeSetup.unlocked(context) || HomeSetup.paused(context)
                 || !p.getBoolean("home_compat", false) || p.getBoolean("setup_accessibility_pending", false)
@@ -1192,24 +1193,56 @@ final class SystemIntegration {
         }
     }
     /**
-     * Toggles ONLY Marco TV's own HomeKeyService component disabled -> enabled with DONT_KILL_APP
-     * so AccessibilityManagerService's PackageMonitor purges stale DEAD ServiceConnections on Android 9+.
+     * Enables or disables ONLY Marco TV's own HomeKeyService component with DONT_KILL_APP.
+     * Used with an asynchronous pause between disable and enable so Android 9+ PackageManagerService
+     * actually delivers ACTION_PACKAGE_CHANGED and AccessibilityManagerService purges stale DEAD
+     * ServiceConnections from mBindingServices.
      */
-    static boolean toggleOwnHomeServiceComponent(Context context) {
+    static boolean setHomeKeyServiceComponentEnabled(Context context, boolean enabled) {
+        if (context == null) return false;
         try {
             PackageManager pm = context.getPackageManager();
             ComponentName cn = new ComponentName(context, "com.pilipala.tvhome.HomeKeyService");
-            pm.setComponentEnabledSetting(cn, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
-            pm.setComponentEnabledSetting(cn, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
+            int target = enabled
+                    ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                    : PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
+            pm.setComponentEnabledSetting(cn, target, PackageManager.DONT_KILL_APP);
             return true;
         } catch (RuntimeException ignored) {
             return false;
         }
     }
 
+    /** Ensures HomeKeyService cannot remain disabled if the process died mid-reset. */
+    static void ensureHomeKeyServiceComponentEnabled(Context context) {
+        if (context == null) return;
+        try {
+            PackageManager pm = context.getPackageManager();
+            ComponentName cn = new ComponentName(context, "com.pilipala.tvhome.HomeKeyService");
+            int state = pm.getComponentEnabledSetting(cn);
+            if (state == PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                    || state == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER
+                    || state == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED) {
+                pm.setComponentEnabledSetting(cn, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
+                Diagnostics.event("HOME_SERVICE_COMPONENT_REENABLED");
+            }
+        } catch (RuntimeException ignored) { }
+    }
+
+    /**
+     * Toggles ONLY Marco TV's own HomeKeyService component disabled -> enabled with DONT_KILL_APP.
+     * Prefer {@link #setHomeKeyServiceComponentEnabled} with an async gap on worker threads.
+     */
+    static boolean toggleOwnHomeServiceComponent(Context context) {
+        boolean off = setHomeKeyServiceComponentEnabled(context, false);
+        boolean on = setHomeKeyServiceComponentEnabled(context, true);
+        return off && on;
+    }
+
     static boolean restoreCompatOnUserConfirm(Context context) {
         HomeSetup.clearCompatReset(context);
         if (!authorized(context) || !HomeSetup.unlocked(context)) return false;
+        ensureHomeKeyServiceComponentEnabled(context);
         HomeSetupSnapshot.capture(context);
         refreshTrackedHomeForSetup(context);
         SharedPreferences p = prefs(context);
@@ -1328,6 +1361,12 @@ final class SystemIntegration {
         host.show(new TvDialog.Builder(activity).setPageId("recovery_confirm").setTitle("执行已启用的恢复？")
                 .setMessage("仅执行当前已启用的 ADB / Home 恢复设置，可能重新打开调试开关或恢复自身 Home 服务；不新增授权。唤醒恢复另外需要 Home 兼容和已连接的任务辅助服务。")
                 .setPositiveButton("执行恢复", (dialog, button) -> {
+                    ensureHomeKeyServiceComponentEnabled(activity);
+                    SharedPreferences p = prefs(activity);
+                    if (authorized(activity) && !HomeSetup.paused(activity)
+                            && p.getBoolean("home_compat", false) && !HomeSetup.serviceEnabled(activity)) {
+                        restoreCompatOnUserConfirm(activity);
+                    }
                     recover(activity);
                     startRecovery(activity);
                     status(activity, host);
