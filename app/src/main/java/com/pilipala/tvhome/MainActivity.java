@@ -144,7 +144,7 @@ public final class MainActivity extends Activity {
     BingWallpaperStore bingWallpapers;
     boolean foreground;
     final HomeSetup.ArrivalGate arrivalGate = new HomeSetup.ArrivalGate();
-    private boolean isPanelWindowFocused() {
+    boolean isPanelWindowFocused() {
         return panels != null && (panels.isShowing() || panels.isAnimatingClose()) && panels.getWindow() != null
                 && panels.getWindow().getDecorView().hasWindowFocus();
     }

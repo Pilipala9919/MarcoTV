@@ -157,6 +157,7 @@ final class PanelWindow extends Dialog {
             configureFullscreenWindow();
         }
         host.syncLiveWallpaper();
+        if (host.remoteControl != null) host.remoteControl.onSurfaceChanged();
     }
     void present(TvDialog page,View content,boolean preview,boolean centered,boolean network){
         if(closing&&super.isShowing())dismissNow();

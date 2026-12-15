@@ -218,8 +218,15 @@ final class RemoteTvStateModel {
                     return res("rejected", "invalid_payload", null);
                 }
                 if (exp != focusRevision) {
-                    return res("rejected", "stale_focus", tvStateSnapshot());
+                    return res("rejected", "stale_focus", "cards".equals(surface) ? tvStateSnapshot() : null);
                 }
+            }
+            if (!"cards".equals(surface)) {
+                focusRevision++;
+                stateRevision++;
+                Map<String, Object> data = new LinkedHashMap<>();
+                data.put("dir", dir);
+                return res("applied", null, data);
             }
             return stepGrid(dir);
         }

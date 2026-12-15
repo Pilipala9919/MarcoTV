@@ -260,6 +260,19 @@ public final class RemoteProtocolV1Checks {
         RemoteSessionServer.CommandResult r9 = model.execute("nav.step", obj("dir", "right"));
         check("tv_blocked_surface_rejects_nav",
                 "rejected".equals(r9.result) && "unsupported_surface".equals(r9.errorCode));
+
+        // Step 10: browse surface (app-owned popup/dialog) allows nav.step/nav.action, rejects card activation
+        model.forceSurfaceEvent("browse");
+        RemoteSessionServer.CommandResult r10a = model.execute("nav.step", obj("dir", "down"));
+        check("tv_browse_popup_allows_nav_step",
+                "applied".equals(r10a.result) && "down".equals(r10a.data.get("dir")));
+        RemoteSessionServer.CommandResult r10b = model.execute("nav.action", obj("action", "back"));
+        check("tv_browse_popup_allows_nav_action",
+                "applied".equals(r10b.result) && "back".equals(r10b.data.get("action")));
+        RemoteSessionServer.CommandResult r10c = model.execute("tv.card.activate",
+                obj("expectedFocusRevision", model.focusRevision(), "expectedLayoutRevision", model.layoutRevision()));
+        check("tv_browse_popup_rejects_card_activate",
+                "rejected".equals(r10c.result) && "unsupported_surface".equals(r10c.errorCode));
     }
 
     private static void testCertPersistenceAndTlsLoopback() throws Exception {

@@ -105,13 +105,17 @@ final class RemoteTvFocusAdapter {
                 || "media.searchCommit".equals(cmdType)) {
             return model.execute(cmdType, payload);
         }
-        if (!"cards".equals(model.surface()) || host.home == null) {
+        if ("blocked".equals(model.surface()) || host.home == null) {
             return new RemoteSessionServer.CommandResult(
                     "rejected", "unsupported_surface",
                     model.focusRevision(), model.layoutRevision(), model.stateRevision(), null);
         }
 
         host.armIdle();
+
+        if ("browse".equals(model.surface())) {
+            return executeBrowseOnUiThread(cmdType, payload);
+        }
 
         if ("nav.step".equals(cmdType)) {
             RemoteSessionServer.CommandResult res = model.execute(cmdType, payload);
@@ -136,6 +140,7 @@ final class RemoteTvFocusAdapter {
                     host.launch(target);
                 }
                 recordPushedRevisions();
+                scheduleSurfaceSyncUiThread();
             }
             return res;
         }
@@ -188,12 +193,176 @@ final class RemoteTvFocusAdapter {
                 } else if ("menu".equals(action)) {
                     host.settings();
                 }
+                syncFromHomeUiThread(false, false);
                 pushStateIfChangedUiThread();
+                scheduleSurfaceSyncUiThread();
             }
             return res;
         }
 
         return model.execute(cmdType, payload);
+    }
+
+    private RemoteSessionServer.CommandResult executeBrowseOnUiThread(String cmdType, Map<String, Object> payload) {
+        if ("nav.step".equals(cmdType)) {
+            RemoteSessionServer.CommandResult res = model.execute(cmdType, payload);
+            if ("applied".equals(res.result)) {
+                String dir = RemoteProtocolV1Codec.asString(payload, "dir");
+                dispatchBrowseStepUiThread(dir);
+                recordPushedRevisions();
+                scheduleSurfaceSyncUiThread();
+            }
+            return res;
+        }
+        if ("nav.action".equals(cmdType)) {
+            String action = RemoteProtocolV1Codec.asString(payload, "action");
+            RemoteSessionServer.CommandResult res = model.execute(cmdType, payload);
+            if ("applied".equals(res.result)) {
+                dispatchBrowseActionUiThread(action);
+                syncFromHomeUiThread(false, false);
+                pushStateIfChangedUiThread();
+                scheduleSurfaceSyncUiThread();
+            }
+            return res;
+        }
+        return model.execute(cmdType, payload);
+    }
+
+    private void dispatchBrowseStepUiThread(String dir) {
+        int keyCode = "left".equals(dir) ? android.view.KeyEvent.KEYCODE_DPAD_LEFT
+                : "right".equals(dir) ? android.view.KeyEvent.KEYCODE_DPAD_RIGHT
+                : "up".equals(dir) ? android.view.KeyEvent.KEYCODE_DPAD_UP
+                : android.view.KeyEvent.KEYCODE_DPAD_DOWN;
+        int focusDir = "left".equals(dir) ? android.view.View.FOCUS_LEFT
+                : "right".equals(dir) ? android.view.View.FOCUS_RIGHT
+                : "up".equals(dir) ? android.view.View.FOCUS_UP
+                : android.view.View.FOCUS_DOWN;
+        TvDialog dlg = activeInteractiveDialogUiThread();
+        if (dlg != null) {
+            if (dlg.getCurrentFocus() == null) {
+                dlg.restoreFocus();
+            }
+            dispatchKeyWithFocusFallback(dlg, null, keyCode, focusDir);
+            return;
+        }
+        dispatchKeyWithFocusFallback(null, host, keyCode, focusDir);
+    }
+
+    private void dispatchBrowseActionUiThread(String action) {
+        TvDialog dlg = activeInteractiveDialogUiThread();
+        if ("home".equals(action)) {
+            host.exitMenus();
+            if (host.home != null) host.home.resetToApps();
+            return;
+        }
+        if ("back".equals(action)) {
+            if (dlg != null) {
+                dlg.onBackPressed();
+            } else {
+                dispatchKeyPair(null, host, android.view.KeyEvent.KEYCODE_BACK);
+            }
+            return;
+        }
+        if ("confirm".equals(action)) {
+            if (dlg != null) {
+                if (dlg.getCurrentFocus() == null) {
+                    dlg.restoreFocus();
+                }
+                dispatchKeyPair(dlg, null, android.view.KeyEvent.KEYCODE_DPAD_CENTER);
+            } else {
+                dispatchKeyPair(null, host, android.view.KeyEvent.KEYCODE_DPAD_CENTER);
+            }
+            return;
+        }
+        if ("menu".equals(action)) {
+            if (dlg != null) {
+                dispatchKeyPair(dlg, null, android.view.KeyEvent.KEYCODE_MENU);
+            } else {
+                dispatchKeyPair(null, host, android.view.KeyEvent.KEYCODE_MENU);
+            }
+        }
+    }
+
+    private void dispatchKeyWithFocusFallback(
+            TvDialog dlg, MainActivity activity, int keyCode, int focusDir) {
+        long now = android.os.SystemClock.uptimeMillis();
+        android.view.KeyEvent down = new android.view.KeyEvent(
+                now, now, android.view.KeyEvent.ACTION_DOWN, keyCode, 0);
+        android.view.KeyEvent up = new android.view.KeyEvent(
+                now, now + 10L, android.view.KeyEvent.ACTION_UP, keyCode, 0);
+        boolean handled = dlg != null ? dlg.dispatchKeyEvent(down) : activity.dispatchKeyEvent(down);
+        if (handled) {
+            if (dlg != null) dlg.dispatchKeyEvent(up);
+            else activity.dispatchKeyEvent(up);
+            return;
+        }
+        // Synthetic dispatchKeyEvent bypasses ViewRootImpl's default DPAD focus traversal,
+        // so move focus across focusable views in the active window just like ViewRootImpl.
+        android.view.Window w = dlg != null ? dlg.getWindow() : activity.getWindow();
+        android.view.View decor = w != null ? w.getDecorView() : null;
+        if (decor instanceof android.view.ViewGroup) {
+            android.view.ViewGroup root = (android.view.ViewGroup) decor;
+            android.view.View focused = root.findFocus();
+            android.view.View next = focused != null
+                    ? focused.focusSearch(focusDir)
+                    : android.view.FocusFinder.getInstance().findNextFocus(root, null, focusDir);
+            if (next != null && next != focused && next.requestFocus(focusDir)) {
+                if (host.home != null) {
+                    KeySoundPolicy.playNavigation(
+                            next, host.home.appearanceCache.keySoundEnabled, keyCode);
+                }
+            } else if (focused == null && dlg != null) {
+                dlg.restoreFocus();
+            }
+        }
+    }
+
+    private void dispatchKeyPair(TvDialog dlg, MainActivity activity, int keyCode) {
+        long now = android.os.SystemClock.uptimeMillis();
+        android.view.KeyEvent down = new android.view.KeyEvent(
+                now, now, android.view.KeyEvent.ACTION_DOWN, keyCode, 0);
+        android.view.KeyEvent up = new android.view.KeyEvent(
+                now, now + 10L, android.view.KeyEvent.ACTION_UP, keyCode, 0);
+        boolean handled = false;
+        if (dlg != null) {
+            handled = dlg.dispatchKeyEvent(down);
+            dlg.dispatchKeyEvent(up);
+        } else if (activity != null) {
+            handled = activity.dispatchKeyEvent(down);
+            activity.dispatchKeyEvent(up);
+        }
+        if (!handled && keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER) {
+            android.view.View focused = dlg != null ? dlg.getCurrentFocus()
+                    : (activity != null ? activity.getCurrentFocus() : null);
+            if (focused != null && focused.isClickable()) {
+                focused.performClick();
+            }
+        }
+    }
+
+    private TvDialog activeInteractiveDialogUiThread() {
+        if (!host.dialogs.open()) return null;
+        TvDialog dlg = host.dialogs.active();
+        if (dlg == null || !dlg.isShowing()) return null;
+        if (isSecurityRemoteDialogPage(dlg.pageKey())) return null;
+        return dlg;
+    }
+
+    private static boolean isSecurityRemoteDialogPage(String pageKey) {
+        if (pageKey == null) return false;
+        return "remote_control_approve".equals(pageKey)
+                || "remote_control_qr".equals(pageKey)
+                || "remote_control_manual_uri".equals(pageKey)
+                || "remote_control_revoke_one".equals(pageKey)
+                || "remote_control_clear_all".equals(pageKey);
+    }
+
+    private void scheduleSurfaceSyncUiThread() {
+        host.handler.postDelayed(() -> {
+            if (!host.isDestroyed()) {
+                onSurfaceChanged();
+            }
+        }, 140L);
     }
 
     private Map<String, Object> normalizeGroupSwitchPayloadUiThread(Map<String, Object> payload) {
@@ -275,18 +444,33 @@ final class RemoteTvFocusAdapter {
     }
 
     private String computeSurfaceUiThread() {
-        if (host.isFinishing() || host.isDestroyed() || !host.foreground || !host.hasWindowFocus()) {
+        if (host.isFinishing() || host.isDestroyed() || !host.foreground || host.home == null) {
             return "blocked";
         }
-        if (host.dialogs.open()) return "blocked";
-        if (host.recents != null && host.recents.visible) return "blocked";
-        if (host.folderOverlay != null && host.folderOverlay.isOpen()) return "blocked";
-        if (host.controlCenter != null && host.controlCenter.isOpen()) return "blocked";
-        if (host.cast != null && host.cast.isPlaying()) return "blocked";
-        if (host.home == null) return "blocked";
-        if (host.home.idleMode || host.home.isMoving() || host.home.isEdgeOpen() || host.home.launchTransition.isActive()) {
+        boolean ownDialogOpen = host.dialogs.open()
+                && host.dialogs.active() != null
+                && host.dialogs.active().isShowing();
+        boolean ownWindowFocused = host.hasWindowFocus() || host.isPanelWindowFocused();
+        if (!ownWindowFocused) {
+            // System permission prompt, external overlay, or background transition.
             return "blocked";
         }
+        if (host.home.idleMode || host.home.launchTransition.isActive()) {
+            return "blocked";
+        }
+        if (host.cast != null && host.cast.isPlaying()) {
+            return "blocked";
+        }
+        if (ownDialogOpen) {
+            if (isSecurityRemoteDialogPage(host.dialogs.active().pageKey())) {
+                return "blocked";
+            }
+            return "browse";
+        }
+        if (host.recents != null && host.recents.visible) return "browse";
+        if (host.folderOverlay != null && host.folderOverlay.isOpen()) return "browse";
+        if (host.controlCenter != null && host.controlCenter.isOpen()) return "browse";
+        if (host.home.isMoving() || host.home.isEdgeOpen()) return "browse";
         return "cards";
     }
 
