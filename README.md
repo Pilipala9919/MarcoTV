@@ -17,7 +17,7 @@ Marco TV 是免费开源的 Android 电视桌面。用遥控器长按卡片就�
 
 [![桌面 · 靛夜流光与常用应用](docs/showcase/assets/026-main.webp)](https://marcotv.wlj9919.top/tv/#tour)
 
-**[观看 26 秒宣传片](https://marcotv.wlj9919.top/tv/#tour)** · [查看完整实机图库](https://pilipala9919.github.io/MarcoTV/showcase/) · [GitHub 图文版](docs/产品介绍与功能展示.md)
+**[观看 84 秒宣传片](https://marcotv.wlj9919.top/tv/#tour)** · [查看完整实机图库](https://pilipala9919.github.io/MarcoTV/showcase/) · [GitHub 图文版](docs/产品介绍与功能展示.md)
 
 ## 0.26.0 实机一览
 
