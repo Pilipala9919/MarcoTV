@@ -71,7 +71,7 @@ final class RemoteTvFocusAdapter {
     Map<String, Object> readStatePayloadThreadSafe() {
         return runOnMainSync(500, () -> {
             syncFromHomeUiThread(false, false);
-            return model.statePayload();
+            return buildEnrichedStatePayloadUiThread();
         }, model.statePayload());
     }
 
@@ -98,7 +98,16 @@ final class RemoteTvFocusAdapter {
 
     private RemoteSessionServer.CommandResult executeOnUiThread(String cmdType, Map<String, Object> payload) {
         if ("tv.focus.snapshot".equals(cmdType)) {
-            return model.execute(cmdType, payload);
+            if ("blocked".equals(model.surface())) {
+                return new RemoteSessionServer.CommandResult(
+                        "rejected", "unsupported_surface",
+                        model.focusRevision(), model.layoutRevision(), model.stateRevision(), null);
+            }
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("tvState", enrichedTvStateUiThread());
+            return new RemoteSessionServer.CommandResult(
+                    "applied", null,
+                    model.focusRevision(), model.layoutRevision(), model.stateRevision(), data);
         }
         if ("media.snapshot".equals(cmdType)
                 || "media.command".equals(cmdType)
@@ -115,6 +124,18 @@ final class RemoteTvFocusAdapter {
 
         host.armIdle();
 
+        if ("tv.catalog".equals(cmdType)) {
+            return executeTvCatalogUiThread(payload);
+        }
+
+        if ("tv.card.launch".equals(cmdType)) {
+            return executeTvCardLaunchUiThread(payload);
+        }
+
+        if ("tv.action".equals(cmdType)) {
+            return executeTvActionUiThread(payload);
+        }
+
         if ("browse".equals(model.surface())) {
             return executeBrowseOnUiThread(cmdType, payload);
         }
@@ -128,7 +149,7 @@ final class RemoteTvFocusAdapter {
                 return new RemoteSessionServer.CommandResult(
                         "applied", null,
                         model.focusRevision(), model.layoutRevision(), model.stateRevision(),
-                        model.tvStateSnapshot());
+                        enrichedTvStateUiThread());
             }
             return res;
         }
@@ -169,7 +190,7 @@ final class RemoteTvFocusAdapter {
                 return new RemoteSessionServer.CommandResult(
                         "applied", null,
                         model.focusRevision(), model.layoutRevision(), model.stateRevision(),
-                        model.tvStateSnapshot());
+                        enrichedTvStateUiThread());
             }
             return res;
         }
@@ -250,6 +271,299 @@ final class RemoteTvFocusAdapter {
             return res;
         }
         return model.execute(cmdType, payload);
+    }
+
+    private RemoteSessionServer.CommandResult executeTvCatalogUiThread(Map<String, Object> payload) {
+        String filterGroup = payload != null ? RemoteProtocolV1Codec.asString(payload, "group") : null;
+        String rawQuery = payload != null ? RemoteProtocolV1Codec.asString(payload, "query") : null;
+        String query = rawQuery != null ? rawQuery.trim().toLowerCase(java.util.Locale.ROOT) : "";
+        Integer rawOffset = payload != null ? RemoteProtocolV1Codec.asExactInt(payload, "offset") : null;
+        Integer rawLimit = payload != null ? RemoteProtocolV1Codec.asExactInt(payload, "limit") : null;
+        int offset = rawOffset != null && rawOffset >= 0 ? rawOffset : 0;
+        int limit = rawLimit != null ? Math.max(1, Math.min(60, rawLimit)) : 60;
+
+        List<String> groups = new ArrayList<>();
+        List<Map<String, Object>> matched = new ArrayList<>();
+        java.util.Set<String> seenOpaqueIds = new java.util.HashSet<>();
+
+        if (host.home != null && host.home.rows != null) {
+            for (int rIdx = 0; rIdx < host.home.rows.size(); rIdx++) {
+                Row r = host.home.rows.get(rIdx);
+                String gName = groupLabelForRow(r, rIdx);
+                if (!groups.contains(gName) && groups.size() < 24) {
+                    groups.add(gName);
+                }
+                if (filterGroup != null && !filterGroup.isEmpty() && !filterGroup.equals(gName)) {
+                    continue;
+                }
+                for (int cIdx = 0; cIdx < r.tiles.size(); cIdx++) {
+                    Tile t = r.tiles.get(cIdx);
+                    addCatalogTileIfMatched(t, gName, rIdx, cIdx, query, seenOpaqueIds, matched);
+                }
+            }
+        }
+        if ((filterGroup == null || filterGroup.isEmpty() || "全部应用".equals(filterGroup))
+                && host.allTiles != null) {
+            for (Tile t : host.allTiles) {
+                addCatalogTileIfMatched(t, "全部应用", -1, -1, query, seenOpaqueIds, matched);
+            }
+        }
+
+        int total = matched.size();
+        int from = Math.min(offset, total);
+        int maxEnd = Math.min(from + Math.min(48, limit), total);
+        List<Map<String, Object>> page = new ArrayList<>();
+        int byteBudget = 11000;
+        for (int i = from; i < maxEnd; i++) {
+            Map<String, Object> item = matched.get(i);
+            int est = 96
+                    + utf8Len((String) item.get("opaqueId"))
+                    + utf8Len((String) item.get("label"))
+                    + utf8Len((String) item.get("group"));
+            if (!page.isEmpty() && byteBudget - est < 0) break;
+            byteBudget -= est;
+            page.add(item);
+        }
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("groups", groups);
+        data.put("total", total);
+        data.put("offset", from);
+        data.put("items", page);
+        return new RemoteSessionServer.CommandResult(
+                "applied", null,
+                model.focusRevision(), model.layoutRevision(), model.stateRevision(), data);
+    }
+
+    private static int utf8Len(String s) {
+        return s == null ? 0 : s.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+    }
+
+    private static void addCatalogTileIfMatched(
+            Tile t,
+            String groupName,
+            int rowIdx,
+            int colIdx,
+            String query,
+            java.util.Set<String> seenOpaqueIds,
+            List<Map<String, Object>> out) {
+        if (t == null) return;
+        String oid = opaqueCardId(t);
+        if (oid.isEmpty() || !seenOpaqueIds.add(oid)) return;
+        String label = t.label != null ? t.label.trim() : "";
+        if (label.isEmpty()) label = "应用";
+        if (label.length() > 36) label = label.substring(0, 36);
+        if (!query.isEmpty()
+                && !label.toLowerCase(java.util.Locale.ROOT).contains(query)
+                && !groupName.toLowerCase(java.util.Locale.ROOT).contains(query)) {
+            return;
+        }
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("opaqueId", oid);
+        item.put("label", label);
+        item.put("group", groupName);
+        item.put("kind", t.kind == Tile.KIND_INPUT ? "input" : (t.kind == Tile.KIND_FOLDER ? "folder" : "app"));
+        item.put("row", rowIdx);
+        item.put("col", colIdx);
+        out.add(item);
+    }
+
+    private RemoteSessionServer.CommandResult executeTvCardLaunchUiThread(Map<String, Object> payload) {
+        String targetOid = payload != null ? RemoteProtocolV1Codec.asString(payload, "opaqueId") : null;
+        if (targetOid == null || targetOid.isEmpty()) {
+            return new RemoteSessionServer.CommandResult(
+                    "rejected", "invalid_payload",
+                    model.focusRevision(), model.layoutRevision(), model.stateRevision(), null);
+        }
+        Tile found = null;
+        int foundRow = -1;
+        int foundCol = -1;
+        if (host.home != null && host.home.rows != null) {
+            for (int rIdx = 0; rIdx < host.home.rows.size() && found == null; rIdx++) {
+                Row r = host.home.rows.get(rIdx);
+                for (int cIdx = 0; cIdx < r.tiles.size(); cIdx++) {
+                    Tile t = r.tiles.get(cIdx);
+                    if (targetOid.equals(opaqueCardId(t))) {
+                        found = t;
+                        foundRow = rIdx;
+                        foundCol = cIdx;
+                        break;
+                    }
+                }
+            }
+        }
+        if (found == null && host.allTiles != null) {
+            for (Tile t : host.allTiles) {
+                if (targetOid.equals(opaqueCardId(t))) {
+                    found = t;
+                    break;
+                }
+            }
+        }
+        if (found == null) {
+            return new RemoteSessionServer.CommandResult(
+                    "rejected", "stale_state",
+                    model.focusRevision(), model.layoutRevision(), model.stateRevision(),
+                    enrichedTvStateUiThread());
+        }
+        host.exitMenus();
+        if (foundRow >= 0 && foundCol >= 0 && host.home != null && foundRow < host.home.rows.size()) {
+            host.home.headerMenu.onLeaveTopRow();
+            host.home.row = foundRow;
+            Row r = host.home.rows.get(foundRow);
+            if (foundCol < r.tiles.size()) r.selected = foundCol;
+            host.home.ensureVisible();
+            host.home.animateFocus();
+            host.home.invalidate();
+        }
+        if (host.home != null) {
+            KeySoundPolicy.playClick(host.home, host.home.appearanceCache.keySoundEnabled);
+        }
+        host.launch(found);
+        syncFromHomeUiThread(true, false);
+        recordPushedRevisions();
+        scheduleSurfaceSyncUiThread();
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("launchedOpaqueId", targetOid);
+        data.put("label", found.label != null ? found.label : "");
+        return new RemoteSessionServer.CommandResult(
+                "applied", null,
+                model.focusRevision(), model.layoutRevision(), model.stateRevision(), data);
+    }
+
+    private RemoteSessionServer.CommandResult executeTvActionUiThread(Map<String, Object> payload) {
+        String action = payload != null ? RemoteProtocolV1Codec.asString(payload, "action") : null;
+        if (action == null) {
+            return new RemoteSessionServer.CommandResult(
+                    "rejected", "invalid_payload",
+                    model.focusRevision(), model.layoutRevision(), model.stateRevision(), null);
+        }
+        if ("controlCenter".equals(action)) {
+            host.exitMenus();
+            host.openControlCenter();
+        } else if ("recents".equals(action)) {
+            host.exitMenus();
+            if (host.recents != null) host.recents.show();
+        } else if ("allApps".equals(action)) {
+            host.exitMenus();
+            if (host.drawer != null) host.drawer.show();
+        } else if ("settings".equals(action)) {
+            host.exitMenus();
+            host.settings();
+        } else if ("screensaver".equals(action)) {
+            host.exitMenus();
+            if (host.home != null) host.home.setIdle(true);
+        } else if ("home".equals(action)) {
+            host.exitMenus();
+            if (host.home != null) host.home.resetToApps();
+        } else if ("volumeUp".equals(action) || "volumeDown".equals(action) || "toggleMute".equals(action)) {
+            adjustTvVolumeUiThread(action);
+        } else {
+            return new RemoteSessionServer.CommandResult(
+                    "rejected", "invalid_payload",
+                    model.focusRevision(), model.layoutRevision(), model.stateRevision(), null);
+        }
+        syncFromHomeUiThread(false, false);
+        pushStateIfChangedUiThread();
+        scheduleSurfaceSyncUiThread();
+        return new RemoteSessionServer.CommandResult(
+                "applied", null,
+                model.focusRevision(), model.layoutRevision(), model.stateRevision(),
+                enrichedTvStateUiThread());
+    }
+
+    private void adjustTvVolumeUiThread(String action) {
+        try {
+            android.media.AudioManager am =
+                    (android.media.AudioManager) host.getSystemService(android.content.Context.AUDIO_SERVICE);
+            if (am == null) return;
+            if ("volumeUp".equals(action)) {
+                am.adjustStreamVolume(
+                        android.media.AudioManager.STREAM_MUSIC,
+                        android.media.AudioManager.ADJUST_RAISE,
+                        android.media.AudioManager.FLAG_SHOW_UI);
+            } else if ("volumeDown".equals(action)) {
+                am.adjustStreamVolume(
+                        android.media.AudioManager.STREAM_MUSIC,
+                        android.media.AudioManager.ADJUST_LOWER,
+                        android.media.AudioManager.FLAG_SHOW_UI);
+            } else if ("toggleMute".equals(action)) {
+                if (android.os.Build.VERSION.SDK_INT >= 23) {
+                    am.adjustStreamVolume(
+                            android.media.AudioManager.STREAM_MUSIC,
+                            android.media.AudioManager.ADJUST_TOGGLE_MUTE,
+                            android.media.AudioManager.FLAG_SHOW_UI);
+                } else {
+                    int cur = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
+                    am.setStreamVolume(
+                            android.media.AudioManager.STREAM_MUSIC,
+                            cur > 0 ? 0 : Math.max(1, am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC) / 3),
+                            android.media.AudioManager.FLAG_SHOW_UI);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private Map<String, Object> enrichedTvStateUiThread() {
+        Map<String, Object> snap = new LinkedHashMap<>(model.tvStateSnapshot());
+        Tile cur = currentSelectedTileUiThread();
+        String label = cur != null && cur.label != null ? cur.label.trim() : "";
+        if (label.length() > 40) label = label.substring(0, 40);
+        snap.put("selectedLabel", label);
+        List<String> groups = new ArrayList<>();
+        if (host.home != null && host.home.rows != null) {
+            for (int i = 0; i < host.home.rows.size() && groups.size() < 16; i++) {
+                groups.add(groupLabelForRow(host.home.rows.get(i), i));
+            }
+        }
+        snap.put("groups", groups);
+        appendVolumeFieldsUiThread(snap);
+        return snap;
+    }
+
+    private void appendVolumeFieldsUiThread(Map<String, Object> target) {
+        int vol = 0;
+        int maxVol = 15;
+        boolean muted = false;
+        try {
+            android.media.AudioManager am =
+                    (android.media.AudioManager) host.getSystemService(android.content.Context.AUDIO_SERVICE);
+            if (am != null) {
+                vol = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
+                maxVol = Math.max(1, am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC));
+                muted = (vol == 0)
+                        || (android.os.Build.VERSION.SDK_INT >= 23
+                                && am.isStreamMute(android.media.AudioManager.STREAM_MUSIC));
+            }
+        } catch (Throwable ignored) {
+        }
+        target.put("volume", vol);
+        target.put("maxVolume", maxVol);
+        target.put("muted", muted);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> buildEnrichedStatePayloadUiThread() {
+        Map<String, Object> state = new LinkedHashMap<>(model.statePayload());
+        state.put("tvState", enrichedTvStateUiThread());
+        Object rawCaps = state.get("capabilities");
+        if (rawCaps instanceof Map && !"blocked".equals(model.surface())) {
+            Map<String, Object> caps = new LinkedHashMap<>((Map<String, Object>) rawCaps);
+            caps.put(
+                    "tvActions",
+                    java.util.Arrays.asList(
+                            "catalog",
+                            "launch",
+                            "controlCenter",
+                            "recents",
+                            "allApps",
+                            "settings",
+                            "screensaver",
+                            "volume"));
+            state.put("capabilities", caps);
+        }
+        return state;
     }
 
     private void dispatchBrowseStepUiThread(String dir) {
@@ -532,7 +846,7 @@ final class RemoteTvFocusAdapter {
             return;
         }
         recordPushedRevisions();
-        s.pushStateUpdate(model.statePayload());
+        s.pushStateUpdate(buildEnrichedStatePayloadUiThread());
     }
 
     private interface MainTask<T> {
