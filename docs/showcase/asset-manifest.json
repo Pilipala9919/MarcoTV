@@ -1,8 +1,8 @@
 {
   "author": "Pilipala",
-  "version": "0.14.4",
-  "captured_on": "2026-10-30",
-  "privacy": "Mixed-version native screenshots. Legacy private pixels are replaced by opaque synthetic mosaics. New captures use temporary demo cards, built-in wallpaper, fixture network names and an invalid pairing QR. No private originals or valid connection codes are published.",
+  "version": "0.26.0",
+  "captured_on": "2026-12-16",
+  "privacy": "本次 9 张截图来自小米电视，使用本机现有应用与壁纸。天气已隐藏城市名，控制中心已遮挡网络名。卡片仅展示桌面布局，应用需自行安装。 历史素材按原采集版本标示。",
   "assets": [
     {
       "file": "assets/01-desktop.webp",
@@ -684,6 +684,78 @@
       "version": "0.14.4",
       "captured_on": "2026-10-30",
       "privacy": "Demo cards and bundled wallpaper. No real application list, Wi-Fi names or pairing secrets."
+    },
+    {
+      "file": "assets/026-main.webp",
+      "kind": "native screenshot",
+      "redacted_regions": 0,
+      "sha256": "ab3c164afc9dc66ed9670ce3d4aadfa80e70f3e0711b8ca3b8c13fde549122db",
+      "version": "0.26.0",
+      "captured_on": "2026-12-16"
+    },
+    {
+      "file": "assets/026-console.webp",
+      "kind": "native screenshot",
+      "redacted_regions": 1,
+      "sha256": "4da9bb4a397f2c02bbbd20011acd058ff89bce7924bfbbc04e6b9ff1b3587a6c",
+      "version": "0.26.0",
+      "captured_on": "2026-12-16"
+    },
+    {
+      "file": "assets/026-group.webp",
+      "kind": "native screenshot",
+      "redacted_regions": 0,
+      "sha256": "6036e1135b896da48d4b8085b14c07929049e273900c1e9c44a14a7b84539594",
+      "version": "0.26.0",
+      "captured_on": "2026-12-16"
+    },
+    {
+      "file": "assets/026-editnew.webp",
+      "kind": "native screenshot",
+      "redacted_regions": 0,
+      "sha256": "54d88d751f3fbad332842e3518d65c44fcb5c6fed9312e6c0249b505f153679c",
+      "version": "0.26.0",
+      "captured_on": "2026-12-16"
+    },
+    {
+      "file": "assets/026-weatherclean.webp",
+      "kind": "native screenshot",
+      "redacted_regions": 0,
+      "sha256": "08ff1c0eae87860a49650caeab28e5f7a26feec3e5a97bd1e3c3184955f7ee6e",
+      "version": "0.26.0",
+      "captured_on": "2026-12-16"
+    },
+    {
+      "file": "assets/026-bird.webp",
+      "kind": "native screenshot",
+      "redacted_regions": 0,
+      "sha256": "a3ad11bec214633a3266f8a3279d799493ba8d890827aeca523fe1c12124b510",
+      "version": "0.26.0",
+      "captured_on": "2026-12-16"
+    },
+    {
+      "file": "assets/026-idle.webp",
+      "kind": "native screenshot",
+      "redacted_regions": 0,
+      "sha256": "caedd1b9ad03ee065fd9ce4f0b701b345f3f387fe2eef5b52cfc400bd8683adc",
+      "version": "0.26.0",
+      "captured_on": "2026-12-16"
+    },
+    {
+      "file": "assets/026-card.webp",
+      "kind": "native screenshot",
+      "redacted_regions": 0,
+      "sha256": "509ba4c22dd872bb14fb7122b8a29452e35e89cb8c44cf65b47f72444a34408a",
+      "version": "0.26.0",
+      "captured_on": "2026-12-16"
+    },
+    {
+      "file": "assets/026-magicnew.webp",
+      "kind": "native screenshot",
+      "redacted_regions": 0,
+      "sha256": "c8a60625c30e6754ad5a3e9b68f1d149f4e1dbef046f45c78eab40f0a16b9373",
+      "version": "0.26.0",
+      "captured_on": "2026-12-16"
     }
   ]
 }

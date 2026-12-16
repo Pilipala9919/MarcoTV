@@ -7,28 +7,27 @@
 </picture>
 </p>
 
-**把电视桌面做到 Apple TV 的质感，还免费。**
+**打开电视，先看到常用的应用、时间和天气。**
 
 作者：**Pilipala** · 当前版本：**0.26.0** · 协议：[GPL-3.0-only](LICENSE)
 
-Marco TV 是免费开源的 Android 电视桌面：横向卡片、连续焦点动画、4K 60fps 动态壁纸，顺滑得不像第三方桌面。Magic Desktop 29 项调整配 3D 实时预览，支持亮壁纸对比度全界面联动、桌面天气、时间配色自定义与单卡长宽封面定制；手机扫码传图、无线投屏、最近任务、本地备份一应俱全。Android 6.0 就能用，老电视还有 Lite 版。
+Marco TV 是免费开源的 Android 电视桌面。用遥控器长按卡片就能分组、更换封面，在顶栏再按上键就能调出控制中心。Magic Desktop 可以边调边看桌面布局，手机扫码还能传照片和视频做壁纸。标准版支持 Android 6.0 及以上，具体功能取决于设备和系统权限。
 
 > **本软件免费开源。如果你付费购买了本软件，请尽快向购买平台申请退款。**
 
-[![Marco TV 桌面，企鹅动态壁纸与实机界面](docs/images/readme-hero-desktop.jpg)](https://pilipala9919.github.io/MarcoTV/showcase/)
+[![桌面 · 靛夜流光与常用应用](docs/showcase/assets/026-main.webp)](https://marcotv.wlj9919.top/tv/#tour)
 
-**[打开完整产品展示](https://pilipala9919.github.io/MarcoTV/showcase/)** · [GitHub 图文版：24 个模块逐项介绍](docs/产品介绍与功能展示.md)
+**[观看 26 秒宣传片](https://marcotv.wlj9919.top/tv/#tour)** · [查看完整实机图库](https://pilipala9919.github.io/MarcoTV/showcase/) · [GitHub 图文版](docs/产品介绍与功能展示.md)
 
-3 张 0.14.4 实机截图、4 张 0.14.2 实机截图、11 张 0.14.1 实机截图、9 张 0.14.0 实机截图与标明版本的历史截图，按日常桌面、外观与操作、系统与媒体、维护与隐私分类。支持搜索、切换截图和放大查看。桌面及播放使用示例内容，私人应用、网络与记录已遮挡。
+## 0.26.0 实机一览
 
-## 界面一览
+小米 MiTV-ASTP0 · Android 9 · Marco TV 0.26.0（57）。本次 9 张截图来自小米电视，使用本机现有应用与壁纸。天气已隐藏城市名，控制中心已遮挡网络名。卡片仅展示桌面布局，应用需自行安装。
 
-| | | |
+| 控制中心 | 卡片分组 | Magic Desktop |
 | --- | --- | --- |
-| ![Magic Desktop](docs/images/readme-magic-desktop.jpg)<br>Magic Desktop | ![我的壁纸](docs/images/readme-wallpapers.jpg)<br>我的壁纸 | ![息屏时钟](docs/images/readme-clock.jpg)<br>息屏时钟 |
-| ![全部应用](docs/images/readme-apps.jpg)<br>全部应用 | ![双栏设置](docs/images/readme-settings.jpg)<br>双栏设置 | ![Marco 互联](docs/images/readme-connect.jpg)<br>Marco 互联 |
-
-0.22.1 在 `0.22.0`（亮壁纸全界面自适应对比度、首页时间配色自定义与日期下方桌面天气模块）基础上，全量整合左上角可折叠顶栏菜单（`HomeHeaderMenu`）、设置页全屏 `PanelWindowTheme` 修复（消除四周漏出下层桌面）、默认窗口回拉守护与小米蓝牙遥控器长按音量兼容（含 TaskBridge v3 音量辅助与 5 秒让路），以及海信 JUOS 回拉去重/安全超时与动态壁纸降级恢复；同时搭配 **Marco TV Lite 0.4.0**（保持纯 API 14 / 零联网权限底线）。实机验证与覆盖范围见[验证记录](docs/验证范围.md)与[桌面启用验收](docs/一键桌面启用与验收.md)，新版设置路径见[使用说明](docs/使用说明.md)。
+| ![控制中心 · 音量、亮度与快捷功能](docs/showcase/assets/026-console.webp) | ![长按卡片 · 加入或移出分组](docs/showcase/assets/026-group.webp) | ![Magic Desktop · 卡片位置与实时预览](docs/showcase/assets/026-editnew.webp) |
+| 天气显示项 | 我的壁纸 | 时钟屏保 |
+| ![天气外观 · 温度范围与降雨概率](docs/showcase/assets/026-weatherclean.webp) | ![我的壁纸 · 动态壁纸画廊](docs/showcase/assets/026-bird.webp) | ![时钟屏保 · 时间与天气](docs/showcase/assets/026-idle.webp) |
 
 ## 下载与说明
 
