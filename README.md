@@ -21,13 +21,22 @@ Marco TV 是免费开源的 Android 电视桌面。用遥控器长按卡片就�
 
 ## 0.26.0 实机一览
 
-小米 MiTV-ASTP0 · Android 9 · Marco TV 0.26.0（57）。本次 9 张截图来自小米电视，使用本机现有应用与壁纸。天气已隐藏城市名，控制中心已遮挡网络名。卡片仅展示桌面布局，应用需自行安装。
+小米 MiTV-ASTP0 · Android 9 · Marco TV 0.26.0（57）。电视截图来自小米 MiTV-ASTP0，手机网页由电脑浏览器以移动尺寸连接该电视采集。已隐藏城市、网络名、局域网地址和配对二维码。应用需另行安装。
 
 | 控制中心 | 卡片分组 | Magic Desktop |
 | --- | --- | --- |
 | ![控制中心 · 音量、亮度与快捷功能](docs/showcase/assets/026-console.webp) | ![长按卡片 · 加入或移出分组](docs/showcase/assets/026-group.webp) | ![Magic Desktop · 卡片位置与实时预览](docs/showcase/assets/026-editnew.webp) |
 | 天气显示项 | 我的壁纸 | 时钟屏保 |
 | ![天气外观 · 温度范围与降雨概率](docs/showcase/assets/026-weatherclean.webp) | ![我的壁纸 · 动态壁纸画廊](docs/showcase/assets/026-bird.webp) | ![时钟屏保 · 时间与天气](docs/showcase/assets/026-idle.webp) |
+
+### 手机互联、投屏与开机自启
+
+手机和电视连入同一局域网，扫码并在电视确认。网页可整理桌面、传文件，支持 DLNA 的视频应用可直接投屏。桌面启用向导按品牌和系统能力匹配方案，具体权限以电视提示为准。
+
+| 全部应用 | 桌面方案 | 手机网页与回执 |
+| --- | --- | --- |
+| ![全部应用 · 五列网格与置顶状态](docs/showcase/assets/026-apps5.webp) | ![按品牌和系统匹配方案 · 小米电视示例](docs/showcase/assets/026-brand2.webp) | ![Marco 互联网页 · 整理桌面与文件回执](docs/showcase/assets/026-link.webp) |
+| ![电视端 · 已接收文件](docs/showcase/assets/026-inbox2.webp) | ![无线投屏中心 · DLNA 已就绪](docs/showcase/assets/026-cast2.webp) | ![视频 App 投屏 · 选择电视](docs/showcase/assets/026-receive2.webp) |
 
 ## 下载与说明
 

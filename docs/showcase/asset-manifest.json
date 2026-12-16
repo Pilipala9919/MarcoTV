@@ -2,7 +2,7 @@
   "author": "Pilipala",
   "version": "0.26.0",
   "captured_on": "2026-12-16",
-  "privacy": "本次 9 张截图来自小米电视，使用本机现有应用与壁纸。天气已隐藏城市名，控制中心已遮挡网络名。卡片仅展示桌面布局，应用需自行安装。 历史素材按原采集版本标示。",
+  "privacy": "电视截图来自小米 MiTV-ASTP0，手机网页由电脑浏览器以移动尺寸连接该电视采集。已隐藏城市、网络名、局域网地址和配对二维码。应用需另行安装。 历史素材按原采集版本标示。",
   "assets": [
     {
       "file": "assets/01-desktop.webp",
@@ -754,6 +754,70 @@
       "kind": "native screenshot",
       "redacted_regions": 0,
       "sha256": "c8a60625c30e6754ad5a3e9b68f1d149f4e1dbef046f45c78eab40f0a16b9373",
+      "version": "0.26.0",
+      "captured_on": "2026-12-16"
+    },
+    {
+      "file": "assets/026-apps5.webp",
+      "kind": "native screenshot",
+      "redacted_regions": 0,
+      "sha256": "8407d5566794202b01998975e795da15d9b79df9023aafbf7bbb69e9be623f96",
+      "version": "0.26.0",
+      "captured_on": "2026-12-16"
+    },
+    {
+      "file": "assets/026-brand2.webp",
+      "kind": "native screenshot",
+      "redacted_regions": 0,
+      "sha256": "b67e6071125137f727282e0c558225d07357bd77536049db07f1f9c910b83fad",
+      "version": "0.26.0",
+      "captured_on": "2026-12-16"
+    },
+    {
+      "file": "assets/026-link.webp",
+      "kind": "mobile browser pair",
+      "redacted_regions": 0,
+      "sha256": "c9cd97d4d51a709904857772d29a05199d47adf62795a11b06b1b696af9278ce",
+      "version": "0.26.0",
+      "captured_on": "2026-12-16"
+    },
+    {
+      "file": "assets/026-inbox2.webp",
+      "kind": "native screenshot",
+      "redacted_regions": 0,
+      "sha256": "5ee013e27502c9330c8ea6f9ede57df03bcfa26a3fdde0be950f674a6881bb75",
+      "version": "0.26.0",
+      "captured_on": "2026-12-16"
+    },
+    {
+      "file": "assets/026-cast2.webp",
+      "kind": "native screenshot",
+      "redacted_regions": 1,
+      "sha256": "30a5a5ea3caedebae31bad4a258ff03a71a514d31e65633734ecaa6a39698280",
+      "version": "0.26.0",
+      "captured_on": "2026-12-16"
+    },
+    {
+      "file": "assets/026-receive2.webp",
+      "kind": "native screenshot",
+      "redacted_regions": 2,
+      "sha256": "71f26235b5e077dd7fa9c98d5b5b8f2562e729fd17c4457c4c7cbf6d41ea2a2e",
+      "version": "0.26.0",
+      "captured_on": "2026-12-16"
+    },
+    {
+      "file": "assets/026-share.webp",
+      "kind": "mobile browser pair",
+      "redacted_regions": 0,
+      "sha256": "c956050ccf0f32ffcbaa4c8e953c286b621d5739fdf809f02b6e520768fe8fd0",
+      "version": "0.26.0",
+      "captured_on": "2026-12-16"
+    },
+    {
+      "file": "assets/026-phone2.webp",
+      "kind": "native screenshot",
+      "redacted_regions": 1,
+      "sha256": "0a2748a41a202809dd61011d45670d1b697ea1d3186a3de16ede0514b29d9a70",
       "version": "0.26.0",
       "captured_on": "2026-12-16"
     }
