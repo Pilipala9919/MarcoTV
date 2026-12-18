@@ -15,9 +15,11 @@ Marco TV 是免费开源的 Android 电视桌面。用遥控器长按卡片就�
 
 > **本软件免费开源。如果你付费购买了本软件，请尽快向购买平台申请退款。**
 
-[![桌面 · 靛夜流光与常用应用](docs/showcase/assets/026-main.webp)](https://marcotv.wlj9919.top/tv/#tour)
+**[官网下载（夸克 / 百度网盘）](https://marco.pilipala9919.com/tv/)** —— 国内下载认准官网 marco.pilipala9919.com，完全免费；收费的都是二开冒充，请勿付费。GitHub 只放源码、版本记录与校验文件。
 
-**[观看 84 秒宣传片](https://marcotv.wlj9919.top/tv/#tour)** · [查看完整实机图库](https://pilipala9919.github.io/MarcoTV/showcase/) · [GitHub 图文版](docs/产品介绍与功能展示.md)
+[![桌面 · 靛夜流光与常用应用](docs/showcase/assets/026-main.webp)](https://marco.pilipala9919.com/tv/#tour)
+
+**[观看 84 秒宣传片](https://marco.pilipala9919.com/tv/#tour)** · [查看完整实机图库](https://pilipala9919.github.io/MarcoTV/showcase/) · [GitHub 图文版](docs/产品介绍与功能展示.md)
 
 ## 0.26.0 实机一览
 
@@ -40,12 +42,11 @@ Marco TV 是免费开源的 Android 电视桌面。用遥控器长按卡片就�
 
 ## 下载与说明
 
-- **[受限系统兼容测试包](https://github.com/Pilipala9919/MarcoTV/releases/tag/v0.26.0)**：面向安装报错含 `not signature by tcl` 或拦截第三方桌面 `HOME` 的设备，提供 `MarcoTV-0.26.0-Restricted.apk`，移除 HOME 声明，使用 Home 兼容路线。尚待 TCL 安装、按键与重启实测，不能当作已适配；[先读测试说明](docs/受限系统兼容版测试说明.md)。
-
-- **[没有 U 盘？打开安装向导](https://marcotv.wlj9919.top/install/)**：Windows 电脑 / 安卓手机助手、电视浏览器、厂商接收入口，按条件选择路线。
+- **[官网下载（夸克 / 百度网盘）](https://marco.pilipala9919.com/tv/)**：国内下载认准官网，完全免费；收费的都是二开冒充，请勿付费。
+- **[没有 U 盘？打开安装向导](https://marco.pilipala9919.com/install/)**：Windows 电脑 / 安卓手机助手、电视浏览器、厂商接收入口，按条件选择路线。
 - [安装助手使用说明](installer/README.md)：**1.0.1** 内置经摘要校验的正式安装包（安装后可在桌面「系统与关于 → 软件更新」在线升级至 **0.26.0**），支持 `/8`–`/30` 私有网段查找与普通网络 ADB；无线配对码暂不支持。
-
-- [下载安装包（Releases）](https://github.com/Pilipala9919/MarcoTV/releases/latest)
+- 受限系统兼容测试包（特殊设备专用，普通用户请走官网下载）：[v0.26.0 测试包](https://github.com/Pilipala9919/MarcoTV/releases/tag/v0.26.0) 面向安装报错含 `not signature by tcl` 或拦截第三方桌面 `HOME` 的设备，提供 `MarcoTV-0.26.0-Restricted.apk`，移除 HOME 声明，使用 Home 兼容路线。尚待 TCL 安装、按键与重启实测，不能当作已适配；[先读测试说明](docs/受限系统兼容版测试说明.md)。
+- [源码与历史版本（Releases）](https://github.com/Pilipala9919/MarcoTV/releases)：只作源码、版本记录与校验文件核对用，国内下载请走官网。发版说明模板见 [docs/RELEASE_NOTES_TEMPLATE.md](docs/RELEASE_NOTES_TEMPLATE.md)。
 - [详细安装说明](docs/安装说明.md)：识别电视 → 开发者模式 → 未知来源 → ADB → 安装和授权 → 默认桌面 → 验收与撤销。
 - [详细使用说明](docs/使用说明.md)：遥控器、分类操作栏、卡片、壁纸、时钟、屏保、无线投屏、实时预览、设置排序。
 - [各品牌电视设置入口](docs/各品牌电视设置入口.md)：按系统与固件区分入口，标明资料与实测范围。
