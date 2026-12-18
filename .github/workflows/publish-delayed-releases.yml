@@ -1,0 +1,81 @@
+name: Publish delayed releases
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Publish this draft tag immediately (empty = publish all due drafts)"
+        required: false
+        type: string
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish due draft releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          python3 - <<'PYEOF'
+          import json, os, re, urllib.request
+          from datetime import datetime, timedelta, timezone
+
+          token = os.environ["GH_TOKEN"]
+          repo = os.environ["REPO"]
+          input_tag = (os.environ.get("INPUT_TAG") or "").strip()
+          pattern = re.compile(r"v\d+\.\d+\.\d+$")
+          now = datetime.now(timezone.utc)
+
+          def api(method, path, payload=None):
+              req = urllib.request.Request(
+                  f"https://api.github.com/repos/{repo}{path}",
+                  method=method,
+                  data=json.dumps(payload).encode() if payload is not None else None,
+                  headers={
+                      "Authorization": f"Bearer {token}",
+                      "Accept": "application/vnd.github+json",
+                      "Content-Type": "application/json",
+                  },
+              )
+              with urllib.request.urlopen(req) as resp:
+                  return json.load(resp)
+
+          releases = []
+          page = 1
+          while True:
+              batch = api("GET", f"/releases?per_page=100&page={page}")
+              releases.extend(batch)
+              if len(batch) < 100:
+                  break
+              page += 1
+
+          published = []
+          for rel in releases:
+              if not rel.get("draft"):
+                  continue
+              tag = rel.get("tag_name") or ""
+              if not pattern.match(tag):
+                  continue
+              if input_tag:
+                  due = tag == input_tag
+              else:
+                  body = rel.get("body") or ""
+                  m = re.search(r"<!--\s*publish-after:\s*([^>]+?)\s*-->", body)
+                  if m:
+                      due_at = datetime.fromisoformat(m.group(1).strip().replace("Z", "+00:00"))
+                  else:
+                      created = datetime.fromisoformat(rel["created_at"].replace("Z", "+00:00"))
+                      due_at = created + timedelta(hours=72)
+                  due = now >= due_at
+              if not due:
+                  print("WAIT", tag)
+                  continue
+              api("PATCH", f"/releases/{rel['id']}", {"draft": False})
+              published.append(tag)
+              print("PUBLISHED", tag)
+          print("DONE", published)
+          PYEOF
