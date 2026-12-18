@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>MarcoTV · 品牌视觉手册 v1.1.0</title><link rel="stylesheet" href="document-template.css">
+<style>
+.print-page{break-after:page}.print-page:last-child{break-after:auto}
+.specs{margin:3mm 0 5mm;border-collapse:collapse;width:100%;font-size:9.5pt}
+.specs th,.specs td{border-bottom:1px solid #eaddf0;text-align:left;padding:2mm 2.5mm;vertical-align:top}
+.specs th{background:#f6edf9}
+small{font-size:8.1pt}
+</style></head>
+<body>
+<div class="brandhead"><img src="logo-horizontal-ink.svg" alt="MarcoTV"></div>
+<p class="running-title">VISUAL IDENTITY / v1.1.0</p>
+<header class="cover">
+  <img class="lockup" src="logo-horizontal-ink.svg" alt="MarcoTV">
+  <p class="eyebrow">MARCO BRAND SYSTEM　/　TV LAUNCHER</p>
+  <h1>品牌视觉手册</h1>
+  <p>三层斜叠卡片保留电视桌面的独立识别；同一套 Marco 字形把产品串成一个家族。</p>
+  <p class="badge">v1.1.0　·　2026-12-19</p>
+  <h2>目录</h2>
+  <p><a href="#mark">01　主标识与应用规则</a></p>
+  <p><a href="#layout">02　固定文档模板与文件调用</a></p>
+</header>
+<main>
+<section class="print-page" id="mark">
+  <p class="eyebrow">01 / VISUAL IDENTITY</p><h2>主标识与应用规则</h2>
+  <div class="panel"><p>浅底使用深色字标</p><img src="logo-horizontal-ink.svg" alt="浅底 MarcoTV 组合"></div>
+  <div class="panel dark"><p>深底使用反白字标</p><img src="logo-horizontal-white.svg" alt="深底 MarcoTV 组合"></div>
+  <p>紫色叠卡只属于 MarcoTV；MarcoMovie 的胶片图形不借用，只沿用同系列字形。固定拼写为 <strong>MarcoTV</strong>，无空格；不要以普通系统字重敲，不改变 TV 的形状或间距。SVG 字标已经转为轮廓。</p>
+  <h3>核心配色</h3>
+  <div class="swatches">
+    <div class="swatch" style="--c:#FCF7FE">Ivory<br>#FCF7FE</div>
+    <div class="swatch" style="--c:#E5D2FF">Lilac<br>#E5D2FF</div>
+    <div class="swatch" style="--c:#B694F6">Lavender<br>#B694F6</div>
+    <div class="swatch" style="--c:#8057D5;--fg:white">Violet<br>#8057D5</div>
+    <div class="swatch" style="--c:#17162B;--fg:white">Ink<br>#17162B</div>
+  </div>
+  <p>四周至少留出图标高度的 1/4；屏幕建议横版不小于 128 CSS px，电视界面不小于 192 px。空间更小时改用独立图标及可访问的文字，不挤压或裁切组合。深底文字固定 #F8F5FF。</p>
+</section>
+<section class="print-page" id="layout">
+  <p class="eyebrow">02 / DOCUMENT TEMPLATE</p><h2>固定文档模板与文件调用</h2>
+  <div class="demo"><img src="logo-horizontal-ink.svg" alt="MarcoTV"><small>Android TV / 使用手册</small></div>
+  <table class="specs">
+    <tr><th>位置</th><th>固定项</th></tr>
+    <tr><td>封面</td><td>左上组合高 27 pt，标题与版本在下；只替换内容变量。</td></tr>
+    <tr><td>正文每页</td><td>左上组合高 7.35 mm，右上平台及文档类型；页脚保留页码。</td></tr>
+    <tr><td>页面</td><td>170×227 mm，边距上 16 mm、左右 15 mm、下 17 mm。</td></tr>
+    <tr><td>优先文件</td><td>SVG 用于印刷、PDF 和网页；PNG 用于不便嵌入 SVG 的环境。</td></tr>
+  </table>
+  <h3>直接调用</h3>
+  <ol><li>打开 <a href="https://github.com/Pilipala9919/MarcoTV/tree/main/docs/brand">GitHub 品牌目录</a>，用清单选明暗组合和布局。</li><li>复制 HTML 模板与 CSS，连同同目录的浅色 SVG 一起使用。导出时检查每页和缩略尺寸，保留书签、目录和可访问文本。</li><li>交付稿记录素材版本及 Git 提交；旧 App 图标或发布横幅仅用于历史展示，不拿截图重造字标。</li></ol>
+  <aside class="callout">不替换紫色叠卡；不添加播放三角、胶片或天线；不拉伸，不改变图文比例，不使用旧 TV 字形。</aside>
+</section>
+</main></body></html>

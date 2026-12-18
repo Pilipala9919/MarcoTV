@@ -1,0 +1,34 @@
+:root{--ink:#17162b;--violet:#8057d5;--paper:#fcf7fe;--line:#e9dff4}
+@page{size:170mm 227mm;margin:16mm 15mm 17mm;
+  @top-left{content:element(brandhead);vertical-align:middle}
+  @top-right{content:string(running-title);font:8pt "Noto Sans CJK SC";color:#5c5668}
+  @bottom-left{content:"MarcoTV / DOCUMENTATION";font:7.5pt sans-serif;color:#696273}
+  @bottom-right{content:counter(page) " / " counter(pages);font:8pt sans-serif;color:#696273}}
+@page:first{@top-left{content:none}@top-right{content:none}@bottom-left{content:none}@bottom-right{content:none}}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);font:10.6pt/1.62 "Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif}
+.brandhead{position:running(brandhead);line-height:0}
+.brandhead img{display:block;width:auto;height:7.35mm}
+.running-title{string-set:running-title content();margin:0;height:0;overflow:hidden}
+.cover{background:#f3edf9;border-radius:6mm;min-height:193mm;padding:11mm 10mm;break-after:page}
+.cover .lockup{display:block;height:27pt;width:auto}
+.eyebrow{font:700 8pt sans-serif;letter-spacing:.17em;color:#623ea3;margin:8mm 0 4mm}
+h1{font-size:30pt;line-height:1.15;margin:0 0 5mm}
+h2{font-size:20pt;line-height:1.25;margin:6mm 0 3mm;break-after:avoid}
+h3{font-size:12pt;margin:3mm 0 1mm;break-after:avoid}
+p,ol,ul{margin:0 0 2.5mm;orphans:2;widows:2}
+li{margin-bottom:1mm;break-inside:avoid}
+a{color:#593690;text-decoration:underline}
+.badge{display:inline-block;border:1px solid #dfd3ea;border-radius:8mm;padding:.8mm 3mm;background:white;color:#502d84;font-size:8pt}
+.callout{padding:2.5mm 3mm;background:var(--paper);border-left:.9mm solid var(--violet);margin:3mm 0;break-inside:avoid}
+.swatches{display:flex;gap:2mm;margin:2mm 0 4mm}
+.swatch{min-width:23mm;background:var(--c);border-radius:2mm;padding:3mm 2mm;color:var(--fg,#17162b);font:8pt/1.4 sans-serif}
+.panel{padding:4mm;border:1px solid var(--line);border-radius:3mm;margin:3mm 0;break-inside:avoid}
+.panel img{height:18mm;width:auto;margin:1mm 0}
+.panel.dark{background:#17162b;color:#f8f5ff}
+.demo{border-bottom:1px solid var(--line);padding:2mm 0;display:flex;align-items:center;justify-content:space-between;margin-bottom:4mm}
+.demo img{height:7.35mm;width:auto}
+@media screen{
+  body{max-width:140mm;margin:30px auto;padding:0 14px}
+  .brandhead,.running-title{display:none}
+}

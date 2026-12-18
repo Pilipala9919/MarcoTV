@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "brand_version": "1.1.0",
+  "brand_name": "MarcoTV",
+  "product_type": "Android TV launcher",
+  "canonical_directory": "docs/brand",
+  "guide": "MarcoTV_Brand_Guide.pdf",
+  "assets": {
+    "light_surface": {"vector": "logo-horizontal-ink.svg", "png": "tv-wordmark-ink.png"},
+    "dark_surface": {"vector": "logo-horizontal-white.svg", "png": "tv-wordmark-white.png"},
+    "symbol_standalone": "app-icon-192.png"
+  },
+  "colors": {"ivory":"#FCF7FE","lilac":"#E5D2FF","lavender":"#B694F6","violet":"#8057D5","ink":"#17162B","reverse":"#F8F5FF"},
+  "rules": {
+    "clear_space_as_icon_height_fraction": 0.25,
+    "recommended_default_min_width_css_px": 128,
+    "recommended_tv_min_width_px": 192,
+    "keep_original_aspect_ratio": true,
+    "header_every_page": true
+  },
+  "document": {
+    "template": "document-template.html",
+    "styles": "document-template.css",
+    "page_mm": [170, 227],
+    "margins_mm_top_right_bottom_left": [16, 15, 17, 15],
+    "cover_lockup_height_pt": 27,
+    "running_header_lockup_height_mm": 7.35,
+    "fonts": "Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif"
+  }
+}

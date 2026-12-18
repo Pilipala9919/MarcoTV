@@ -15,7 +15,9 @@
 
 图像中不含时钟、应用图标或桌面组件，运行时按画幅居中覆盖。桌面、时间及动画由应用实时绘制。
 
-## 品牌视觉与图标（0.21.0 / Lite 0.3.0 起）
+## 品牌视觉与图标
+
+新素材与文档须从 [MarcoTV 品牌视觉手册 v1.1.0 与固定模板](docs/brand/README.md) 引用同一轮廓字标。以下为已发布应用资源的历史说明。
 
 应用图标（全密度 PNG 与 Android 8.0+ 自适应图标）、Android TV 横幅（`app_banner.png`）、设置页与桌面顶栏三层斜叠卡片徽标以及网页图标均统一采用 Pilipala 原创 **MarcoTV 紫调三层叠卡（Purple Stacked Cards）** 品牌视觉系统（色彩规范：Ivory `#FCF7FE`、Lilac `#E5D2FF`、Lavender `#B694F6`、Violet `#8057D5`、Ink `#17162B`），按 GPL-3.0-only 随仓库发布。
 
