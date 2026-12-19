@@ -21,7 +21,8 @@ def make(apk, url, prerelease, notes, restricted=False, require_official_signer=
     filename=f'MarcoTV-{version}{"-Restricted" if restricted else ""}.apk'
     expected=f'https://github.com/Pilipala9919/MarcoTV/releases/download/v{version}/{filename}'
     mirror=f'https://marcotv.wlj9919.top/{filename}'
-    if url not in (expected,mirror):raise ValueError('URL must match the official or mirror versioned release filename')
+    ota_mirror=f'https://marcotv.wlj9919.top/tv-ota/{filename}'
+    if url not in (expected,mirror,ota_mirror):raise ValueError('URL must match the official or mirror versioned release filename')
     if ('-' in version)!=prerelease:raise ValueError('Prerelease flag must agree with version name')
     if len(notes)>8000:raise ValueError('Notes too long')
     xml=subprocess.check_output([str(executable(TOOLS,'aapt2')),'dump','xmltree',str(apk),'--file','AndroidManifest.xml'],text=True,encoding='utf-8')
@@ -40,8 +41,8 @@ if __name__=='__main__':
     parser.add_argument('--allow-dev-signer',action='store_true',help='Allow non-official signer certificate for local testing only')
     parser.add_argument('--output',type=Path,required=True)
     args=parser.parse_args();result=make(args.apk,args.url,args.prerelease,args.notes.read_text(encoding='utf-8'),args.restricted,not args.allow_dev_signer)
-    if args.restricted and args.output.name not in ('restricted-stable.json','restricted-preview.json'):
-        parser.error('Restricted feeds must use restricted-stable.json or restricted-preview.json')
+    if args.restricted and args.output.name not in ('restricted-stable.json','restricted-preview.json','restricted-stable-ota.json','restricted-preview-ota.json'):
+        parser.error('Restricted feeds must use restricted-stable[-ota].json or restricted-preview[-ota].json')
     args.output.parent.mkdir(parents=True,exist_ok=True)
     args.output.write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
     print(f'Created {args.output.name}: {result["versionName"]}, code {result["versionCode"]}; release availability still requires verification.')
