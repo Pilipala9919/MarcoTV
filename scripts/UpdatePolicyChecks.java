@@ -18,11 +18,11 @@ public final class UpdatePolicyChecks {
         if(BuildEdition.RESTRICTED){
             UpdatePolicy.validate(21,"0.12.0",23,123,hash,restricted,false,"stable");
             invalid("normal_feed_rejected_by_restricted",21,"0.12.0",23,123,hash,good,false,"stable");
-            check("restricted_feed_isolated",UpdatePolicy.feeds("stable")[0].endsWith("/restricted-stable.json"));
+            check("restricted_feed_isolated",UpdatePolicy.feeds("stable")[0].endsWith("/restricted-stable-ota.json"));
             check("restricted_preview_isolated",UpdatePolicy.feeds("preview")[1].endsWith("/restricted-preview.json"));
-            check("restricted_mirror_download",UpdatePolicy.downloads("0.12.0")[0].endsWith("/MarcoTV-0.12.0-Restricted.apk"));
+            check("restricted_mirror_download",UpdatePolicy.downloads("0.12.0")[0].equals("https://marcotv.wlj9919.top/tv-ota/MarcoTV-0.12.0-Restricted.apk"));
             check("restricted_github_download",UpdatePolicy.downloads("0.12.0")[1].equals(restricted));
-            check("restricted_mirror_url",UpdatePolicy.apkUrl(UpdatePolicy.downloads("0.12.0")[0]));
+            check("restricted_mirror_url",UpdatePolicy.apkUrl(UpdatePolicy.downloads("0.12.0")[0])&&UpdatePolicy.apkUrl(UpdatePolicy.downloads("0.12.0-rc.4")[0]));
             check("restricted_untrusted_host_rejected",!UpdatePolicy.apkUrl(restricted.replace("github.com","evil.test")));
             System.out.println("OK "+passed+" restricted update policy checks");return;
         }
@@ -41,11 +41,13 @@ public final class UpdatePolicyChecks {
         check("redirect_to_localhost_rejected",!UpdatePolicy.transferUrl("https://localhost/asset"));
         check("redirect_to_other_site_rejected",!UpdatePolicy.transferUrl("https://example.org/asset"));
         String mirror="https://marcotv.wlj9919.top/MarcoTV-0.12.0-rc.4.apk";
+        String otaMirror="https://marcotv.wlj9919.top/tv-ota/MarcoTV-0.12.0-rc.4.apk";
         check("mirror_apk_allowed",UpdatePolicy.apkUrl(mirror));
-        check("mirror_transfer_allowed",UpdatePolicy.transferUrl(mirror));
-        check("mirror_feed_first",UpdatePolicy.feeds("preview")[0].equals("https://marcotv.wlj9919.top/updates/preview.json"));
+        check("ota_mirror_apk_allowed",UpdatePolicy.apkUrl(otaMirror));
+        check("mirror_transfer_allowed",UpdatePolicy.transferUrl(otaMirror));
+        check("mirror_feed_first",UpdatePolicy.feeds("preview")[0].equals("https://marcotv.wlj9919.top/updates/preview-ota.json"));
         check("official_feed_fallback",UpdatePolicy.feeds("stable")[1].equals(UpdatePolicy.FEED+"stable.json"));
-        check("mirror_download_first",UpdatePolicy.downloads("0.12.0-rc.4")[0].equals(mirror));
+        check("mirror_download_first",UpdatePolicy.downloads("0.12.0-rc.4")[0].equals(otaMirror));
         check("official_download_fallback",UpdatePolicy.downloads("0.12.0")[1].equals(good));
         for(String url:new String[]{mirror.replace("wlj9919","wlj999"),mirror.replace(".top/",".top.evil/"),mirror.replace("/MarcoTV-","/nested/MarcoTV-"),mirror+"?token=a",mirror.replace("https:","http:"),mirror.replace("/MarcoTV-","/%4darcoTV-"),mirror.replace("/MarcoTV-","/../MarcoTV-")})
             check("unsafe_mirror_url_"+passed,!UpdatePolicy.apkUrl(url));

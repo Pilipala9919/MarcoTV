@@ -12,12 +12,12 @@ final class UpdatePolicy {
     static String[] feeds(String channel){
         if(!"stable".equals(channel)&&!"preview".equals(channel))throw new IllegalArgumentException("channel");
         String name=(BuildEdition.RESTRICTED?"restricted-":"")+channel;
-        return new String[]{MIRROR+"updates/"+name+".json",FEED+name+".json"};
+        return new String[]{MIRROR+"updates/"+name+"-ota.json",FEED+name+".json"};
     }
     static String[] downloads(String version){
         if(version==null||!version.matches("[0-9]+\\.[0-9]+\\.[0-9]+(?:-[a-zA-Z0-9.]+)?")||version.length()>48)throw new IllegalArgumentException("version");
         String file="MarcoTV-"+version+(BuildEdition.RESTRICTED?"-Restricted":"")+".apk";
-        return new String[]{MIRROR+file,"https://github.com/Pilipala9919/MarcoTV/releases/download/v"+version+"/"+file};
+        return new String[]{MIRROR+"tv-ota/"+file,"https://github.com/Pilipala9919/MarcoTV/releases/download/v"+version+"/"+file};
     }
     static boolean apkUrl(String value){
         try{
@@ -27,7 +27,7 @@ final class UpdatePolicy {
                     &&u.getUserInfo()==null&&u.getPort()==-1&&u.getQuery()==null&&u.getFragment()==null
                     &&(("github.com".equals(u.getHost())&&u.getPath().startsWith("/Pilipala9919/MarcoTV/releases/download/")&&u.getPath()
                     .endsWith(".apk"))
-                    ||("marcotv.wlj9919.top".equals(u.getHost())&&u.getPath().matches("/MarcoTV-[0-9]+\\.[0-9]+\\.[0-9]+(?:-[a-zA-Z0-9.]+)?\\.apk")))
+                    ||("marcotv.wlj9919.top".equals(u.getHost())&&u.getPath().matches("/(?:tv-ota/)?MarcoTV-[0-9]+\\.[0-9]+\\.[0-9]+(?:-[a-zA-Z0-9.]+)?(?:-Restricted)?\\.apk")))
                     &&!u.getPath().contains("..")&&u.getRawPath().equals(u.getPath());
         }catch(Exception e){
             return false;
