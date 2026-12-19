@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
 ROOT_FILES=['README.md','LICENSE','NOTICE','assets-notes.md','.gitignore',
-            'CONTRIBUTING.md','SECURITY.md','CHANGELOG.md']
+            'CONTRIBUTING.md','SECURITY.md','CHANGELOG.md','AGENTS.md']
 SCRIPT_FILES=['bootstrap.py','build.py','setup_system.py','start_task_bridge.py','test_offline.py','test_ambient_weather.py','AmbientWeatherChecks.java','test_motion.py','test_core_consistency.py','CoreConsistencyChecks.java','test_motion_lifecycle.py','MotionLifecycleChecks.java',
               'test_restricted.py','test_home_auto.py','HomeAutoChecks.java','HomeSnapshotChecks.java','test_home_guide.py','HomeGuideChecks.java','test_home_brand_strategy.py','HomeBrandStrategyChecks.java',
               'LocalAdbWireChecks.java','test_feedback.py','FeedbackPolicyChecks.java','test_feedback_transport.py','FeedbackTransportChecks.java','FeedbackDeviceChecks.java',

@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Pilipala */
 :root{--ink:#17162b;--violet:#8057d5;--paper:#fcf7fe;--line:#e9dff4}
 @page{size:170mm 227mm;margin:16mm 15mm 17mm;
   @top-left{content:element(brandhead);vertical-align:middle}
