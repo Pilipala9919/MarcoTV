@@ -388,6 +388,7 @@ public final class MainActivity extends Activity {
             home.coverWithPosterImmediately();
         }
         syncLiveWallpaper();
+        RemoteNoticeManager.get(this).onActivityForeground(this);
         armFirstFrameWatchdog();
         if(network!=null)network.resume();
         if(controlCenter!=null)controlCenter.resumeStatus();
@@ -548,6 +549,7 @@ public final class MainActivity extends Activity {
         }
         if (preferences != null) preferences.unregisterOnSharedPreferenceChangeListener(appearanceListener);
         if(weather!=null)weather.destroy();
+        RemoteNoticeManager.get(this).onActivityDestroyed(this);
         super.onDestroy();
     }
 
@@ -578,8 +580,9 @@ public final class MainActivity extends Activity {
                 ambientRequested=false;
             }
         }
-        if(recent)recents.show();
+        if(recent && !RemoteNoticeManager.get(this).isBlockingActive())recents.show();
         syncLiveWallpaper();
+        RemoteNoticeManager.get(this).onActivityNewIntent(this);
     }
 
     void armIdle() {
@@ -828,6 +831,7 @@ public final class MainActivity extends Activity {
     }
 
     private void executeAutoLaunch(AutoLaunchPolicy.Trigger trigger) {
+        if (RemoteNoticeManager.get(this).isBlockingActive()) return;
         AutoLaunchPolicy.Target target = AutoLaunchPolicy.read(preferences);
         boolean wakeOn = preferences != null && preferences.getBoolean("recent_wake", true);
         if (!AutoLaunchPolicy.shouldLaunch(target, trigger, wakeOn, foreground, dialogs.open(),
@@ -974,6 +978,7 @@ public final class MainActivity extends Activity {
         if(folderOverlay!=null)folderOverlay.closeImmediate();
         if(controlCenter!=null)controlCenter.closeImmediate();
         if(home!=null)home.preview(null);
+        if(resolvePending)RemoteNoticeManager.get(this).onMenusClosed(this);
     }
 
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] grants) {
