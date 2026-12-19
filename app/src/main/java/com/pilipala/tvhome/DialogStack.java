@@ -36,7 +36,9 @@ final class DialogStack {
             while(dialogHistory.size()>i)leaving.add(dialogHistory.remove(dialogHistory.size()-1));
             break;
         }
-        if(dialogHistory.isEmpty()&&!dialog.pageKey().equals("main")&&(dialog.reorderable()||dialog.pageKey()
+        if(dialogHistory.isEmpty()&&!dialog.pageKey().equals("main")
+                &&!RemoteNoticeManager.get(host).isBlockingActive()
+                &&(dialog.reorderable()||dialog.pageKey()
                 .equals("网络与 Wi-Fi")||dialog.pageKey().equals("壁纸图库")))dialogHistory.add(host.navigator.settingsDialog());
         dialog.returning(false);
         dialogHistory.add(dialog);
