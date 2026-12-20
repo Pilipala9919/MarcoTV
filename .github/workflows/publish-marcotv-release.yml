@@ -1,0 +1,205 @@
+# Copyright (C) 2026 Pilipala
+# SPDX-License-Identifier: GPL-3.0-only
+name: Publish Marco TV Release (Cloud Official Signing)
+
+on:
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: Create GitHub Release as 72h delayed draft (official-site-first)
+        required: false
+        default: true
+        type: boolean
+      delay_hours:
+        description: Hours until publish-delayed-releases.yml publishes the draft (0 to omit marker)
+        required: false
+        default: "72"
+        type: string
+      manual_only_ota:
+        description: Embed <!-- manual-only-ota --> marker so *-ota.json waits for GitHub publication
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-marcotv-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish-marcotv:
+    name: Build, Officially Sign & Draft Marco TV Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "zulu"
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-28 build-tools;35.0.0'
+
+      - name: Run release guardrails
+        run: |
+          set -euo pipefail
+          python3 scripts/check_release.py
+          python3 scripts/test_release_tools.py
+
+      - name: Stage official release keystore from encrypted secret
+        env:
+          KEYSTORE_B64: ${{ secrets.MARCOTV_RELEASE_KEYSTORE_B64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "ERROR: Repository secret MARCOTV_RELEASE_KEYSTORE_B64 is not configured." >&2
+            echo "Upload your official MarcoTV .p12 keystore (base64) to GitHub Actions Secrets first." >&2
+            exit 1
+          fi
+          KEY_FILE="$RUNNER_TEMP/marcotv-release.p12"
+          python3 - <<'PY'
+          import base64, os
+          from pathlib import Path
+          raw = base64.b64decode("".join(os.environ["KEYSTORE_B64"].split()), validate=True)
+          out = Path(os.environ["RUNNER_TEMP"]) / "marcotv-release.p12"
+          out.write_bytes(raw)
+          os.chmod(out, 0o600)
+          print(f"Staged official MarcoTV keystore ({len(raw)} bytes) outside workspace.")
+          PY
+          test -s "$KEY_FILE"
+
+      - name: Build Standard + Restricted APKs, package & create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRAFT: ${{ inputs.draft }}
+          DELAY_HOURS: ${{ inputs.delay_hours }}
+          MANUAL_ONLY_OTA: ${{ inputs.manual_only_ota }}
+          MARCOTV_RELEASE: "1"
+          MARCOTV_BUILD_TOOLS: "35.0.0"
+          MARCOTV_KEY_ALIAS: ${{ secrets.MARCOTV_RELEASE_KEY_ALIAS || 'tvhome' }}
+          MARCOTV_STORE_PASSWORD: ${{ secrets.MARCOTV_RELEASE_STORE_PASSWORD || 'android' }}
+        run: |
+          set -euo pipefail
+          export MARCOTV_KEYSTORE="$RUNNER_TEMP/marcotv-release.p12"
+
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          import xml.etree.ElementTree as ET
+          from datetime import datetime, timedelta, timezone
+          from pathlib import Path
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          is_draft = os.environ["DRAFT"].lower() == "true"
+          delay_hours = int(os.environ["DELAY_HOURS"])
+          manual_only_input = os.environ["MANUAL_ONLY_OTA"].lower() == "true"
+
+          sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          assert re.fullmatch(r"[0-9a-f]{40}", sha), f"Invalid HEAD SHA: {sha}"
+
+          ns = "{http://schemas.android.com/apk/res/android}"
+          version = ET.parse("app/src/main/AndroidManifest.xml").getroot().get(f"{ns}versionName")
+          assert version and re.fullmatch(r"\d+\.\d+\.\d+", version), f"Invalid versionName: {version}"
+
+          tag = f"v{version}"
+          title = f"Marco TV {version} · Pilipala"
+
+          probe = subprocess.run(
+              ["gh", "release", "view", tag, "-R", repo, "--json", "tagName"],
+              capture_output=True, text=True,
+          )
+          if probe.returncode == 0:
+              raise RuntimeError(f"Release {tag} already exists on {repo}; refusing to overwrite.")
+          if "not found" not in (probe.stdout + probe.stderr).lower() and "404" not in (probe.stdout + probe.stderr):
+              raise RuntimeError(f"Failed to query {tag}: {probe.stdout} {probe.stderr}")
+
+          print(f"=== Building officially signed {title} (Standard + Restricted) ===", flush=True)
+          subprocess.run(["python3", "-X", "utf8", "scripts/build.py", "--release"], check=True)
+          subprocess.run(["python3", "-X", "utf8", "scripts/build.py", "--restricted", "--release"], check=True)
+          subprocess.run(["python3", "-X", "utf8", "scripts/package.py"], check=True)
+
+          dist = Path("dist")
+          assets = [
+              dist / f"MarcoTV-{version}.apk",
+              dist / f"MarcoTV-{version}.apk.sha256",
+              dist / f"MarcoTV-{version}-Restricted.apk",
+              dist / f"MarcoTV-{version}-Restricted.apk.sha256",
+              dist / f"MarcoTV-{version}-source-and-apk.zip",
+          ]
+          for p in assets:
+              assert p.is_file(), f"Missing expected artifact: {p}"
+
+          readme_lines = Path("README.md").read_text(encoding="utf-8").splitlines()
+          bullets = []
+          in_section = False
+          header_re = re.compile(rf"^##\s+{re.escape(version)}\s+更新要点")
+          for line in readme_lines:
+              if header_re.match(line):
+                  in_section = True
+                  continue
+              if in_section:
+                  if line.startswith("## "):
+                      break
+                  bullets.append(line)
+          summary_body = "\n".join(bullets).strip() or "- 切换全新双通道 OTA 升级架构并优化版本更新与运行稳定性。"
+
+          due_utc = (datetime.now(timezone.utc) + timedelta(hours=delay_hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+          use_manual = manual_only_input or (version == "0.26.1")
+          markers = []
+          if is_draft and delay_hours > 0:
+              markers.append(f"<!-- publish-after: {due_utc} -->")
+          if use_manual:
+              markers.append("<!-- manual-only-ota -->")
+          marker_block = ("\n".join(markers) + "\n\n") if markers else ""
+
+          notes_text = (
+              "> 官网首发下载（夸克 / 百度网盘）：https://marco.pilipala9919.com/tv/ —— GitHub 延迟 72 小时同步公开，国内下载认准官网，完全免费。\n\n"
+              f"{marker_block}Marco TV {version} · 更新说明\n\n"
+              f"{summary_body}\n\n"
+              "标准版与受限系统兼容版均适用于 Android 6.0 及以上，请选择与当前安装一致的版本。本软件免费开源，如果你付费购买了本软件，请尽快向购买平台申请退款。\n"
+          )
+
+          forbidden_notes_terms = ("远程公告", "远程弹窗", "强锁", "强升", "门禁", "不可关闭", "RemoteNotice", "notice.json")
+          for bad in forbidden_notes_terms:
+              assert bad not in notes_text, f"Forbidden term {bad!r} found in MarcoTV release notes"
+
+          notes_out = Path(os.environ["RUNNER_TEMP"]) / f"marcotv-{tag}-release-notes.md"
+          notes_out.write_text(notes_text, encoding="utf-8")
+
+          cmd = [
+              "gh", "release", "create", tag,
+              "-R", repo,
+              "--target", sha,
+              "--title", title,
+              "--notes-file", str(notes_out),
+          ]
+          if is_draft:
+              cmd.append("--draft")
+          cmd.extend(str(a) for a in assets)
+          print(f"=== Uploading GitHub Release {tag} ({len(assets)} assets, draft={is_draft}) ===", flush=True)
+          subprocess.run(cmd, check=True)
+
+          info = json.loads(subprocess.check_output(
+              ["gh", "release", "view", tag, "-R", repo, "--json", "tagName,isDraft,assets"],
+              text=True,
+          ))
+          assert len(info["assets"]) == len(assets), f"Asset count mismatch: {len(info['assets'])} != {len(assets)}"
+          print(f"VERIFIED RELEASE {tag}: draft={info['isDraft']} assets={len(info['assets'])}", flush=True)
+          PY
+
+      - name: Clean up temporary release keystore
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/marcotv-release.p12"
+          rm -f "$RUNNER_TEMP"/marcotv-*-release-notes.md
