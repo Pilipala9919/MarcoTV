@@ -26,33 +26,102 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 Set-Location $RepoRoot
 
+function Invoke-NativeCapture {
+  param(
+    [Parameter(Mandatory = $true)][string]$Exe,
+    [Parameter(Mandatory = $true)][string[]]$CmdArgs
+  )
+  # Windows PowerShell 5.1 turns redirected native stderr into a terminating
+  # NativeCommandError when $ErrorActionPreference is "Stop". Temporarily switch
+  # to "Continue" and rely strictly on $LASTEXITCODE.
+  $prevEap = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    $global:LASTEXITCODE = 0
+    $raw = & $Exe @CmdArgs 2>&1
+    $code = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $prevEap
+  }
+  $lines = @()
+  foreach ($item in @($raw)) {
+    if ($null -ne $item) { $lines += $item.ToString() }
+  }
+  return [pscustomobject]@{
+    ExitCode = $code
+    Output   = ($lines -join "`n").Trim()
+  }
+}
+
 function Invoke-Checked {
   param(
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string[]]$CmdArgs
   )
   Write-Host ">> $Exe $($CmdArgs -join ' ')" -ForegroundColor Cyan
-  & $Exe @CmdArgs
-  if ($LASTEXITCODE -ne 0) {
-    throw "Command failed with exit code ${LASTEXITCODE}: $Exe $($CmdArgs -join ' ')"
+  $prevEap = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    $global:LASTEXITCODE = 0
+    & $Exe @CmdArgs
+    $code = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $prevEap
   }
+  if ($code -ne 0) {
+    throw "Command failed with exit code ${code}: $Exe $($CmdArgs -join ' ')"
+  }
+}
+
+function Test-GhReleaseExists {
+  param(
+    [Parameter(Mandatory = $true)][string]$Tag,
+    [Parameter(Mandatory = $true)][string]$Repo
+  )
+  $res = Invoke-NativeCapture -Exe "gh" -CmdArgs @("release", "view", $Tag, "-R", $Repo, "--json", "tagName")
+  if ($res.ExitCode -eq 0) {
+    return $true
+  }
+  if ($res.Output -match "not found|404") {
+    return $false
+  }
+  throw "Failed to check existing GitHub release $Tag on ${Repo}: $($res.Output)"
+}
+
+function Resolve-PythonCommand {
+  if (Get-Command "python" -ErrorAction SilentlyContinue) {
+    $probe = Invoke-NativeCapture -Exe "python" -CmdArgs @("--version")
+    if ($probe.ExitCode -eq 0) {
+      return @{ Exe = "python"; PrefixArgs = @("-X", "utf8") }
+    }
+  }
+  if (Get-Command "py" -ErrorAction SilentlyContinue) {
+    $probe = Invoke-NativeCapture -Exe "py" -CmdArgs @("-3", "--version")
+    if ($probe.ExitCode -eq 0) {
+      return @{ Exe = "py"; PrefixArgs = @("-3", "-X", "utf8") }
+    }
+  }
+  throw "Python 3 not found on PATH (tried 'python' and 'py -3')."
 }
 
 function Write-Utf8NoBom {
   param([string]$Path, [string]$Content)
+  $normalized = $Content -replace "`r`n", "`n"
   $utf8 = New-Object System.Text.UTF8Encoding($false)
-  [System.IO.File]::WriteAllText($Path, $Content, $utf8)
+  [System.IO.File]::WriteAllText($Path, $normalized, $utf8)
 }
 
+$Py = Resolve-PythonCommand
 Invoke-Checked -Exe "gh" -CmdArgs @("auth", "status")
 if (-not $SkipPull) {
   Invoke-Checked -Exe "git" -CmdArgs @("pull", "--ff-only", "origin", "main")
 }
 
 $env:MARCOTV_RELEASE = "1"
-$Sha = (& git rev-parse HEAD).Trim()
-if ($LASTEXITCODE -ne 0 -or $Sha.Length -ne 40) {
-  throw "Failed to resolve 40-char git HEAD commit."
+$shaRes = Invoke-NativeCapture -Exe "git" -CmdArgs @("rev-parse", "HEAD")
+$Sha = $shaRes.Output
+if ($shaRes.ExitCode -ne 0 -or $Sha.Length -ne 40) {
+  throw "Failed to resolve 40-char git HEAD commit: $Sha"
 }
 
 [xml]$manifest = Get-Content -Raw -Encoding UTF8 (Join-Path $RepoRoot "app/src/main/AndroidManifest.xml")
@@ -63,15 +132,14 @@ if (-not $version) { throw "Failed to read versionName from AndroidManifest.xml"
 $tag = "v$version"
 $title = "Marco TV $version · Pilipala"
 
-& gh release view $tag -R Pilipala9919/MarcoTV *> $null
-if ($LASTEXITCODE -eq 0) {
+if (Test-GhReleaseExists -Tag $tag -Repo "Pilipala9919/MarcoTV") {
   throw "Release $tag already exists on Pilipala9919/MarcoTV; refusing to overwrite."
 }
 
 Write-Host "`n=== Building officially signed Marco TV $version (Standard + Restricted) ===" -ForegroundColor Green
-Invoke-Checked -Exe "python" -CmdArgs @("-X", "utf8", "scripts/build.py", "--release")
-Invoke-Checked -Exe "python" -CmdArgs @("-X", "utf8", "scripts/build.py", "--restricted", "--release")
-Invoke-Checked -Exe "python" -CmdArgs @("-X", "utf8", "scripts/package.py")
+Invoke-Checked -Exe $Py.Exe -CmdArgs ($Py.PrefixArgs + @("scripts/build.py", "--release"))
+Invoke-Checked -Exe $Py.Exe -CmdArgs ($Py.PrefixArgs + @("scripts/build.py", "--restricted", "--release"))
+Invoke-Checked -Exe $Py.Exe -CmdArgs ($Py.PrefixArgs + @("scripts/package.py"))
 
 $DistDir = Join-Path $RepoRoot "dist"
 $stdApk = Join-Path $DistDir "MarcoTV-$version.apk"
@@ -87,7 +155,7 @@ foreach ($f in @($stdApk, $stdSha, $resApk, $resSha, $srcZip)) {
 $readmeLines = Get-Content -Encoding UTF8 (Join-Path $RepoRoot "README.md")
 $sectionBullets = @()
 $inSection = $false
-foreach ($line in $readmeLines) {
+foreach ($line in @($readmeLines)) {
   if ($line -match "^##\s+$([regex]::Escape($version))\s+更新要点") {
     $inSection = $true
     continue
@@ -110,7 +178,7 @@ if ($useManualMarker) { $markers += "<!-- manual-only-ota -->" }
 $markerBlock = if ($markers.Count -gt 0) { ($markers -join "`n") + "`n`n" } else { "" }
 
 $notesText = @"
-> 官网首发下载（夸克 / 百度网盘）：https://marcotv.wlj9919.top/ —— GitHub 延迟 72 小时同步公开，国内下载认准官网，完全免费。
+> 官网首发下载（夸克 / 百度网盘）：https://marco.pilipala9919.com/tv/ —— GitHub 延迟 72 小时同步公开，国内下载认准官网，完全免费。
 
 ${markerBlock}Marco TV $version · 更新说明
 
