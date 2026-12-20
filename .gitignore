@@ -142,3 +142,4 @@ CLAUDE.md
 !scripts/test_shelf_groups.py
 !scripts/RemoteNoticePolicyChecks.java
 !scripts/test_remote_notice.py
+!scripts/release_local.ps1
