@@ -1,4 +1,4 @@
-# Copyright (C) 2026 Pilipala
+﻿# Copyright (C) 2026 Pilipala
 # SPDX-License-Identifier: GPL-3.0-only
 <#
 .SYNOPSIS
@@ -29,12 +29,12 @@ Set-Location $RepoRoot
 function Invoke-Checked {
   param(
     [Parameter(Mandatory = $true)][string]$Exe,
-    [Parameter(Mandatory = $true)][string[]]$Args
+    [Parameter(Mandatory = $true)][string[]]$CmdArgs
   )
-  Write-Host ">> $Exe $($Args -join ' ')" -ForegroundColor Cyan
-  & $Exe @Args
+  Write-Host ">> $Exe $($CmdArgs -join ' ')" -ForegroundColor Cyan
+  & $Exe @CmdArgs
   if ($LASTEXITCODE -ne 0) {
-    throw "Command failed with exit code ${LASTEXITCODE}: $Exe $($Args -join ' ')"
+    throw "Command failed with exit code ${LASTEXITCODE}: $Exe $($CmdArgs -join ' ')"
   }
 }
 
@@ -44,9 +44,9 @@ function Write-Utf8NoBom {
   [System.IO.File]::WriteAllText($Path, $Content, $utf8)
 }
 
-Invoke-Checked -Exe "gh" -Args @("auth", "status")
+Invoke-Checked -Exe "gh" -CmdArgs @("auth", "status")
 if (-not $SkipPull) {
-  Invoke-Checked -Exe "git" -Args @("pull", "--ff-only", "origin", "main")
+  Invoke-Checked -Exe "git" -CmdArgs @("pull", "--ff-only", "origin", "main")
 }
 
 $env:MARCOTV_RELEASE = "1"
@@ -69,9 +69,9 @@ if ($LASTEXITCODE -eq 0) {
 }
 
 Write-Host "`n=== Building officially signed Marco TV $version (Standard + Restricted) ===" -ForegroundColor Green
-Invoke-Checked -Exe "python" -Args @("-X", "utf8", "scripts/build.py", "--release")
-Invoke-Checked -Exe "python" -Args @("-X", "utf8", "scripts/build.py", "--restricted", "--release")
-Invoke-Checked -Exe "python" -Args @("-X", "utf8", "scripts/package.py")
+Invoke-Checked -Exe "python" -CmdArgs @("-X", "utf8", "scripts/build.py", "--release")
+Invoke-Checked -Exe "python" -CmdArgs @("-X", "utf8", "scripts/build.py", "--restricted", "--release")
+Invoke-Checked -Exe "python" -CmdArgs @("-X", "utf8", "scripts/package.py")
 
 $DistDir = Join-Path $RepoRoot "dist"
 $stdApk = Join-Path $DistDir "MarcoTV-$version.apk"
@@ -123,7 +123,7 @@ $notesOut = Join-Path $DistDir "marcotv-$tag-release-notes.md"
 Write-Utf8NoBom -Path $notesOut -Content $notesText
 
 Write-Host "`n=== Uploading 72h Draft Release $tag to Pilipala9919/MarcoTV ===" -ForegroundColor Green
-Invoke-Checked -Exe "gh" -Args @(
+Invoke-Checked -Exe "gh" -CmdArgs @(
   "release", "create", $tag,
   "-R", "Pilipala9919/MarcoTV",
   "--draft",
@@ -135,7 +135,7 @@ Invoke-Checked -Exe "gh" -Args @(
 
 if (-not $SkipSync) {
   Write-Host "`n=== Triggering mtv sync-release.yml ===" -ForegroundColor Green
-  Invoke-Checked -Exe "gh" -Args @("workflow", "run", "sync-release.yml", "-R", "Pilipala9919/mtv", "--ref", "main")
+  Invoke-Checked -Exe "gh" -CmdArgs @("workflow", "run", "sync-release.yml", "-R", "Pilipala9919/mtv", "--ref", "main")
 }
 
 Write-Host "`nDONE! Created 72h Draft Release $tag on Pilipala9919/MarcoTV" -ForegroundColor Green
