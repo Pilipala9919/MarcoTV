@@ -112,7 +112,10 @@ final class WeatherRepository {
             new CityPreset("kunming", "昆明", "云南省", "kunming km", 24.8801, 102.8329),
             new CityPreset("lhasa", "拉萨", "西藏", "lasa lhasa", 29.6500, 91.1000),
             new CityPreset("lanzhou", "兰州", "甘肃省", "lanzhou lz", 36.0611, 103.8343),
-            new CityPreset("xining", "西宁", "青海省", "xining xn", 36.6171, 101.7782),
+            new CityPreset("xining", "西宁", "青海省", "xining xn qinghai qh", 36.6171, 101.7782),
+            new CityPreset("haidong", "海东", "青海省", "haidong hd", 36.5029, 102.1033),
+            new CityPreset("golmud", "格尔木", "青海省", "geermu golmud gem", 36.4024, 94.9033),
+            new CityPreset("delingha", "德令哈", "青海省", "delingha dlh", 37.3695, 97.3608),
             new CityPreset("yinchuan", "银川", "宁夏", "yinchuan yc", 38.4872, 106.2309),
             new CityPreset("urumqi", "乌鲁木齐", "新疆", "wulumuqi urumqi wlmq", 43.8256, 87.6168),
             // Major prefecture-level cities
