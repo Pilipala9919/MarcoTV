@@ -1466,27 +1466,70 @@ public final class TaskBridgeServer {
         else throw new IOException("unsupported operation");
         return answer.put("ok",true);
     }
-    static Object invokeProviderCall(Object provider,Class<?> providerApi,String authority,String callMethod,Object extras,int callerUid)throws Exception{
-        for(Method method:providerApi.getMethods())if(method.getName().equals("call")){
-            Class<?>[] types=method.getParameterTypes();
-            Object reply=null;
-            if(types.length==4&&types[0]==String.class){
-                reply=method.invoke(provider,"com.android.shell",callMethod,null,extras);
-            }else if(types.length==5&&types[0]==String.class){
-                reply=method.invoke(provider,"com.android.shell",authority,callMethod,null,extras);
-            }else if(types.length==6&&types[0]==String.class&&types[1]==String.class){
-                // Android 11 (API 30): (callingPkg, attributionTag, authority, method, arg, extras)
-                reply=method.invoke(provider,"com.android.shell",null,authority,callMethod,null,extras);
-            }else if(types.length==5&&types[0].getName().endsWith("AttributionSource")){
-                // Android 12+ (API 31+): (AttributionSource, authority, method, arg, extras)
-                Class<?> builderCls=Class.forName(types[0].getName()+"$Builder");
-                Object builder=builderCls.getConstructor(int.class).newInstance(callerUid);
-                builderCls.getMethod("setPackageName",String.class).invoke(builder,"com.android.shell");
-                Object source=builderCls.getMethod("build").invoke(builder);
-                reply=method.invoke(provider,source,authority,callMethod,null,extras);
-            }
-            if(reply!=null)return reply;
+    private static int providerCallPriority(Class<?>[] types){
+        if(types.length==5&&types[0].getName().endsWith("AttributionSource")
+                &&types[1]==String.class&&types[2]==String.class&&types[3]==String.class){
+            return 0; // Android 12+ (API 31+): (AttributionSource, authority, method, arg, extras)
         }
+        if(types.length==6&&types[0]==String.class&&types[1]==String.class
+                &&types[2]==String.class&&types[3]==String.class&&types[4]==String.class){
+            return 1; // Android 11 (API 30): (callingPkg, attributionTag, authority, method, arg, extras)
+        }
+        if(types.length==5&&types[0]==String.class&&types[1]==String.class
+                &&types[2]==String.class&&types[3]==String.class){
+            return 2; // Android 10 (API 29) & ContentProviderProxy 5-arg: (callingPkg, authority, method, arg, extras)
+        }
+        if(types.length==4&&types[0]==String.class&&types[1]==String.class&&types[2]==String.class){
+            return 3; // Android 6-9 (API 23-28) legacy fallback without explicit authority
+        }
+        return -1;
+    }
+    static Object invokeProviderCall(Object provider,Class<?> providerApi,String authority,String callMethod,Object extras,int callerUid)throws Exception{
+        List<Method> candidates=new ArrayList<>();
+        Set<List<Class<?>>> seen=new HashSet<>();
+        Class<?>[] sources=provider==null?new Class<?>[]{providerApi}:new Class<?>[]{providerApi,provider.getClass()};
+        for(Class<?> source:sources){
+            if(source==null)continue;
+            for(Method method:source.getMethods()){
+                if(!method.getName().equals("call"))continue;
+                Class<?>[] types=method.getParameterTypes();
+                if(providerCallPriority(types)<0)continue;
+                if(seen.add(Arrays.asList(types))){
+                    candidates.add(method);
+                }
+            }
+        }
+        Collections.sort(candidates,(a,b)->Integer.compare(
+                providerCallPriority(a.getParameterTypes()),
+                providerCallPriority(b.getParameterTypes())));
+        Exception lastError=null;
+        for(Method method:candidates){
+            Class<?>[] types=method.getParameterTypes();
+            int priority=providerCallPriority(types);
+            try{
+                if(!method.isAccessible()){
+                    try{ method.setAccessible(true); }catch(Throwable ignored){}
+                }
+                Object reply;
+                if(priority==0){
+                    Class<?> builderCls=Class.forName(types[0].getName()+"$Builder");
+                    Object builder=builderCls.getConstructor(int.class).newInstance(callerUid);
+                    builderCls.getMethod("setPackageName",String.class).invoke(builder,"com.android.shell");
+                    Object source=builderCls.getMethod("build").invoke(builder);
+                    reply=method.invoke(provider,source,authority,callMethod,null,extras);
+                }else if(priority==1){
+                    reply=method.invoke(provider,"com.android.shell",null,authority,callMethod,null,extras);
+                }else if(priority==2){
+                    reply=method.invoke(provider,"com.android.shell",authority,callMethod,null,extras);
+                }else{
+                    reply=method.invoke(provider,"com.android.shell",callMethod,null,extras);
+                }
+                if(reply!=null)return reply;
+            }catch(Exception e){
+                lastError=e;
+            }
+        }
+        if(lastError!=null)throw lastError;
         return null;
     }
     private void publish(){

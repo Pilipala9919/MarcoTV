@@ -64,6 +64,34 @@ public final class TaskBridgeCompatChecks {
         Object call(int unknownSignature);
     }
 
+    /** Simulates TCL Android 11 ContentProviderProxy: interface only declares 4-arg (rejecting "unknown"),
+     *  while concrete proxy declares 5-arg with explicit authority check. */
+    static final class TclConcreteProxy implements ProviderApi28 {
+        int fourArgCalls;
+        int fiveArgCalls;
+        private final String expectedAuthority;
+        TclConcreteProxy(String expectedAuthority) {
+            this.expectedAuthority = expectedAuthority;
+        }
+        @Override public Object call(String callingPkg, String method, String arg, Object extras) {
+            fourArgCalls++;
+            return call(callingPkg, "unknown", method, arg, extras);
+        }
+        public Object call(String callingPkg, String authority, String method, String arg, Object extras) {
+            fiveArgCalls++;
+            if (!expectedAuthority.equals(authority)) {
+                throw new SecurityException("The authority " + authority + " does not match the one of the contentProvider: " + expectedAuthority);
+            }
+            return "ok-tcl-concrete-5arg";
+        }
+    }
+
+    /** Simulates an interface exposing both legacy 4-arg (throws SecurityException) and API 30 6-arg call. */
+    public interface ProviderDualApi30 {
+        Object call(String callingPkg, String method, String arg, Object extras);
+        Object call(String callingPkg, String attributionTag, String authority, String method, String arg, Object extras);
+    }
+
     public static final class FakeParceledListSlice {
         private final List<String> items;
 
@@ -309,6 +337,49 @@ public final class TaskBridgeCompatChecks {
         check("binder_call_unknown_signature_returns_null_safely",
                 TaskBridgeServer.invokeProviderCall(
                         pUnknown, ProviderUnsupported.class, auth, "connect", markerExtras, 2000) == null);
+
+        // Issue #1: TCL Android 11 concrete proxy 5-arg call must be discovered & preferred over failing 4-arg!
+        TclConcreteProxy tclProxy = new TclConcreteProxy(auth);
+        Object tclReply = TaskBridgeServer.invokeProviderCall(
+                tclProxy, ProviderApi28.class, auth, "connect", markerExtras, 2000);
+        check("binder_call_tcl_android11_concrete_5arg_bypasses_unknown_authority",
+                "ok-tcl-concrete-5arg".equals(tclReply)
+                && tclProxy.fiveArgCalls == 1
+                && tclProxy.fourArgCalls == 0);
+
+        int[] dualCalls = {0, 0};
+        ProviderDualApi30 dual30 = new ProviderDualApi30() {
+            @Override public Object call(String pkg, String method, String arg, Object extras) {
+                dualCalls[0]++;
+                throw new SecurityException("The authority unknown does not match");
+            }
+            @Override public Object call(String pkg, String tag, String authority, String method, String arg, Object extras) {
+                dualCalls[1]++;
+                return auth.equals(authority) ? "ok-dual-30" : null;
+            }
+        };
+        check("binder_call_prefers_6arg_over_4arg_on_dual_interface",
+                "ok-dual-30".equals(TaskBridgeServer.invokeProviderCall(
+                        dual30, ProviderDualApi30.class, auth, "connect", markerExtras, 2000))
+                && dualCalls[0] == 0
+                && dualCalls[1] == 1);
+
+        int[] fallbackCalls = {0, 0};
+        ProviderDualApi30 fallbackProxy = new ProviderDualApi30() {
+            @Override public Object call(String pkg, String method, String arg, Object extras) {
+                fallbackCalls[0]++;
+                return "ok-fallback-4arg";
+            }
+            @Override public Object call(String pkg, String tag, String authority, String method, String arg, Object extras) {
+                fallbackCalls[1]++;
+                throw new UnsupportedOperationException("6-arg rejected");
+            }
+        };
+        check("binder_call_falls_back_to_next_overload_on_exception",
+                "ok-fallback-4arg".equals(TaskBridgeServer.invokeProviderCall(
+                        fallbackProxy, ProviderDualApi30.class, auth, "connect", markerExtras, 2000))
+                && fallbackCalls[1] == 1
+                && fallbackCalls[0] == 1);
 
         check("unwrap_null_task_slice",
                 TaskBridgeServer.unwrapTaskList(null).isEmpty());
