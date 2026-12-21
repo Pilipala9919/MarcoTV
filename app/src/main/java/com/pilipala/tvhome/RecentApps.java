@@ -47,6 +47,7 @@ final class RecentApps {
     private int removingTask=-1;
     private UiMotion entranceAnimation,backdropAnimation;
     private boolean closing;
+    private boolean confirmDown;
     private float drawAlpha=1;
     private float reveal=1,backdrop=1;
     private boolean entrancePending;
@@ -86,6 +87,7 @@ final class RecentApps {
             backdropAnimation.snap(0);
         }
         closing=false;
+        confirmDown=false;
         visible=true;
         host.home.syncWallpaperLayer();
         host.home.setIdle(false);
@@ -101,6 +103,7 @@ final class RecentApps {
         if(!visible||closing)return;
         cancelLoads();
         closing=true;
+        confirmDown=false;
         motions();
         animation.cancel();
         if(removalAnimation!=null)removalAnimation.cancel();
@@ -113,6 +116,7 @@ final class RecentApps {
     }
     void close(){
         closing=false;
+        confirmDown=false;
         visible=false;
         cancelLoads();
         switching=false;
@@ -130,6 +134,7 @@ final class RecentApps {
         loading=false;
     }
     void stop(){
+        confirmDown=false;
         if(closing){visible=false;closing=false;cancelLoads();if(host.home!=null)host.home.syncWallpaperLayer();}
         if(animation!=null)animation.snap(selected);
         if(removalAnimation!=null)removalAnimation.cancel();
@@ -266,6 +271,10 @@ final class RecentApps {
         if(removing||switching)return;
         Entry e=entries.get(selected);
         final int token=generation;
+        if(host.appLock!=null&&host.appLock.requiresPinForLaunch(e.id,false)){
+            host.appLock.guardLaunch(e.id,e.name,false,()->host.launchAfterWallpaperRelease(done -> switchTask(e, token, done)));
+            return;
+        }
         host.launchAfterWallpaperRelease(done -> switchTask(e, token, done));
     }
 
@@ -363,11 +372,18 @@ final class RecentApps {
             if(code==KeyEvent.KEYCODE_DPAD_LEFT)move(-1);
             else if(code==KeyEvent.KEYCODE_DPAD_RIGHT)move(1);
             else if(event.getRepeatCount()==0){
-                if(code==KeyEvent.KEYCODE_BACK)dismiss();
+                if(HomeView.isConfirmKey(code)){
+                    confirmDown=true;
+                    event.startTracking();
+                }else if(code==KeyEvent.KEYCODE_BACK)dismiss();
                 else if(code==KeyEvent.KEYCODE_MENU)settings();
                 else if(code==KeyEvent.KEYCODE_DPAD_UP)remove();
             }
-        }else if(HomeView.isConfirmKey(code))open();
+        }else if(event.getAction()==KeyEvent.ACTION_UP&&HomeView.isConfirmKey(code)){
+            boolean tracked=confirmDown;
+            confirmDown=false;
+            if(tracked&&!event.isCanceled())open();
+        }
         return true;
     }
     void touch(int action,float x,float y){

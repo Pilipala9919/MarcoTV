@@ -20,7 +20,7 @@ public final class WallpaperCatalogChecks {
         check(name, rejected);
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         String sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
         String mirrorFull = "https://marcotv.wlj9919.top/wallpapers/full/01-bahamas-shoals.jpg";
         String mirrorThumb = "https://marcotv.wlj9919.top/wallpapers/thumbs/01-bahamas-shoals.jpg";
@@ -254,6 +254,60 @@ public final class WallpaperCatalogChecks {
                 wideCrop[0] == 2560 && wideCrop[1] == 1080
                 && tallCrop[0] == 1920 && tallCrop[1] == 3413
                 && exactCrop[0] == 1920 && exactCrop[1] == 1080);
+
+        // Issue #17: Local wallpaper directory policy checks (extensions, size bounds, containment, scanning).
+        check("local_wallpaper_filename_filter",
+                LocalWallpaperPolicy.isImageFileName("mountain.JPG")
+                && LocalWallpaperPolicy.isImageFileName("sunset.webp")
+                && LocalWallpaperPolicy.isVideoFileName("ocean.mp4")
+                && LocalWallpaperPolicy.isVideoFileName("loop.WEBM")
+                && !LocalWallpaperPolicy.isSupportedMediaFileName(".hidden.jpg")
+                && !LocalWallpaperPolicy.isSupportedMediaFileName("../escape.jpg")
+                && !LocalWallpaperPolicy.isSupportedMediaFileName("notes.txt")
+                && !LocalWallpaperPolicy.isSupportedMediaFileName("movie.mkv"));
+        check("local_wallpaper_size_bounds",
+                LocalWallpaperPolicy.validMediaSize(1024, false)
+                && !LocalWallpaperPolicy.validMediaSize(0, false)
+                && !LocalWallpaperPolicy.validMediaSize(WallpaperCatalogPolicy.MAX_WALLPAPER_BYTES + 1, false)
+                && LocalWallpaperPolicy.validMediaSize(WallpaperCatalogPolicy.MAX_VIDEO_BYTES, true)
+                && !LocalWallpaperPolicy.validMediaSize(WallpaperCatalogPolicy.MAX_VIDEO_BYTES + 1, true));
+        java.io.File tempRoot = java.nio.file.Files.createTempDirectory("marco-local-wall-").toFile();
+        java.io.File subDir = new java.io.File(tempRoot, "Scenic");
+        java.io.File outsideDir = java.nio.file.Files.createTempDirectory("marco-outside-").toFile();
+        subDir.mkdirs();
+        try {
+            java.io.File imgA = new java.io.File(subDir, "alpha.jpg");
+            java.io.File vidB = new java.io.File(subDir, "wave.mp4");
+            java.io.File hidden = new java.io.File(subDir, ".dot.jpg");
+            java.io.File txt = new java.io.File(subDir, "readme.txt");
+            java.io.File emptyImg = new java.io.File(subDir, "empty.png");
+            java.nio.file.Files.write(imgA.toPath(), new byte[]{1, 2, 3, 4});
+            java.nio.file.Files.write(vidB.toPath(), new byte[]{5, 6, 7, 8});
+            java.nio.file.Files.write(hidden.toPath(), new byte[]{9, 10});
+            java.nio.file.Files.write(txt.toPath(), new byte[]{11, 12});
+            java.nio.file.Files.write(emptyImg.toPath(), new byte[0]);
+            imgA.setLastModified(10000L);
+            vidB.setLastModified(20000L);
+            java.util.List<java.io.File> roots = java.util.Collections.singletonList(tempRoot);
+            java.util.List<LocalWallpaperPolicy.ScannedFile> scanned = LocalWallpaperPolicy.scanDirectory(subDir, roots);
+            check("local_wallpaper_scan_filters_sorts_and_assigns_stable_ids",
+                    scanned.size() == 2
+                    && scanned.get(0).video && "wave".equals(scanned.get(0).title)
+                    && !scanned.get(1).video && "alpha".equals(scanned.get(1).title)
+                    && scanned.get(0).unifiedId.startsWith(LocalWallpaperPolicy.UNIFIED_ID_PREFIX)
+                    && !scanned.get(0).unifiedId.equals(scanned.get(1).unifiedId));
+            check("local_wallpaper_rejects_outside_allowed_roots",
+                    !LocalWallpaperPolicy.isDirectoryAllowed(outsideDir, roots)
+                    && LocalWallpaperPolicy.scanDirectory(outsideDir, roots).isEmpty());
+            java.util.List<java.io.File> subList = LocalWallpaperPolicy.listBrowsableSubdirectories(tempRoot, roots);
+            check("local_wallpaper_lists_browsable_subdirectories",
+                    subList.size() == 1 && "Scenic".equals(subList.get(0).getName()));
+        } finally {
+            for (java.io.File f : subDir.listFiles()) f.delete();
+            subDir.delete();
+            tempRoot.delete();
+            outsideDir.delete();
+        }
 
         System.out.println("OK " + passed + " wallpaper catalog and live playback policy checks");
     }

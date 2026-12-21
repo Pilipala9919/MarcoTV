@@ -56,7 +56,7 @@ final class SettingsCatalog {
         specs.put("auto_launch_kind",new int[]{0,1,0});
         INT_SPECS=Collections.unmodifiableMap(specs);
         Set<String> home=new LinkedHashSet<>(specs.keySet());
-        home.addAll(Arrays.asList("auto_compose_tiles","control_center_enabled","launch_transition_enabled","key_sound_enabled","auto_launch_id","auto_launch_label","ambient_enabled","ambient_pure_wallpaper","ambient_weather","weather_enabled","weather_show_icon","weather_show_current","weather_show_range","weather_show_city","weather_icon_colorful","now_playing","recent_enabled","recent_wake","tv_sort","wallpaper_label","wallpaper_id","order_tv","order_inputs","order_favorites","order_other"));
+        home.addAll(Arrays.asList("auto_compose_tiles","control_center_enabled","left_edge_menu_enabled","launch_transition_enabled","key_sound_enabled","auto_launch_id","auto_launch_label","ambient_enabled","ambient_pure_wallpaper","ambient_weather","weather_enabled","weather_show_icon","weather_show_current","weather_show_range","weather_show_city","weather_icon_colorful","now_playing","recent_enabled","recent_wake","tv_sort","wallpaper_label","wallpaper_id","order_tv","order_inputs","order_favorites","order_other"));
         HOME_KEYS=Collections.unmodifiableSet(home);
     }
     static int[] range(String key){
@@ -87,7 +87,7 @@ final class SettingsCatalog {
         if(group.equals("cards"))return (key.contains(":")||key.equals("pin_order")||key.equals("shelf_order"))?"s":"set";
         if(group.equals("cast"))return key.equals("cast_confirm")?"b":"i";
         if(key.startsWith("opened:"))return "l";
-        if(key.equals("auto_compose_tiles")||key.equals("control_center_enabled")||key.equals("launch_transition_enabled")||key.equals("key_sound_enabled")||key.equals("ambient_enabled")||key.equals("ambient_pure_wallpaper")||key.equals("ambient_weather")
+        if(key.equals("auto_compose_tiles")||key.equals("control_center_enabled")||key.equals("left_edge_menu_enabled")||key.equals("launch_transition_enabled")||key.equals("key_sound_enabled")||key.equals("ambient_enabled")||key.equals("ambient_pure_wallpaper")||key.equals("ambient_weather")
                 ||key.equals("weather_enabled")||key.equals("weather_show_icon")||key.equals("weather_show_current")
                 ||key.equals("weather_show_range")||key.equals("weather_show_city")||key.equals("weather_icon_colorful")
                 ||key.equals("now_playing")||key.equals("recent_enabled")||key.equals("recent_wake"))return "b";

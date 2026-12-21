@@ -154,13 +154,42 @@ public final class SettingsMigrationChecks {
         check("settings_has_single_app_management_entry",SettingsTaxonomy.findItem("app_manager")==null
                 &&SettingsTaxonomy.findItem("all_apps").hint.contains("长按"));
         boolean coreCovered=true;
-        for(String required:new String[]{"magic_desktop","wallpaper","weather","ambient_enabled","ambient_pure_wallpaper","ambient_sleep","ambient_preview",
+        for(String required:new String[]{"magic_desktop","wallpaper","weather","left_edge_menu_enabled","ambient_enabled","ambient_pure_wallpaper","ambient_sleep","ambient_preview",
                 "add_app","all_apps","tv_sort","pinned_cards","favorite_cards","hidden_cards","now_playing","playback_source",
                 "default_home","home_compat","home_gestures","restore_home","boot_home","recent_wake","recent_enabled","recent_open","recent_style",
                 "wifi","cast","phone","sound","updates","health_status","backup","diagnostics","adb_restore","contact_author","guide","device_info","about"}){
             coreCovered&=SettingsTaxonomy.findItem(required)!=null;
         }
-        check("taxonomy_covers_every_existing_launcher_setting",coreCovered);
+        check("taxonomy_covers_every_existing_launcher_setting",coreCovered
+                &&SettingsTaxonomy.findItem("app_lock")!=null
+                &&SettingsCatalog.allowed("home","left_edge_menu_enabled")
+                &&"b".equals(SettingsCatalog.expectedType("home","left_edge_menu_enabled"))
+                &&!SettingsCatalog.allowed("app_lock","hash")
+                &&!SettingsCatalog.allowed("home","local_wallpaper_dir"));
+        // Issue #16: Parental mode / AppLockPolicy unit checks
+        String salt=AppLockPolicy.generateSalt();
+        String hash=AppLockPolicy.hashPin(salt,"2580");
+        Set<String> lockedSet=new HashSet<>(Collections.singletonList("com.video.app"));
+        check("app_lock_pin_validation_and_salted_verification",
+                AppLockPolicy.isValidPin("0000")
+                &&AppLockPolicy.isValidPin("2580")
+                &&!AppLockPolicy.isValidPin("123")
+                &&!AppLockPolicy.isValidPin("12345")
+                &&!AppLockPolicy.isValidPin("12a4")
+                &&AppLockPolicy.isPinConfigured(salt,hash)
+                &&AppLockPolicy.verifyPin(salt,hash,"2580")
+                &&!AppLockPolicy.verifyPin(salt,hash,"2581")
+                &&!AppLockPolicy.verifyPin("different-salt-0000",hash,"2580"));
+        check("app_lock_launch_gating_modes_and_folders",
+                !AppLockPolicy.shouldLockLaunch(AppLockPolicy.MODE_OFF,true,lockedSet,"com.video.app",false)
+                &&!AppLockPolicy.shouldLockLaunch(AppLockPolicy.MODE_ALL,false,lockedSet,"com.video.app",false)
+                &&AppLockPolicy.shouldLockLaunch(AppLockPolicy.MODE_SELECTED,true,lockedSet,"com.video.app",false)
+                &&!AppLockPolicy.shouldLockLaunch(AppLockPolicy.MODE_SELECTED,true,lockedSet,"com.other.app",false)
+                &&AppLockPolicy.shouldLockLaunch(AppLockPolicy.MODE_ALL,true,lockedSet,"com.other.app",false)
+                &&!AppLockPolicy.shouldLockLaunch(AppLockPolicy.MODE_ALL,true,lockedSet,"folder:media",true)
+                &&"已关闭".equals(AppLockPolicy.modeSummary(AppLockPolicy.MODE_OFF,true,1))
+                &&"已开启 · 1 个应用".equals(AppLockPolicy.modeSummary(AppLockPolicy.MODE_SELECTED,true,1))
+                &&"已开启 · 全部应用".equals(AppLockPolicy.modeSummary(AppLockPolicy.MODE_ALL,true,0)));
         SettingsTaxonomy.Item contactItem=SettingsTaxonomy.findItem("contact_author");
         check("taxonomy_contact_author_lists_socials_and_community_group",
                 contactItem!=null

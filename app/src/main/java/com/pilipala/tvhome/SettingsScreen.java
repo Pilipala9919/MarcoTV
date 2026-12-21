@@ -696,6 +696,7 @@ final class SettingsScreen extends LinearLayout {
         SharedPreferences sys = SystemIntegration.prefs(host);
         switch (key) {
             case "control_center_enabled": return host.preferences.getBoolean("control_center_enabled", true);
+            case "left_edge_menu_enabled": return host.preferences.getBoolean("left_edge_menu_enabled", true);
             case "launch_transition_enabled": return host.preferences.getBoolean(LaunchTransitionModel.PREF_KEY, true);
             case "key_sound_enabled": return host.preferences.getBoolean(KeySoundPolicy.PREF_KEY, KeySoundPolicy.DEFAULT_ENABLED);
             case "ambient_enabled": return host.preferences.getBoolean("ambient_enabled", true);
@@ -747,6 +748,8 @@ final class SettingsScreen extends LinearLayout {
                 return "长按管理";
             case "tv_sort":
                 return sortLabel();
+            case "app_lock":
+                return host.appLock != null ? host.appLock.settingsSummary() : "已关闭";
             case "pinned_cards":
                 return countLabel(countCards("pinned"), "暂无");
             case "favorite_cards":
@@ -864,6 +867,16 @@ final class SettingsScreen extends LinearLayout {
                 refreshCategory(SettingsTaxonomy.GENERAL);
                 break;
             }
+            case "left_edge_menu_enabled": {
+                boolean next = !host.preferences.getBoolean("left_edge_menu_enabled", true);
+                host.preferences.edit().putBoolean("left_edge_menu_enabled", next).apply();
+                if (host.home != null) {
+                    if (!next) host.home.edge(false);
+                    host.home.refreshAppearance();
+                }
+                refreshCategory(SettingsTaxonomy.GENERAL);
+                break;
+            }
             case "launch_transition_enabled": {
                 boolean next = !host.preferences.getBoolean(LaunchTransitionModel.PREF_KEY, true);
                 host.preferences.edit().putBoolean(LaunchTransitionModel.PREF_KEY, next).apply();
@@ -927,6 +940,9 @@ final class SettingsScreen extends LinearLayout {
                 break;
             case "tv_sort":
                 host.navigator.sorting();
+                break;
+            case "app_lock":
+                if (host.appLock != null) host.appLock.openSettings();
                 break;
             case "pinned_cards":
                 host.navigator.managedCards("pinned", "置顶卡片");

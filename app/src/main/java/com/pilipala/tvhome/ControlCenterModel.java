@@ -59,6 +59,7 @@ final class ControlCenterModel {
         boolean wakingKey;
         int wakingKeyCode;
         boolean longPressed;
+        boolean confirmDownTracking;
         boolean menuLongPressed;
         boolean menuDownTracking;
 
@@ -70,8 +71,26 @@ final class ControlCenterModel {
             wakingKey = true;
             wakingKeyCode = keyCode;
             longPressed = false;
+            confirmDownTracking = false;
             menuLongPressed = false;
             menuDownTracking = false;
+        }
+
+        void onConfirmKeyDown() {
+            longPressed = false;
+            confirmDownTracking = true;
+        }
+
+        void onConfirmLongPress() {
+            longPressed = true;
+            confirmDownTracking = false;
+        }
+
+        boolean consumeConfirmKeyUp(boolean canceled) {
+            boolean allow = confirmDownTracking && !longPressed && !canceled;
+            confirmDownTracking = false;
+            longPressed = false;
+            return allow;
         }
 
         boolean shouldIgnoreKeyDown(int keyCode, int repeatCount) {
@@ -83,6 +102,7 @@ final class ControlCenterModel {
                 wakingKey = false;
                 wakingKeyCode = 0;
                 longPressed = false;
+                confirmDownTracking = false;
                 menuLongPressed = false;
                 menuDownTracking = false;
             }
@@ -105,6 +125,7 @@ final class ControlCenterModel {
             wakingKey = false;
             wakingKeyCode = 0;
             longPressed = false;
+            confirmDownTracking = false;
             menuLongPressed = false;
             menuDownTracking = false;
             return true;
@@ -114,6 +135,7 @@ final class ControlCenterModel {
             wakingKey = false;
             wakingKeyCode = 0;
             longPressed = false;
+            confirmDownTracking = false;
             menuLongPressed = false;
             menuDownTracking = false;
         }

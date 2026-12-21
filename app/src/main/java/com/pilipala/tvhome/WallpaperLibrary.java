@@ -8,6 +8,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
+import android.os.Environment;
 import android.os.Handler;
 import android.util.AtomicFile;
 import org.json.JSONArray;
@@ -83,6 +84,177 @@ final class WallpaperLibrary {
         File folder = new File(context.getFilesDir(), "my-wallpapers");
         if (!folder.isDirectory()) folder.mkdirs();
         return folder;
+    }
+
+    File defaultLocalDir() {
+        File folder = context.getExternalFilesDir("wallpapers");
+        if (folder != null && !folder.isDirectory()) folder.mkdirs();
+        return folder;
+    }
+
+    List<File> allowedLocalRoots() {
+        ArrayList<File> roots = new ArrayList<>();
+        File appExt = defaultLocalDir();
+        if (appExt != null) roots.add(appExt);
+        try {
+            File ext = Environment.getExternalStorageDirectory();
+            if (ext != null && ext.isDirectory()) roots.add(ext);
+        } catch (Throwable ignored) {}
+        try {
+            File storageDir = new File("/storage");
+            File[] mounts = storageDir.listFiles();
+            if (mounts != null) {
+                for (File m : mounts) {
+                    if (m == null || !m.isDirectory()) continue;
+                    String name = m.getName();
+                    if ("self".equals(name) || "emulated".equals(name) || name.startsWith(".")) continue;
+                    if (m.canRead()) roots.add(m);
+                }
+            }
+        } catch (Throwable ignored) {}
+        return roots;
+    }
+
+    boolean hasCustomLocalDir(SharedPreferences prefs) {
+        String raw = prefs == null ? "" : prefs.getString(LocalWallpaperPolicy.PREF_DIR_PATH, "");
+        return raw != null && !raw.trim().isEmpty();
+    }
+
+    File configuredLocalDir(SharedPreferences prefs) {
+        List<File> roots = allowedLocalRoots();
+        if (prefs != null) {
+            String raw = prefs.getString(LocalWallpaperPolicy.PREF_DIR_PATH, "");
+            if (raw != null && !raw.trim().isEmpty()) {
+                File custom = new File(raw.trim());
+                if (LocalWallpaperPolicy.isDirectoryAllowed(custom, roots)) {
+                    return custom;
+                }
+            }
+        }
+        return defaultLocalDir();
+    }
+
+    List<LocalWallpaperPolicy.ScannedFile> listLocalDirFiles(SharedPreferences prefs) {
+        File target = configuredLocalDir(prefs);
+        if (target == null) return Collections.emptyList();
+        return LocalWallpaperPolicy.scanDirectory(target, allowedLocalRoots());
+    }
+
+    void applyLocalFile(MainActivity host, LocalWallpaperPolicy.ScannedFile item) throws IOException {
+        if (item == null || item.file == null || !item.file.isFile()) {
+            throw new IOException("本地壁纸文件不存在");
+        }
+        if (!LocalWallpaperPolicy.validMediaSize(item.file.length(), item.video)) {
+            throw new IOException(item.video ? "动态壁纸文件需小于 80 MB" : "图片文件需小于 50 MB");
+        }
+        if (item.video) {
+            Bitmap frame = extractVideoFrame(item.file, 1920, 1080);
+            if (frame == null) {
+                throw new IOException("无法提取视频首帧，请确认视频为标准 MP4（H.264）");
+            }
+            File staged = File.createTempFile("wallpaper-localvid-", ".img", host.getFilesDir());
+            try {
+                writeJpeg(frame, staged, 90);
+            } catch (IOException e) {
+                staged.delete();
+                throw e;
+            } finally {
+                frame.recycle();
+            }
+            File published;
+            try {
+                published = WallpaperFile.publish(staged, host.getFilesDir());
+            } catch (IOException e) {
+                staged.delete();
+                throw e;
+            }
+            host.preferences.edit()
+                    .putString("wallpaper", Uri.fromFile(published).toString())
+                    .putString("wallpaper_video", item.file.getAbsolutePath())
+                    .putString("wallpaper_id", item.unifiedId)
+                    .putString("wallpaper_label", item.title)
+                    .apply();
+            host.handler.post(host::loadWallpaper);
+            return;
+        }
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(item.file.getPath(), bounds);
+        if (!WallpaperCatalogPolicy.validDimensions(bounds.outWidth, bounds.outHeight)) {
+            throw new IOException("图片无效或像素超出限制");
+        }
+        File staged = File.createTempFile("wallpaper-localimg-", ".img", host.getFilesDir());
+        try {
+            copyFile(item.file, staged);
+        } catch (IOException e) {
+            staged.delete();
+            throw e;
+        }
+        File published;
+        try {
+            published = WallpaperFile.publish(staged, host.getFilesDir());
+        } catch (IOException e) {
+            staged.delete();
+            throw e;
+        }
+        host.preferences.edit()
+                .putString("wallpaper", Uri.fromFile(published).toString())
+                .putString("wallpaper_video", "")
+                .putString("wallpaper_id", item.unifiedId)
+                .putString("wallpaper_label", item.title)
+                .apply();
+        host.handler.post(host::loadWallpaper);
+    }
+
+    Entry importLocalFile(LocalWallpaperPolicy.ScannedFile item) throws IOException {
+        if (item == null || item.file == null || !item.file.isFile()) {
+            throw new IOException("本地壁纸文件不存在");
+        }
+        if (!item.video) {
+            return importImage(item.file, item.title);
+        }
+        // Copy first so importVideo's renameTo() never moves or removes the user's original file.
+        String ext = item.file.getName().toLowerCase(Locale.ROOT).endsWith(".webm") ? ".webm" : ".mp4";
+        File staged = File.createTempFile("local-import-", ext, context.getCacheDir());
+        try {
+            copyFile(item.file, staged);
+            return importVideo(staged, item.title, item.file.getName());
+        } finally {
+            if (staged.exists()) staged.delete();
+        }
+    }
+
+    Entry importFromUri(Uri uri, String displayName, boolean video) throws IOException {
+        if (uri == null) throw new IOException("未选择文件");
+        long maxBytes = video ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
+        String suffix = video ? ((displayName != null && displayName.toLowerCase(Locale.ROOT).endsWith(".webm")) ? ".webm" : ".mp4") : ".img";
+        File staged = File.createTempFile("saf-wall-", suffix, context.getCacheDir());
+        try (InputStream in = context.getContentResolver().openInputStream(uri);
+             OutputStream out = new FileOutputStream(staged)) {
+            if (in == null) throw new IOException("无法读取所选文件");
+            byte[] buf = new byte[16384];
+            long total = 0L;
+            int n;
+            while ((n = in.read(buf)) >= 0) {
+                total += n;
+                if (total > maxBytes) {
+                    throw new IOException(video ? "动态壁纸文件需小于 80 MB" : "图片文件大小超出限制（最大 50 MB）");
+                }
+                out.write(buf, 0, n);
+            }
+        } catch (IOException | RuntimeException e) {
+            staged.delete();
+            if (e instanceof IOException) throw (IOException) e;
+            throw new IOException("无法读取所选文件", e);
+        }
+        try {
+            if (video) {
+                return importVideo(staged, displayName, displayName);
+            }
+            return importImage(staged, displayName);
+        } finally {
+            if (staged.exists()) staged.delete();
+        }
     }
 
     private File indexFile() {

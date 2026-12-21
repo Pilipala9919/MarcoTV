@@ -85,6 +85,7 @@ public final class RenderCacheChecks {
                 && cache.loadCount() == 2
                 && cache.wallpaperDim == 50
                 && cache.ambientPureWallpaper
+                && cache.leftEdgeMenuEnabled
                 && cache.snapshot().getInt("wallpaper_dim", 10) == 50
                 && cache.snapshot().getBoolean("ambient_pure_wallpaper", false)
                 && cache.dimAlpha(0f) == Math.round(255f * 0.50f)
@@ -124,6 +125,14 @@ public final class RenderCacheChecks {
         check("non_pure_ambient_dim_reaches_ambient_dim",
                 cache.dimAlpha(0f) == Math.round(255f * 0.50f)
                 && cache.dimAlpha(1f) == Math.round(255f * 0.80f));
+        prefs.map.put("left_edge_menu_enabled", false);
+        cache.invalidate();
+        cache.ensureFresh(prefs, prefs);
+        check("left_edge_menu_toggle_cached_in_appearance_cache",
+                !cache.leftEdgeMenuEnabled
+                && !cache.snapshot().getBoolean("left_edge_menu_enabled", true));
+        prefs.map.put("left_edge_menu_enabled", true);
+        cache.reload(prefs, prefs);
 
         // WallpaperLayerView.LayerState redraw gating checks
         WallpaperLayerView.LayerState layer = new WallpaperLayerView.LayerState();

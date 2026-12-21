@@ -2,17 +2,26 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.pilipala.tvhome;
 
+import android.app.Activity;
 import android.animation.ArgbEvaluator;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Outline;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.provider.OpenableColumns;
 import android.text.InputFilter;
 import android.text.TextUtils;
 import android.view.*;
 import android.widget.*;
 import java.io.File;
+import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.util.*;
 import java.util.concurrent.ExecutorService;
@@ -25,6 +34,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Download and apply operations are fully decoupled, with an anchored side bubble popover on Menu key.
  */
 final class WallpaperCenterDialog {
+    static final int REQ_PICK_LOCAL_FILE = 320;
+    static final int REQ_STORAGE_PERM = 321;
     private static final ArgbEvaluator COLORS = new ArgbEvaluator();
     private static final int COLUMNS = 3;
     private static final int CANVAS_BG = 0xFF0E121A;
@@ -52,11 +63,13 @@ final class WallpaperCenterDialog {
     private UiMotion bubbleSlideMotion;
     private UiMotion bubbleAlphaMotion;
     private TextView subtitleView;
+    private TextView localDirBtn;
     private TextView scanImportBtn;
     private MotionScrollView scrollView;
     private LinearLayout gridHost;
     private TextView footerHint;
 
+    private List<LocalWallpaperPolicy.ScannedFile> localDirItems = Collections.emptyList();
     private List<OnlineWallpaperStore.Item> onlineItems = Collections.emptyList();
     private final List<CardEntry> entries = new ArrayList<>();
     private final List<CardUi> cards = new ArrayList<>();
@@ -69,6 +82,7 @@ final class WallpaperCenterDialog {
         static final int KIND_BUILTIN = 1;
         static final int KIND_ONLINE = 2;
         static final int KIND_BING = 3;
+        static final int KIND_LOCAL_DIR = 4;
 
         final int kind;
         final String unifiedId;
@@ -80,6 +94,7 @@ final class WallpaperCenterDialog {
         final WallpaperLibrary.Entry imported;
         final int builtinIndex;
         final OnlineWallpaperStore.Item online;
+        final LocalWallpaperPolicy.ScannedFile localFile;
 
         static CardEntry bingDaily(BingWallpaperStore store) {
             String day = store == null ? "" : store.cachedDay();
@@ -100,6 +115,7 @@ final class WallpaperCenterDialog {
             this.imported = null;
             this.builtinIndex = -1;
             this.online = null;
+            this.localFile = null;
         }
 
         CardEntry(WallpaperLibrary.Entry imported) {
@@ -115,6 +131,21 @@ final class WallpaperCenterDialog {
             this.imported = imported;
             this.builtinIndex = -1;
             this.online = null;
+            this.localFile = null;
+        }
+
+        CardEntry(LocalWallpaperPolicy.ScannedFile localFile) {
+            this.kind = KIND_LOCAL_DIR;
+            this.unifiedId = localFile.unifiedId;
+            this.title = localFile.title;
+            this.video = localFile.video;
+            this.ultraHd = false;
+            this.durationSec = 0;
+            this.subtitle = "本地目录 · " + (localFile.video ? "动态壁纸 · " : "") + WallpaperCatalogPolicy.formatSize(localFile.size);
+            this.imported = null;
+            this.builtinIndex = -1;
+            this.online = null;
+            this.localFile = localFile;
         }
 
         CardEntry(int builtinIndex) {
@@ -128,6 +159,7 @@ final class WallpaperCenterDialog {
             this.imported = null;
             this.builtinIndex = builtinIndex;
             this.online = null;
+            this.localFile = null;
         }
 
         CardEntry(OnlineWallpaperStore.Item online) {
@@ -144,6 +176,7 @@ final class WallpaperCenterDialog {
             this.imported = null;
             this.builtinIndex = -1;
             this.online = online;
+            this.localFile = null;
         }
     }
 
@@ -217,7 +250,16 @@ final class WallpaperCenterDialog {
 
         header.addView(titleBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        scanImportBtn = buildScanImportButton();
+        localDirBtn = buildHeaderButton("本地目录",
+                "按确定管理电视本地壁纸目录，或从文件管理器直接导入图片与 MP4 动态壁纸",
+                0xFF212B3B, 0x559AB3CF, this::showLocalDirMenu);
+        LinearLayout.LayoutParams localLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        localLp.rightMargin = dp(10);
+        header.addView(localDirBtn, localLp);
+
+        scanImportBtn = buildHeaderButton("扫码导入壁纸",
+                "按确定弹出二维码，手机扫码上传图片或 MP4 动态壁纸到「我的壁纸」",
+                0xFF1D3552, 0x664DA3FF, () -> host.phone.showWallpaperImport());
         header.addView(scanImportBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(header, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -261,8 +303,12 @@ final class WallpaperCenterDialog {
                 .setBackHandler(this::handleBack)
                 .setKeyHandler(this::handleKey)
                 .create();
-        dialog.onReturn(this::reloadGrid);
+        dialog.onReturn(() -> {
+            reloadGrid();
+            scanLocalDirectoryInBackground(false);
+        });
         dialog.onLeave(this::cleanup);
+        host.activeWallpaperCenter = this;
 
         if (host.phone != null) {
             host.phone.setWallpaperImportedListener(() -> host.handler.post(() -> {
@@ -281,11 +327,12 @@ final class WallpaperCenterDialog {
         }
         focusedUnifiedId = WallpaperLibrary.activeId(host.preferences);
         reloadGrid();
+        scanLocalDirectoryInBackground(false);
         fetchOnlineCatalogInBackground();
     }
 
-    private TextView buildScanImportButton() {
-        TextView btn = text("扫码导入壁纸", 14.5f, 0xFFEAF5FF, true);
+    private TextView buildHeaderButton(String label, String focusHint, int restBg, int restStroke, Runnable onClick) {
+        TextView btn = text(label, 14.5f, 0xFFEAF5FF, true);
         btn.setId(View.generateViewId());
         btn.setSingleLine(true);
         btn.setGravity(Gravity.CENTER);
@@ -293,15 +340,15 @@ final class WallpaperCenterDialog {
         btn.setFocusable(true);
         btn.setFocusableInTouchMode(true);
         btn.setClickable(true);
-        btn.setContentDescription("扫码导入壁纸，支持手机上传图片与 MP4 动态壁纸");
+        btn.setContentDescription(label + "，" + focusHint);
 
-        GradientDrawable bg = TvDialog.background(0xFF1D3552, dp(14));
-        bg.setStroke(dp(1), 0x664DA3FF);
+        GradientDrawable bg = TvDialog.background(restBg, dp(14));
+        bg.setStroke(dp(1), restStroke);
         btn.setBackground(bg);
 
         UiMotion motion = new UiMotion(btn, 0, 32, p -> {
-            bg.setColor((Integer) COLORS.evaluate(p, 0xFF1D3552, 0xFFF4F6FA));
-            bg.setStroke(dp(1), (Integer) COLORS.evaluate(p, 0x664DA3FF, 0xFFFFFFFF));
+            bg.setColor((Integer) COLORS.evaluate(p, restBg, 0xFFF4F6FA));
+            bg.setStroke(dp(1), (Integer) COLORS.evaluate(p, restStroke, 0xFFFFFFFF));
             btn.setTextColor((Integer) COLORS.evaluate(p, 0xFFEAF5FF, 0xFF101318));
             float s = 1f + 0.03f * p;
             btn.setScaleX(s);
@@ -310,12 +357,41 @@ final class WallpaperCenterDialog {
         btn.setOnFocusChangeListener((v, focused) -> {
             motion.to(focused ? 1f : 0f);
             if (focused) {
-                footerHint.setText("按确定弹出二维码，手机扫码上传图片或 MP4 动态壁纸到「我的壁纸」");
+                footerHint.setText(focusHint);
             }
         });
-        btn.setOnClickListener(v -> host.phone.showWallpaperImport());
+        btn.setOnClickListener(v -> onClick.run());
         attachTouchClick(btn);
         return btn;
+    }
+
+    private void scanLocalDirectoryInBackground(boolean notifyToast) {
+        if (closed.get()) return;
+        host.loader.execute(() -> {
+            List<LocalWallpaperPolicy.ScannedFile> scanned = host.wallpaperLibrary.listLocalDirFiles(host.preferences);
+            host.handler.post(() -> {
+                if (closed.get() || host.isDestroyed()) return;
+                boolean changed = scanned.size() != localDirItems.size();
+                if (!changed) {
+                    for (int i = 0; i < scanned.size(); i++) {
+                        LocalWallpaperPolicy.ScannedFile a = scanned.get(i);
+                        LocalWallpaperPolicy.ScannedFile b = localDirItems.get(i);
+                        if (!a.unifiedId.equals(b.unifiedId) || a.lastModified != b.lastModified || a.size != b.size) {
+                            changed = true;
+                            break;
+                        }
+                    }
+                }
+                localDirItems = scanned;
+                if (changed) reloadGrid();
+                else updateSubtitle();
+                if (notifyToast) {
+                    host.toast(scanned.isEmpty()
+                            ? "本地目录暂未发现可用壁纸（支持 JPG/PNG/WebP/MP4/WebM）"
+                            : "已从本地目录刷新 " + scanned.size() + " 张壁纸");
+                }
+            });
+        });
     }
 
     private void fetchOnlineCatalogInBackground() {
@@ -368,6 +444,7 @@ final class WallpaperCenterDialog {
         entries.add(CardEntry.bingDaily(host.bingWallpapers));
         List<WallpaperLibrary.Entry> imported = host.wallpaperLibrary.list();
         for (WallpaperLibrary.Entry e : imported) entries.add(new CardEntry(e));
+        for (LocalWallpaperPolicy.ScannedFile localFile : localDirItems) entries.add(new CardEntry(localFile));
         Set<String> seenOnline = new HashSet<>();
         for (OnlineWallpaperStore.Item item : onlineItems) {
             if (seenOnline.add(item.id)) entries.add(new CardEntry(item));
@@ -505,13 +582,19 @@ final class WallpaperCenterDialog {
     }
 
     private void wireGridFocus() {
+        int localId = localDirBtn.getId();
         int scanId = scanImportBtn.getId();
-        scanImportBtn.setNextFocusLeftId(scanId);
+        localDirBtn.setNextFocusLeftId(localId);
+        localDirBtn.setNextFocusRightId(scanId);
+        localDirBtn.setNextFocusUpId(localId);
+        scanImportBtn.setNextFocusLeftId(localId);
         scanImportBtn.setNextFocusRightId(scanId);
         scanImportBtn.setNextFocusUpId(scanId);
         if (!cards.isEmpty()) {
-            scanImportBtn.setNextFocusDownId(cards.get(0).root.getId());
+            localDirBtn.setNextFocusDownId(cards.get(0).root.getId());
+            scanImportBtn.setNextFocusDownId(cards.get(Math.min(COLUMNS - 1, cards.size() - 1)).root.getId());
         } else {
+            localDirBtn.setNextFocusDownId(localId);
             scanImportBtn.setNextFocusDownId(scanId);
         }
 
@@ -521,7 +604,8 @@ final class WallpaperCenterDialog {
             int col = i % COLUMNS;
             v.setNextFocusLeftId(col > 0 ? cards.get(i - 1).root.getId() : v.getId());
             v.setNextFocusRightId((col < COLUMNS - 1 && i + 1 < total) ? cards.get(i + 1).root.getId() : v.getId());
-            v.setNextFocusUpId(i < COLUMNS ? scanId : cards.get(i - COLUMNS).root.getId());
+            int headerUpId = col == COLUMNS - 1 ? scanId : localId;
+            v.setNextFocusUpId(i < COLUMNS ? headerUpId : cards.get(i - COLUMNS).root.getId());
             if (i + COLUMNS < total) {
                 v.setNextFocusDownId(cards.get(i + COLUMNS).root.getId());
             } else {
@@ -560,8 +644,10 @@ final class WallpaperCenterDialog {
         if (entry == null) return;
         if (entry.kind == CardEntry.KIND_BING) {
             footerHint.setText("必应每日一图：仅通过 HTTPS 拉取，每天最多尝试 3 次并按失败退避；失败时自动保留上一张壁纸");
+        } else if (entry.kind == CardEntry.KIND_LOCAL_DIR) {
+            footerHint.setText("本地目录壁纸 · 确定立即应用  ·  菜单键可保存到「我的壁纸」或切换本地目录");
         } else if (entry.kind == CardEntry.KIND_IMPORTED) {
-            footerHint.setText("确定立即应用  ·  菜单键弹出操作气泡（应用 / 重命名 / 删除）  ·  上键扫码导入");
+            footerHint.setText("确定立即应用  ·  菜单键弹出操作气泡（应用 / 重命名 / 删除）  ·  上键本地目录 / 扫码导入");
         } else if (entry.kind == CardEntry.KIND_ONLINE && downloadProgress.containsKey(entry.online.id)) {
             int pct = downloadProgress.get(entry.online.id);
             footerHint.setText("后台下载中 " + pct + "%（可自由切换其他壁纸）  ·  菜单键可取消下载");
@@ -584,6 +670,8 @@ final class WallpaperCenterDialog {
                 setPill(ui.stateBadge, "下载中 " + pct + "%", 0xFF1A1400, 0xE6FFD166, 0xFFFFE599);
             } else if (active) {
                 setPill(ui.stateBadge, "✓ 使用中", 0xFFFFFFFF, 0xE622A854, 0x887DFFAB);
+            } else if (e.kind == CardEntry.KIND_LOCAL_DIR) {
+                setPill(ui.stateBadge, "本地目录", 0xFFD9EEFF, 0xCC18324B, 0x666BB6FF);
             } else if (e.kind == CardEntry.KIND_ONLINE && onlineStore.isDownloaded(e.online)) {
                 setPill(ui.stateBadge, "已下载", 0xFFC5F4D8, 0xCC133223, 0x6649D482);
             } else if (e.kind == CardEntry.KIND_ONLINE) {
@@ -630,6 +718,10 @@ final class WallpaperCenterDialog {
                 File f = host.wallpaperLibrary.thumbFile(ui.entry.imported);
                 if (!f.isFile()) f = host.wallpaperLibrary.posterFile(ui.entry.imported);
                 bmp = WallpaperLibrary.loadFileThumb(f);
+            } else if (ui.entry.kind == CardEntry.KIND_LOCAL_DIR) {
+                bmp = ui.entry.video
+                        ? host.wallpaperLibrary.extractVideoFrame(ui.entry.localFile.file, 480, 270)
+                        : WallpaperLibrary.loadFileThumb(ui.entry.localFile.file);
             } else if (ui.entry.kind == CardEntry.KIND_BING) {
                 bmp = host.bingWallpapers != null ? host.bingWallpapers.loadThumb() : null;
             } else if (ui.entry.kind == CardEntry.KIND_ONLINE) {
@@ -669,7 +761,7 @@ final class WallpaperCenterDialog {
             applyWallpaperEntry(entry);
             return;
         }
-        if (entry.kind == CardEntry.KIND_BUILTIN || entry.kind == CardEntry.KIND_IMPORTED) {
+        if (entry.kind == CardEntry.KIND_BUILTIN || entry.kind == CardEntry.KIND_IMPORTED || entry.kind == CardEntry.KIND_LOCAL_DIR) {
             applyWallpaperEntry(entry);
             return;
         }
@@ -725,6 +817,24 @@ final class WallpaperCenterDialog {
             WallpaperLibrary.applyBuiltin(host, entry.builtinIndex);
             refreshAllBadges();
             host.toast("已应用壁纸：" + entry.title);
+            return;
+        }
+        if (entry.kind == CardEntry.KIND_LOCAL_DIR) {
+            applyExecutor.execute(() -> {
+                try {
+                    host.wallpaperLibrary.applyLocalFile(host, entry.localFile);
+                    host.handler.post(() -> {
+                        if (closed.get() || host.isDestroyed()) return;
+                        refreshAllBadges();
+                        host.toast((entry.video ? "已设为动态壁纸：" : "已应用本地壁纸：") + entry.title);
+                    });
+                } catch (Exception error) {
+                    final String msg = error.getMessage() == null ? "应用本地壁纸失败" : error.getMessage();
+                    host.handler.post(() -> {
+                        if (!closed.get() && !host.isDestroyed()) host.toast(msg);
+                    });
+                }
+            });
             return;
         }
         if (entry.kind == CardEntry.KIND_IMPORTED) {
@@ -980,6 +1090,20 @@ final class WallpaperCenterDialog {
                         deleteOnlineCache(entry);
                     }
             ));
+        } else if (entry.kind == CardEntry.KIND_LOCAL_DIR) {
+            statusLine = "本地目录 · " + (entry.video ? "动态壁纸" : "静态壁纸");
+            actions.add(new BubbleAction("应用此壁纸", "", false, false, () -> {
+                dismissSideBubble(true);
+                applyWallpaperEntry(entry);
+            }));
+            actions.add(new BubbleAction("保存到「我的壁纸」", "", false, false, () -> {
+                dismissSideBubble(true);
+                saveLocalFileToLibrary(entry.localFile);
+            }));
+            actions.add(new BubbleAction("管理本地目录", "", false, false, () -> {
+                dismissSideBubble(false);
+                showLocalDirMenu();
+            }));
         } else if (entry.kind == CardEntry.KIND_IMPORTED) {
             statusLine = entry.video ? "已导入动态壁纸" : "已导入静态壁纸";
             actions.add(new BubbleAction("应用此壁纸", "", false, false, () -> {
@@ -1228,8 +1352,247 @@ final class WallpaperCenterDialog {
         });
     }
 
+    private void saveLocalFileToLibrary(final LocalWallpaperPolicy.ScannedFile item) {
+        if (item == null) return;
+        host.toast("正在保存到「我的壁纸」…");
+        applyExecutor.execute(() -> {
+            try {
+                WallpaperLibrary.Entry saved = host.wallpaperLibrary.importLocalFile(item);
+                host.handler.post(() -> {
+                    if (closed.get() || host.isDestroyed()) return;
+                    focusedUnifiedId = saved.unifiedId();
+                    reloadGrid();
+                    host.toast("已保存到「我的壁纸」：" + saved.title);
+                });
+            } catch (Exception error) {
+                final String reason = error.getMessage() == null ? "保存失败，请检查存储空间" : error.getMessage();
+                host.handler.post(() -> {
+                    if (!closed.get() && !host.isDestroyed()) host.toast(reason);
+                });
+            }
+        });
+    }
+
+    private void showLocalDirMenu() {
+        File currentDir = host.wallpaperLibrary.configuredLocalDir(host.preferences);
+        File defaultDir = host.wallpaperLibrary.defaultLocalDir();
+        boolean custom = host.wallpaperLibrary.hasCustomLocalDir(host.preferences);
+        String dirText = currentDir == null ? "暂不可用" : currentDir.getAbsolutePath();
+        StringBuilder msg = new StringBuilder();
+        msg.append("当前壁纸目录：").append(dirText);
+        if (!custom && defaultDir != null) {
+            msg.append("（默认专属目录，免存储权限）");
+        }
+        msg.append("\n已扫描到 ").append(localDirItems.size()).append(" 张本地壁纸（支持 JPG/PNG/WebP 图片及 MP4/WebM 动态壁纸，上限 ")
+                .append(LocalWallpaperPolicy.MAX_SCAN_ITEMS).append(" 项）。");
+        msg.append("\n\n将壁纸放入该目录后，无需重复导入即可在「我的壁纸」中预览应用，也可自动参与照片轮播屏保。");
+
+        ArrayList<String> items = new ArrayList<>();
+        items.add("选择电视本地目录");
+        items.add("从文件管理器导入单张壁纸");
+        items.add("立即刷新本地目录");
+        if (custom) items.add("恢复默认专属目录（免权限）");
+
+        host.showDialog(new TvDialog.Builder(host)
+                .setPageId("wallpaper_local_dir")
+                .setTitle("壁纸本地目录")
+                .setMessage(msg.toString())
+                .setItems(items.toArray(new String[0]), (d, which) -> {
+                    if (which == 0) {
+                        startLocalDirPicker();
+                    } else if (which == 1) {
+                        launchSingleWallpaperPicker();
+                    } else if (which == 2) {
+                        host.dialogs.popTo("wallpaper");
+                        scanLocalDirectoryInBackground(true);
+                    } else if (which == 3 && custom) {
+                        host.preferences.edit().remove(LocalWallpaperPolicy.PREF_DIR_PATH).apply();
+                        host.dialogs.popTo("wallpaper");
+                        scanLocalDirectoryInBackground(true);
+                        host.toast("已恢复默认壁纸目录");
+                    }
+                })
+                .setNegativeButton("返回", null)
+                .create());
+    }
+
+    private void startLocalDirPicker() {
+        if (Build.VERSION.SDK_INT <= 32
+                && host.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            host.requestPermissions(new String[]{android.Manifest.permission.READ_EXTERNAL_STORAGE}, REQ_STORAGE_PERM);
+            return;
+        }
+        openLocalRootPicker();
+    }
+
+    void onStoragePermissionResult(int[] grants) {
+        if (closed.get() || host.isDestroyed()) return;
+        if (grants != null && grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED) {
+            openLocalRootPicker();
+        } else {
+            host.toast("未获得存储权限，仍可使用免权限默认专属目录或文件管理器导入");
+        }
+    }
+
+    private void openLocalRootPicker() {
+        List<File> allowed = host.wallpaperLibrary.allowedLocalRoots();
+        ArrayList<File> roots = new ArrayList<>();
+        ArrayList<String> labels = new ArrayList<>();
+        File ext = null;
+        try {
+            ext = Environment.getExternalStorageDirectory();
+        } catch (Throwable ignored) {}
+        File appDir = host.wallpaperLibrary.defaultLocalDir();
+        for (File root : allowed) {
+            if (root == null || !root.isDirectory()) continue;
+            if (Build.VERSION.SDK_INT >= 33 && ext != null && root.equals(ext) && root.listFiles() == null) {
+                continue;
+            }
+            roots.add(root);
+            if (appDir != null && root.equals(appDir)) {
+                labels.add("Marco TV 专属壁纸目录（免权限） · " + root.getAbsolutePath());
+            } else if (ext != null && root.equals(ext)) {
+                labels.add("电视内部共享存储 · " + root.getAbsolutePath());
+            } else {
+                labels.add("外部存储 / U 盘 · " + root.getName());
+            }
+        }
+        if (roots.isEmpty()) {
+            host.toast("未找到可访问的本地存储目录，请尝试从文件管理器导入");
+            return;
+        }
+        if (roots.size() == 1) {
+            browseLocalDirectory(roots.get(0), roots.get(0));
+            return;
+        }
+        host.showDialog(new TvDialog.Builder(host)
+                .setPageId("wallpaper_local_roots")
+                .setTitle("选择存储位置")
+                .setMessage("选择包含壁纸的电视存储或外接 U 盘目录。")
+                .setItems(labels.toArray(new String[0]), (d, which) -> {
+                    if (which >= 0 && which < roots.size()) {
+                        File chosenRoot = roots.get(which);
+                        browseLocalDirectory(chosenRoot, chosenRoot);
+                    }
+                })
+                .setNegativeButton("返回", null)
+                .create());
+    }
+
+    private void browseLocalDirectory(final File folder, final File root) {
+        List<File> allowed = host.wallpaperLibrary.allowedLocalRoots();
+        if (!LocalWallpaperPolicy.isDirectoryAllowed(folder, allowed)) {
+            host.toast("无法访问此目录");
+            return;
+        }
+        List<File> subdirs = LocalWallpaperPolicy.listBrowsableSubdirectories(folder, allowed);
+        int mediaCount = LocalWallpaperPolicy.scanDirectory(folder, allowed).size();
+        boolean hasParent = !folder.equals(root) && folder.getParentFile() != null
+                && LocalWallpaperPolicy.isDirectoryAllowed(folder.getParentFile(), allowed);
+
+        ArrayList<String> labels = new ArrayList<>();
+        labels.add("✓ 设为壁纸本地目录（当前含 " + mediaCount + " 张壁纸）");
+        if (hasParent) labels.add("↑ 返回上一级");
+        for (File sub : subdirs) {
+            labels.add("文件夹 · " + sub.getName());
+        }
+
+        String title = folder.equals(root) ? "选择本地目录" : folder.getName();
+        host.showDialog(new TvDialog.Builder(host)
+                .setPageId("wallpaper_local_browse")
+                .setTitle(title)
+                .setMessage("路径：" + folder.getAbsolutePath())
+                .setItems(labels.toArray(new String[0]), (d, which) -> {
+                    if (which == 0) {
+                        try {
+                            String canonical = folder.getCanonicalPath();
+                            host.preferences.edit().putString(LocalWallpaperPolicy.PREF_DIR_PATH, canonical).apply();
+                            host.dialogs.popTo("wallpaper");
+                            scanLocalDirectoryInBackground(true);
+                        } catch (IOException error) {
+                            host.toast("保存目录路径失败，请重试");
+                        }
+                        return;
+                    }
+                    int offset = 1;
+                    if (hasParent) {
+                        if (which == 1) {
+                            browseLocalDirectory(folder.getParentFile(), root);
+                            return;
+                        }
+                        offset = 2;
+                    }
+                    int idx = which - offset;
+                    if (idx >= 0 && idx < subdirs.size()) {
+                        browseLocalDirectory(subdirs.get(idx), root);
+                    }
+                })
+                .setNegativeButton("返回", null)
+                .create());
+    }
+
+    private void launchSingleWallpaperPicker() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .setType("*/*")
+                .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/mp4", "video/webm"})
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            host.startActivityForResult(intent, REQ_PICK_LOCAL_FILE);
+        } catch (RuntimeException error) {
+            host.toast("电视未提供文件选择器，请将壁纸放入本地目录或扫码导入");
+        }
+    }
+
+    boolean onLocalFileActivityResult(int request, int result, Intent data) {
+        if (request != REQ_PICK_LOCAL_FILE) return false;
+        if (closed.get() || result != Activity.RESULT_OK || data == null || data.getData() == null) return true;
+        final Uri uri = data.getData();
+        String resolvedName = queryDisplayName(uri);
+        String mime = null;
+        try {
+            mime = host.getContentResolver().getType(uri);
+        } catch (RuntimeException ignored) {}
+        final boolean video = (mime != null && mime.toLowerCase(Locale.ROOT).startsWith("video/"))
+                || LocalWallpaperPolicy.isVideoFileName(resolvedName);
+        final String displayName = resolvedName;
+        host.toast("正在导入本地壁纸…");
+        applyExecutor.execute(() -> {
+            try {
+                WallpaperLibrary.Entry imported = host.wallpaperLibrary.importFromUri(uri, displayName, video);
+                host.wallpaperLibrary.applyEntry(host, imported);
+                host.handler.post(() -> {
+                    if (closed.get() || host.isDestroyed()) return;
+                    focusedUnifiedId = imported.unifiedId();
+                    host.dialogs.popTo("wallpaper");
+                    reloadGrid();
+                    host.toast((video ? "已导入并设为动态壁纸：" : "已导入并应用壁纸：") + imported.title);
+                });
+            } catch (Exception error) {
+                final String reason = error.getMessage() == null ? "导入壁纸失败，请换一个文件" : error.getMessage();
+                host.handler.post(() -> {
+                    if (!closed.get() && !host.isDestroyed()) host.toast(reason);
+                });
+            }
+        });
+        return true;
+    }
+
+    private String queryDisplayName(Uri uri) {
+        if (uri == null) return "";
+        try (Cursor c = host.getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                String n = c.getString(0);
+                if (n != null && !n.trim().isEmpty()) return n.trim();
+            }
+        } catch (RuntimeException ignored) {}
+        String last = uri.getLastPathSegment();
+        return last == null ? "" : last;
+    }
+
     private void cleanup() {
         if (!closed.compareAndSet(false, true)) return;
+        if (host.activeWallpaperCenter == this) host.activeWallpaperCenter = null;
         dismissSideBubble(false);
         for (AtomicBoolean flag : downloadCancels.values()) flag.set(true);
         downloadCancels.clear();

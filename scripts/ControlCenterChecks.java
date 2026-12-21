@@ -271,13 +271,43 @@ public final class ControlCenterChecks {
         wake.onWakeFromIdle(keyMenu);
         wake.menuLongPressed = true;
         wake.longPressed = true;
+        wake.confirmDownTracking = true;
         wake.resetForOverlayOrPause();
         check("opening_control_center_resets_waking_and_long_press_so_next_ok_works",
                 !wake.wakingKey
                 && !wake.longPressed
+                && !wake.confirmDownTracking
                 && !wake.menuLongPressed
                 && !wake.menuDownTracking
                 && !wake.consumeWakingKeyUp(keyMenu));
+
+        // Issue #19: orphaned confirm ACTION_UP (from third-party app finishing on ACTION_DOWN) must never launch!
+        ControlCenterModel.HomeKeyWakeState confirmState = new ControlCenterModel.HomeKeyWakeState();
+        check("orphaned_confirm_key_up_without_down_is_rejected",
+                !confirmState.consumeConfirmKeyUp(false)
+                && !confirmState.confirmDownTracking);
+        confirmState.onConfirmKeyDown();
+        check("paired_confirm_down_then_up_activates_once",
+                confirmState.confirmDownTracking
+                && confirmState.consumeConfirmKeyUp(false)
+                && !confirmState.confirmDownTracking
+                && !confirmState.consumeConfirmKeyUp(false));
+        confirmState.onConfirmKeyDown();
+        confirmState.resetForOverlayOrPause();
+        check("confirm_down_cleared_on_pause_or_focus_loss_blocks_orphaned_up",
+                !confirmState.confirmDownTracking
+                && !confirmState.consumeConfirmKeyUp(false));
+        confirmState.onConfirmKeyDown();
+        check("canceled_confirm_key_up_is_rejected",
+                !confirmState.consumeConfirmKeyUp(true)
+                && !confirmState.confirmDownTracking);
+        confirmState.onConfirmKeyDown();
+        confirmState.onConfirmLongPress();
+        check("confirm_long_press_suppresses_subsequent_key_up",
+                !confirmState.confirmDownTracking
+                && confirmState.longPressed
+                && !confirmState.consumeConfirmKeyUp(false)
+                && !confirmState.longPressed);
 
         // 5. Trigger rules & formatters
         check("invocation_rules_respect_toggle",

@@ -24,7 +24,7 @@ final class HomeAppearanceCache {
             "clock_shadow", "weather_precip_mode", "weather_size"
     };
     private static final String[] BOOL_KEYS = {
-            "auto_compose_tiles", "launch_transition_enabled", "key_sound_enabled", "ambient_pure_wallpaper", "ambient_weather", "weather_enabled",
+            "auto_compose_tiles", "left_edge_menu_enabled", "launch_transition_enabled", "key_sound_enabled", "ambient_pure_wallpaper", "ambient_weather", "weather_enabled",
             "weather_show_icon", "weather_show_current", "weather_show_range",
             "weather_show_city", "weather_icon_colorful"
     };
@@ -43,6 +43,7 @@ final class HomeAppearanceCache {
     int wallpaperDim = 10;
     int ambientDim = 72;
     boolean ambientPureWallpaper = false;
+    boolean leftEdgeMenuEnabled = true;
     boolean launchTransitionEnabled = true;
     boolean keySoundEnabled = false;
     int ambientTransitionSeconds = 3;
@@ -104,6 +105,7 @@ final class HomeAppearanceCache {
         wallpaperDim = Math.max(0, Math.min(100, appearance.getInt("wallpaper_dim", 10)));
         ambientDim = Math.max(0, Math.min(100, appearance.getInt("ambient_dim", 72)));
         ambientPureWallpaper = readBool(appearance, "ambient_pure_wallpaper", false);
+        leftEdgeMenuEnabled = readBool(appearance, "left_edge_menu_enabled", true);
         launchTransitionEnabled = readBool(appearance, "launch_transition_enabled", true);
         keySoundEnabled = readBool(appearance, "key_sound_enabled", false);
         ambientTransitionSeconds = Math.max(1, Math.min(30, appearance.getInt("ambient_transition", 3)));

@@ -1164,7 +1164,7 @@ public final class LiteActivity extends Activity {
         float fillY=-1,fillHeight=-1;
         float[] cardWidths=new float[0],cardCenters=new float[0];
         int selected,top=0,page=0,choice=0;
-        boolean topFocus=false,ambient=false,running=false,longPress=false,wakeKey=false,keepScreenOn=false,edgeOpen=false;
+        boolean topFocus=false,ambient=false,running=false,longPress=false,confirmDown=false,wakeKey=false,keepScreenOn=false,edgeOpen=false;
         int edgeChoice=0;
         float wallTopLeftLum=0.16f,wallTopRightLum=0.16f,wallShelfLum=0.16f;
         long touched,lastFrame;
@@ -1371,6 +1371,8 @@ public final class LiteActivity extends Activity {
         }
         void resume(){
             running=true;
+            confirmDown=false;
+            longPress=false;
             wake();
             lastMinute=System.currentTimeMillis()/60000;
             invalidate();
@@ -1378,9 +1380,18 @@ public final class LiteActivity extends Activity {
         }
         void pause(){
             running=false;
+            confirmDown=false;
+            longPress=false;
             removeCallbacks(frame);
             removeCallbacks(tick);
             updateKeepScreenOn();
+        }
+        @Override public void onWindowFocusChanged(boolean hasWindowFocus){
+            super.onWindowFocusChanged(hasWindowFocus);
+            if(!hasWindowFocus){
+                confirmDown=false;
+                longPress=false;
+            }
         }
         void saveState(Bundle out){
             out.putInt("page",page);
@@ -2600,14 +2611,18 @@ public final class LiteActivity extends Activity {
             wake();
             if(sleeping){
                 wakeKey=true;
+                confirmDown=false;
+                longPress=false;
                 return true;
             }
             if(isConfirmKey(key)){
                 if(event.getRepeatCount()==0){
                     event.startTracking();
                     longPress=false;
+                    confirmDown=true;
                 }else if((event.isLongPress()||event.getRepeatCount()>=3)&&!longPress&&page==0&&movingId==null&&!topFocus&&!activeRowApps().isEmpty()){
                     longPress=true;
+                    confirmDown=false;
                     open(3);
                 }
                 return true;
@@ -2757,6 +2772,7 @@ public final class LiteActivity extends Activity {
         @Override public boolean onKeyLongPress(int key,KeyEvent event){
             if(isConfirmKey(key)&&!longPress&&page==0&&movingId==null&&!topFocus&&!activeRowApps().isEmpty()){
                 longPress=true;
+                confirmDown=false;
                 open(3);
                 return true;
             }
@@ -2765,11 +2781,16 @@ public final class LiteActivity extends Activity {
         @Override public boolean onKeyUp(int key,KeyEvent event){
             if(wakeKey){
                 wakeKey=false;
+                confirmDown=false;
+                longPress=false;
                 return true;
             }
             if(isConfirmKey(key)){
-                if(!longPress&&!event.isCanceled())activate();
+                boolean tracked=confirmDown;
+                boolean wasLong=longPress;
+                confirmDown=false;
                 longPress=false;
+                if(tracked&&!wasLong&&!event.isCanceled())activate();
                 return true;
             }
             return super.onKeyUp(key,event);

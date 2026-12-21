@@ -315,11 +315,13 @@ final class SettingsNavigator {
         boolean atFirst = row.selected == 0;
         boolean favorite = host.cards.contains("favorites", tile.id);
         boolean isAutoLaunch = AutoLaunchPolicy.isCurrentTarget(host.preferences, tile.id);
+        boolean isLocked = host.appLock != null && host.appLock.isLockedId(tile.id);
         String pinLabel = pinned && atFirst ? "取消置顶" : "置顶到首位";
         String autoLaunchLabel = AutoLaunchPolicy.menuLabel(isAutoLaunch);
+        String lockLabel = isLocked ? "取消密码保护" : "设为密码保护";
         String[] options = tile.kind == 1
-                ? new String[]{pinLabel,"移动卡片","重命名","设备图标","自定义长宽高","更换封面",favorite?"取消收藏":"加入收藏","加入 / 移出分组",autoLaunchLabel,"单独卡片设置","恢复默认外观","打开输入源"}
-                : new String[]{pinLabel,"移动卡片","重命名","自定义长宽高","更换封面",favorite?"取消收藏":"加入收藏","加入 / 移出分组",autoLaunchLabel,"单独卡片设置","卸载应用","恢复默认外观","应用信息"};
+                ? new String[]{pinLabel,"移动卡片","重命名","设备图标","自定义长宽高","更换封面",favorite?"取消收藏":"加入收藏","加入 / 移出分组",autoLaunchLabel,lockLabel,"单独卡片设置","恢复默认外观","打开输入源"}
+                : new String[]{pinLabel,"移动卡片","重命名","自定义长宽高","更换封面",favorite?"取消收藏":"加入收藏","加入 / 移出分组",autoLaunchLabel,lockLabel,"单独卡片设置","卸载应用","恢复默认外观","应用信息"};
         host.showDialog(new TvDialog.Builder(host).setPageId(SettingsCatalog.scope("tile",tile.id)).setTitle(tile.label)
                 .setItems(options,(d,w)->{
             if (tile.kind == 1) {
@@ -328,7 +330,7 @@ final class SettingsNavigator {
                     return;
                 }
                 if (w > 3) w--;
-                if (w >= 9) w++;
+                if (w >= 10) w++;
             }
             switch(w){
                 case 0:
@@ -375,16 +377,19 @@ final class SettingsNavigator {
                     }
                     break;
                 case 8:
-                    cardSettings(tile);
+                    if (host.appLock != null) host.appLock.toggleTileLockWithAuth(tile);
                     break;
                 case 9:
-                    uninstall(tile);
+                    cardSettings(tile);
                     break;
                 case 10:
+                    uninstall(tile);
+                    break;
+                case 11:
                     host.cards.reset(tile.id);
                     host.loadApplications();
                     break;
-                case 11:
+                case 12:
                     if(tile.kind==1)host.launch(tile);
                     else{
                         String pkg=packageNameOf(tile.id);

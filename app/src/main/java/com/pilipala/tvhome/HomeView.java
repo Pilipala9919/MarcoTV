@@ -95,6 +95,12 @@ final class HomeView extends View {
         keyWake.resetForOverlayOrPause();
         pressSelected(false);
     }
+    @Override public void onWindowFocusChanged(boolean hasWindowFocus) {
+        super.onWindowFocusChanged(hasWindowFocus);
+        if (!hasWindowFocus) {
+            resetKeyTrackingState();
+        }
+    }
     boolean isMoving(){
         return mover.active();
     }
@@ -196,6 +202,11 @@ final class HomeView extends View {
                         if (!entry.video) {
                             java.io.File f = host.wallpaperLibrary.mediaFile(entry);
                             if (f.isFile()) uris.add(android.net.Uri.fromFile(f).toString());
+                        }
+                    }
+                    for (LocalWallpaperPolicy.ScannedFile localFile : host.wallpaperLibrary.listLocalDirFiles(host.preferences)) {
+                        if (!localFile.video && localFile.file.isFile()) {
+                            uris.add(android.net.Uri.fromFile(localFile.file).toString());
                         }
                     }
                 }
@@ -485,6 +496,7 @@ final class HomeView extends View {
             headerMenu.collapseToBrand();
             headerMenuExpand.target(0);
         }
+        keyWake.confirmDownTracking=false;
         edgeOpen=open;
         edge.target(open?1:0);
         animateFocus();
@@ -736,6 +748,7 @@ final class HomeView extends View {
         if (appearanceCache.shadowLayers <= 0) recycleShadows();
         if (!appearanceCache.parallaxEnabled) focusParallax.reset();
         if (!appearanceCache.effectiveLaunchTransitionEnabled()) cancelLaunchTransition();
+        if (!appearanceCache.leftEdgeMenuEnabled && edgeOpen) edge(false);
         applyFocusDamping();
         syncWallpaperLayer();
     }
@@ -772,7 +785,9 @@ final class HomeView extends View {
         else if (rows.isEmpty()) setContentDescription("Marco TV，暂无可见卡片，按菜单键恢复隐藏的卡片");
         else if (row >= 0 && row < rows.size() && !rows.get(row).tiles.isEmpty())
                 setContentDescription(rows.get(row).title + "，" + rows.get(row).tiles.get(rows.get(row).selected).label);
-        else setContentDescription("我的应用，暂无应用，按左键展开菜单添加应用");
+        else setContentDescription(appearanceCache.leftEdgeMenuEnabled
+                ? "我的应用，暂无应用，按左键展开菜单添加应用"
+                : "我的应用，暂无应用，按确定键管理应用或分组");
     }
 
     void resetToApps() {
@@ -2462,6 +2477,13 @@ final class HomeView extends View {
         host.armIdle();
         if(mover.active())return mover.keyDown(code);
         if(edgeOpen){
+            if (isConfirmKey(code)) {
+                if (event.getRepeatCount() == 0) {
+                    keyWake.onConfirmKeyDown();
+                    event.startTracking();
+                }
+                return true;
+            }
             int prevEdge = edgeSelected;
             boolean closedByRight = false;
             if(code==KeyEvent.KEYCODE_DPAD_RIGHT||code==KeyEvent.KEYCODE_BACK){
@@ -2484,12 +2506,12 @@ final class HomeView extends View {
         }
         if (isConfirmKey(code)) {
             if (event.getRepeatCount() == 0) {
-                keyWake.longPressed = false;
+                keyWake.onConfirmKeyDown();
                 event.startTracking();
                 pressSelected(true);
             }
             else if ((event.isLongPress() || event.getRepeatCount() >= 3) && !keyWake.longPressed && row >= 0) {
-                keyWake.longPressed = true;
+                keyWake.onConfirmLongPress();
                 pressSelected(false);
                 host.tileOptions();
             }
@@ -2580,10 +2602,12 @@ final class HomeView extends View {
         int prevSelected = r.selected;
         if (code == KeyEvent.KEYCODE_DPAD_LEFT) {
             if(r.selected==0&&event.getRepeatCount()==0){
-                edgeSelected=0;
-                edge(true);
-                KeySoundPolicy.playNavigation(this, appearanceCache.keySoundEnabled, code);
-                setContentDescription("分类操作栏，"+edgeItems[0]);
+                if (appearanceCache.leftEdgeMenuEnabled) {
+                    edgeSelected=0;
+                    edge(true);
+                    KeySoundPolicy.playNavigation(this, appearanceCache.keySoundEnabled, code);
+                    setContentDescription("分类操作栏，"+edgeItems[0]);
+                }
                 return true;
             }
             r.selected=Math.max(0,r.selected-1);
@@ -2658,15 +2682,14 @@ final class HomeView extends View {
             }
             return true;
         }
-        if(edgeOpen&&isConfirmKey(code)){
-            KeySoundPolicy.playClick(this, appearanceCache.keySoundEnabled);
-            edgeAction();
-            return true;
-        }
         if (isConfirmKey(code)) {
             pressSelected(false);
-            if (keyWake.longPressed) {
-                keyWake.longPressed = false;
+            if (!keyWake.consumeConfirmKeyUp(event != null && event.isCanceled())) {
+                return true;
+            }
+            if (edgeOpen) {
+                KeySoundPolicy.playClick(this, appearanceCache.keySoundEnabled);
+                edgeAction();
                 return true;
             }
             if (row == -2) {

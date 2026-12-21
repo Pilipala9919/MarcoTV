@@ -138,6 +138,8 @@ public final class MainActivity extends Activity {
             };
     WallpaperLibrary wallpaperLibrary;
     BingWallpaperStore bingWallpapers;
+    WallpaperCenterDialog activeWallpaperCenter;
+    AppLockPanel appLock;
     boolean foreground;
     final HomeSetup.ArrivalGate arrivalGate = new HomeSetup.ArrivalGate();
     private boolean isPanelWindowFocused() {
@@ -186,6 +188,9 @@ public final class MainActivity extends Activity {
                     boolean replacing = intent.getBooleanExtra(Intent.EXTRA_REPLACING, false);
                     if (!replacing && cards != null) {
                         cards.removeUninstalledMember(pkg);
+                    }
+                    if (!replacing && appLock != null) {
+                        appLock.removeUninstalled(pkg);
                     }
                     if (AutoLaunchPolicy.clearIfPackageUninstalled(preferences, pkg, replacing)) {
                         cancelPendingAutoLaunch();
@@ -258,6 +263,7 @@ public final class MainActivity extends Activity {
         health=new HealthPanel(this);
         updates=new UpdatePanel(this);
         weather=new WeatherRepository(this);
+        appLock=new AppLockPanel(this);
         recents=new RecentApps(this);
         playback = new NowPlaying(this);
         registerReceiver(playbackAccess, new IntentFilter(PlaybackListenerService.CHANGED));
@@ -366,6 +372,7 @@ public final class MainActivity extends Activity {
         }
         screensaver.resume();
         if (home != null) {
+            home.resetKeyTrackingState();
             home.setIdle(false);
             home.requestFocus();
         }
@@ -879,6 +886,9 @@ public final class MainActivity extends Activity {
                 }
             }
         }
+        if (appLock != null && appLock.requiresPinForLaunch(matched.id, matched.isFolder())) {
+            return;
+        }
         Diagnostics.event("AUTO_LAUNCH_TRIGGERED");
         startTileActivity(matched, false);
     }
@@ -897,6 +907,15 @@ public final class MainActivity extends Activity {
             return;
         }
         if (tile.intent == null) return;
+        if (appLock != null && appLock.requiresPinForLaunch(tile.id, false)) {
+            appLock.guardLaunch(tile.id, tile.label, false, () -> launchUnlocked(tile));
+            return;
+        }
+        launchUnlocked(tile);
+    }
+
+    private void launchUnlocked(Tile tile) {
+        if (tile == null || tile.intent == null) return;
         HomeSetup.endNativeBootCover(this);
         boolean animateFromHome = launchTransitionEnabled()
                 && home != null
@@ -991,6 +1010,10 @@ public final class MainActivity extends Activity {
             files.permission(grants);
             return;
         }
+        if (request == WallpaperCenterDialog.REQ_STORAGE_PERM && activeWallpaperCenter != null) {
+            activeWallpaperCenter.onStoragePermissionResult(grants);
+            return;
+        }
         if (request == CoverManager.READ_COVER) cover.onPermissionResult(grants);
     }
     @Override protected void onSaveInstanceState(Bundle state) {
@@ -1003,6 +1026,7 @@ public final class MainActivity extends Activity {
         if(request==812&&defaultHome!=null){defaultHome.onPickerResult(result);return;}
         if(updates!=null&&updates.result(request))return;
         if (files.result(request,result,data)) return;
+        if (activeWallpaperCenter != null && activeWallpaperCenter.onLocalFileActivityResult(request, result, data)) return;
         if (network.onActivityResult(request)) return;
         cover.onActivityResult(request, result, data);
     }
