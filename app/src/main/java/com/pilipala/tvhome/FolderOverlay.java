@@ -453,7 +453,8 @@ final class FolderOverlay extends FrameLayout {
             canvas.drawRoundRect(cardRect, rad, rad, paint);
             paint.setStyle(Paint.Style.FILL);
 
-            if (host.home != null && host.home.appearanceCache.isFestiveDressActive(System.currentTimeMillis())) {
+            if (emphasis > 0.38f && host.home != null
+                    && host.home.appearanceCache.isFestiveDressActive(System.currentTimeMillis())) {
                 float rawE = focusMotion != null ? focusMotion.spring.value : emphasis;
                 FestiveHatRenderer.drawCardCornerHat(
                         canvas, host, cardRect.right, cardRect.top, w, h,

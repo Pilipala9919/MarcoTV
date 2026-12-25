@@ -14,7 +14,7 @@ def main():
     expected_webp = [
         'pine.webp', 'cards.webp', 'santa.webp', 'bokeh.webp',
         'pocket.webp', 'flap.webp', 'seal.webp', 'paper.webp',
-        'santa_hat.webp',
+        'santa_hat.webp', 'clock_bells.webp', 'clock_snowman.webp',
     ]
     total_bytes = 0
     for name in expected_webp:

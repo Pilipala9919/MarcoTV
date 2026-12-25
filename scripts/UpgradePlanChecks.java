@@ -336,7 +336,13 @@ public final class UpgradePlanChecks {
                 && FestiveDressPolicy.hatWiggleDegrees(1f, 1f) == 0f
                 && FestiveDressPolicy.hatWiggleDegrees(0.24f, 0.24f) < -4.0f
                 && FestiveDressPolicy.hatWiggleDegrees(0.75f, 0.75f) > 2.5f
-                && FestiveDressPolicy.hatWiggleDegrees(Float.NaN, 0.5f) == 0f);
+                && FestiveDressPolicy.hatWiggleDegrees(Float.NaN, 0.5f) == 0f
+                && FestiveDressPolicy.focusHatOpacity(0f) == 0f
+                && FestiveDressPolicy.focusHatOpacity(0.38f) == 0f
+                && FestiveDressPolicy.focusHatOpacity(0.65f) > 0.45f
+                && FestiveDressPolicy.focusHatOpacity(1f) == 1f
+                && FestiveDressPolicy.focusHatDropOffsetPx(0.42f, 0.42f, 60f) < -10f
+                && FestiveDressPolicy.focusHatDropOffsetPx(1f, 1f, 60f) == 0f);
 
         System.out.println("OK " + passed + " upgrade plan checks");
     }

@@ -13,9 +13,10 @@ final class ClockScene {
     static final String[] STYLES={"现代宽体","修长窄体","柔圆错倾","雅致衬线"};
     private static final float[] TILT_FACTORS={-.85f,.65f,-.55f,1f};
     private static Typeface[] sharedFaces;
-    private static Bitmap sharedSantaHat;
-    private static boolean sharedSantaHatLoaded;
-    private static final PorterDuffColorFilter HAT_SHADOW_FILTER=new PorterDuffColorFilter(0xFF06080E,PorterDuff.Mode.SRC_IN);
+    private static Bitmap sharedClockBells;
+    private static Bitmap sharedClockSnowman;
+    private static boolean sharedClockOrnamentsLoaded;
+    private static final PorterDuffColorFilter ORNAMENT_SHADOW_FILTER=new PorterDuffColorFilter(0xFF06080E,PorterDuff.Mode.SRC_IN);
     private final Context appContext;
     private final Typeface[] faces;
     private final int defaultClockSize;
@@ -290,103 +291,85 @@ final class ClockScene {
         String suffix=(month1==12&&dom==24)?" · 平安夜":((month1==12&&dom==25)?" · 圣诞快乐":(inWindow?" · 圣诞季":" · 圣诞快乐"));
         cachedFestiveDate=cachedDate+suffix;
     }
-    private Bitmap getSantaHatBitmap(){
-        if(sharedSantaHat!=null&&!sharedSantaHat.isRecycled())return sharedSantaHat;
-        if(sharedSantaHatLoaded||appContext==null)return null;
+    private void ensureClockOrnamentsLoaded(){
+        if(sharedClockOrnamentsLoaded||appContext==null)return;
         synchronized(ClockScene.class){
-            if(sharedSantaHat!=null&&!sharedSantaHat.isRecycled())return sharedSantaHat;
-            if(sharedSantaHatLoaded)return null;
-            sharedSantaHatLoaded=true;
-            java.io.InputStream in=null;
-            try{
-                in=appContext.getAssets().open("christmas/santa_hat.webp");
-                BitmapFactory.Options opts=new BitmapFactory.Options();
-                opts.inScaled=false;
-                opts.inPreferredConfig=Bitmap.Config.ARGB_8888;
-                sharedSantaHat=BitmapFactory.decodeStream(in,null,opts);
-            }catch(Throwable ignored){
-                sharedSantaHat=null;
-            }finally{
-                if(in!=null)try{in.close();}catch(Throwable ignored){}
-            }
-            return sharedSantaHat;
+            if(sharedClockOrnamentsLoaded)return;
+            sharedClockOrnamentsLoaded=true;
+            sharedClockBells=decodeOrnamentAsset("christmas/clock_bells.webp");
+            sharedClockSnowman=decodeOrnamentAsset("christmas/clock_snowman.webp");
+        }
+    }
+    private Bitmap decodeOrnamentAsset(String assetPath){
+        java.io.InputStream in=null;
+        try{
+            in=appContext.getAssets().open(assetPath);
+            BitmapFactory.Options opts=new BitmapFactory.Options();
+            opts.inScaled=false;
+            opts.inPreferredConfig=Bitmap.Config.ARGB_8888;
+            return BitmapFactory.decodeStream(in,null,opts);
+        }catch(Throwable ignored){
+            return null;
+        }finally{
+            if(in!=null)try{in.close();}catch(Throwable ignored){}
         }
     }
     private void drawFestiveClockNumeralAccents(Canvas c,float ratio,float clockVis,boolean darkInk){
         float clockW=clockRect.width();
         float clockH=clockRect.height();
         if(clockW<=12f||clockH<=12f)return;
+        ensureClockOrnamentsLoaded();
 
-        // 1. Delicate frosty snow-cap shimmer & micro ice-crystal glints along the top contour of the numerals
-        float capY=clockRect.top+Math.max(2.5f,7.5f*ratio);
-        float spanLeft=clockRect.left+clockW*0.04f;
-        float spanRight=clockRect.right-clockW*0.20f;
-        if(spanRight>spanLeft+18f){
-            float segW=(spanRight-spanLeft)/4f;
-            float stroke=Math.max(2.0f,5.2f*ratio);
-            p.setShader(null);
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeCap(Paint.Cap.ROUND);
-            for(int i=0;i<4;i++){
-                if(i==2)continue; // Leave colon gap clean
-                float sx=spanLeft+i*segW+segW*0.14f;
-                float ex=spanLeft+(i+1)*segW-segW*0.14f;
-                if(ex<=sx+4f)continue;
-                float arch=Math.max(1.4f,3.6f*ratio);
-                festivePath.reset();
-                festivePath.moveTo(sx,capY+arch*0.4f);
-                festivePath.quadTo((sx+ex)*0.5f,capY-arch,ex,capY+arch*0.35f);
-                if(darkInk){
-                    p.setStrokeWidth(stroke+1.4f);
-                    p.setColor(Color.argb(Math.round(68f*clockVis),20,30,46));
-                    c.drawPath(festivePath,p);
-                }
-                p.setStrokeWidth(stroke);
-                p.setColor(Color.argb(Math.round((darkInk?236f:196f)*clockVis),250,253,255));
-                c.drawPath(festivePath,p);
-            }
-            p.setStyle(Paint.Style.FILL);
-            // Tiny crisp 4-point snowflake sparkle near top-left numeral crown
-            float spX=spanLeft+segW*0.18f;
-            float spY=capY-Math.max(3f,7f*ratio);
-            float spR=Math.max(2.6f,5.6f*ratio);
-            p.setColor(Color.argb(Math.round((darkInk?215f:210f)*clockVis),darkInk?118:255,darkInk?88:236,darkInk?210:182));
-            festivePath.reset();
-            festivePath.moveTo(spX,spY-spR);
-            festivePath.lineTo(spX+spR*0.28f,spY-spR*0.28f);
-            festivePath.lineTo(spX+spR,spY);
-            festivePath.lineTo(spX+spR*0.28f,spY+spR*0.28f);
-            festivePath.lineTo(spX,spY+spR);
-            festivePath.lineTo(spX-spR*0.28f,spY+spR*0.28f);
-            festivePath.lineTo(spX-spR,spY);
-            festivePath.lineTo(spX-spR*0.28f,spY-spR*0.28f);
-            festivePath.close();
-            c.drawPath(festivePath,p);
-        }
-
-        // 2. Miniature 3D plush Santa hat tilted on the top-right numeral corner
-        Bitmap hat=getSantaHatBitmap();
-        if(hat!=null&&!hat.isRecycled()){
-            float hatW=Math.max(32f,Math.min(118f,clockH*0.74f));
-            float hatH=hatW*(hat.getHeight()/(float)Math.max(1,hat.getWidth()));
-            float pivotX=clockRect.right-hatW*0.13f;
-            float pivotY=clockRect.top+hatH*0.16f;
-            float left=-hatW*0.44f;
-            float top=-hatH*0.62f;
+        // 1. Gleaming 3D golden sleigh bells with holly bow perched at the top-left corner of the time
+        Bitmap bells=sharedClockBells;
+        if(bells!=null&&!bells.isRecycled()){
+            float bellW=Math.max(28f,Math.min(78f,clockH*0.64f));
+            float bellH=bellW*(bells.getHeight()/(float)Math.max(1,bells.getWidth()));
+            float pivotX=clockRect.left+bellW*0.06f;
+            float pivotY=clockRect.top+bellH*0.14f;
+            float left=-bellW*0.52f;
+            float top=-bellH*0.48f;
             int save=c.save();
             c.translate(pivotX,pivotY);
-            c.rotate(15f);
-            int shA=Math.round(76f*clockVis);
+            c.rotate(-12f);
+            int shA=Math.round(78f*clockVis);
             if(shA>2){
-                festiveRect.set(left+hatW*0.014f,top+hatH*0.045f,left+hatW*1.014f,top+hatH*1.045f);
-                imagePaint.setColorFilter(HAT_SHADOW_FILTER);
+                festiveRect.set(left+bellW*0.02f,top+bellH*0.05f,left+bellW*1.02f,top+bellH*1.05f);
+                imagePaint.setColorFilter(ORNAMENT_SHADOW_FILTER);
                 imagePaint.setAlpha(shA);
-                c.drawBitmap(hat,null,festiveRect,imagePaint);
+                c.drawBitmap(bells,null,festiveRect,imagePaint);
             }
-            festiveRect.set(left,top,left+hatW,top+hatH);
+            festiveRect.set(left,top,left+bellW,top+bellH);
             imagePaint.setColorFilter(null);
             imagePaint.setAlpha(Math.round(255f*clockVis));
-            c.drawBitmap(hat,null,festiveRect,imagePaint);
+            c.drawBitmap(bells,null,festiveRect,imagePaint);
+            c.restoreToCount(save);
+        }
+
+        // 2. Adorable 3D miniature snowman standing cheerfully beside the bottom-right shoulder of the time
+        Bitmap snowman=sharedClockSnowman;
+        if(snowman!=null&&!snowman.isRecycled()){
+            float snowH=Math.max(36f,Math.min(96f,clockH*0.86f));
+            float snowW=snowH*(snowman.getWidth()/(float)Math.max(1,snowman.getHeight()));
+            float maxRight=1906f;
+            float pivotX=Math.min(clockRect.right+snowW*0.50f+4f,maxRight-snowW*0.50f);
+            float pivotY=clockRect.bottom-snowH*0.42f+Math.min(12f,clockH*0.10f);
+            float left=-snowW*0.50f;
+            float top=-snowH*0.50f;
+            int save=c.save();
+            c.translate(pivotX,pivotY);
+            c.rotate(4f);
+            int shA=Math.round(82f*clockVis);
+            if(shA>2){
+                festiveRect.set(left+snowW*0.02f,top+snowH*0.05f,left+snowW*1.02f,top+snowH*1.05f);
+                imagePaint.setColorFilter(ORNAMENT_SHADOW_FILTER);
+                imagePaint.setAlpha(shA);
+                c.drawBitmap(snowman,null,festiveRect,imagePaint);
+            }
+            festiveRect.set(left,top,left+snowW,top+snowH);
+            imagePaint.setColorFilter(null);
+            imagePaint.setAlpha(Math.round(255f*clockVis));
+            c.drawBitmap(snowman,null,festiveRect,imagePaint);
             c.restoreToCount(save);
         }
     }

@@ -44,7 +44,7 @@ final class SettingsCatalog {
         specs.put("ambient_source",new int[]{0,1,0});
         specs.put("ambient_sleep_minutes",new int[]{0,240,60});
         specs.put("wallpaper_dim",new int[]{0,100,10});
-        specs.put("wallpaper_builtin",new int[]{0,3,0});
+        specs.put("wallpaper_builtin",new int[]{0,5,0});
         specs.put("recent_size",new int[]{60,120,100});
         specs.put("recent_spacing",new int[]{80,360,210});
         specs.put("recent_tilt",new int[]{0,18,7});

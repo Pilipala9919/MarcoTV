@@ -12,12 +12,14 @@
 | 暖沙丘 | `app/src/main/assets/wallpapers/dunes.jpg` | 蓝调时刻的暖色沙丘 |
 | 极夜山脊 | `app/src/main/assets/wallpapers/aurora.jpg` | 云海、山脊及微弱极光 |
 | 峡谷 | `app/src/main/assets/canyon.jpg` | 暗色砂岩峡谷 |
+| 圣诞松林 · 圣诞姐姐 | `app/src/main/assets/wallpapers/christmas-sister-forest.jpg` | 皮克斯半写实 3D 圣诞姐姐、金铃、麋鹿、圣诞树与飘雪松林 |
+| 暖灯木屋 · 圣诞姐姐 | `app/src/main/assets/wallpapers/christmas-sister-cabin.jpg` | 皮克斯半写实 3D 圣诞姐姐、金铃、麋鹿、圣诞树与暖灯木屋 |
 
 图像中不含时钟、应用图标或桌面组件，运行时按画幅居中覆盖。桌面、时间及动画由应用实时绘制。
 
 ### 节日致谢舞台与桌面圣诞装扮资源（2026 圣诞）
 
-`app/src/main/assets/christmas/` 下的 9 张分层 WebP 图像（`pine.webp`、`cards.webp`、`santa.webp`、`bokeh.webp`、`pocket.webp`、`flap.webp`、`seal.webp`、`paper.webp`、`santa_hat.webp`）由 Pilipala 为 Marco TV 原创生成并分层制作，按 GPL-3.0-only 随仓库发布，分别供 `ChristmasThanksView` OpenGL ES 2.0 混合舞台与遥控器交互拆信，以及 `HomeView`、`AllAppsDrawer` 与 `ClockScene` 节日限定立体圣诞帽装扮实时合成使用。
+`app/src/main/assets/christmas/` 下的 11 张分层 WebP 图像（`pine.webp`、`cards.webp`、`santa.webp`、`bokeh.webp`、`pocket.webp`、`flap.webp`、`seal.webp`、`paper.webp`、`santa_hat.webp`、`clock_bells.webp`、`clock_snowman.webp`）由 Pilipala 为 Marco TV 原创生成并分层制作，按 GPL-3.0-only 随仓库发布，分别供 `ChristmasThanksView` OpenGL ES 2.0 混合舞台与遥控器交互拆信、`HomeView` / `FolderOverlay` / `AllAppsDrawer` 焦点卡片立体圣诞帽装扮，以及 `ClockScene` 右上角时间金色铃铛与迷你雪人环绕装扮实时合成使用。
 `app/src/main/assets/brand/` 下的 `tv-wordmark-white.png` 与 `tv-wordmark-ink.png` 自 [MarcoTV 品牌视觉手册 v1.1.0](docs/brand/README.md)（基准修订 `a2f48dd`）标准横版字标等比导出，不作任何字形重排或描边改动。
 
 ## 品牌视觉与图标

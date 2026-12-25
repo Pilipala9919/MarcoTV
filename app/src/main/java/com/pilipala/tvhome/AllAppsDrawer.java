@@ -1160,7 +1160,8 @@ final class AllAppsDrawer {
             }
 
             @Override protected void onDraw(Canvas canvas) {
-                if (host.home == null || !host.home.appearanceCache.isFestiveDressActive(System.currentTimeMillis())) {
+                if (emphasis <= 0.38f || host.home == null
+                        || !host.home.appearanceCache.isFestiveDressActive(System.currentTimeMillis())) {
                     return;
                 }
                 int fw = face.getWidth();

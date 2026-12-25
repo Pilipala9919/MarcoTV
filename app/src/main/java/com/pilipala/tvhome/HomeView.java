@@ -2122,7 +2122,7 @@ final class HomeView extends View {
                     alphaColor(DesignTokens.TEXT_WHITE, opacity), Paint.Align.CENTER);
             canvas.restore();
         }
-        if (frameFestiveDressActive) {
+        if (frameFestiveDressActive && emphasis > 0.38f) {
             FestiveHatRenderer.drawCardCornerHat(
                     canvas, host, rect.right, rect.top, w, h,
                     emphasis, rawEmphasis, opacity, artworkPaint, iconBounds);

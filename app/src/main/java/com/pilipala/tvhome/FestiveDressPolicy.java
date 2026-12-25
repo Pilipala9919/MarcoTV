@@ -100,6 +100,49 @@ final class FestiveDressPolicy {
     }
 
     /**
+     * Returns the opacity ({@code 0..1}) of the focus-following card Santa hat.
+     *
+     * <p>Unfocused cards ({@code clampedEmphasis <= 0.38f}) return strictly {@code 0f} so the
+     * desktop keeps its clean minimalist grid without repetitive cloned hats; only the currently
+     * focused card smoothly reveals its 3D plush Santa hat as focus arrives.
+     */
+    static float focusHatOpacity(float clampedEmphasis) {
+        if (!Float.isFinite(clampedEmphasis)) {
+            return 0f;
+        }
+        float e = Math.max(0f, Math.min(1f, clampedEmphasis));
+        if (e <= 0.38f) {
+            return 0f;
+        }
+        if (e >= 0.92f) {
+            return 1f;
+        }
+        float t = (e - 0.38f) / (0.92f - 0.38f);
+        return t * t * (3f - 2f * t);
+    }
+
+    /**
+     * Vertical landing offset (in pixels, {@code <= 0} while descending, subtle {@code > 0}
+     * plush cushion on spring overshoot, {@code 0f} when settled) as the Santa hat lands onto
+     * the newly focused card's top-right corner.
+     */
+    static float focusHatDropOffsetPx(float clampedEmphasis, float rawEmphasis, float hatHeight) {
+        if (!Float.isFinite(clampedEmphasis) || !Float.isFinite(rawEmphasis)
+                || !Float.isFinite(hatHeight) || hatHeight <= 0f) {
+            return 0f;
+        }
+        float e = Math.max(0f, Math.min(1f, clampedEmphasis));
+        float overshoot = Math.max(-0.15f, Math.min(0.15f, rawEmphasis - e));
+        if (e >= 0.998f && Math.abs(overshoot) <= 0.001f) {
+            return 0f;
+        }
+        float vis = focusHatOpacity(e);
+        float airborneLift = -(1f - vis) * hatHeight * 0.22f;
+        float cushionDip = overshoot * hatHeight * 0.14f;
+        return airborneLift + cushionDip;
+    }
+
+    /**
      * Computes a damped inertial hat-tip wiggle in degrees ({@code ~ -5.0° -> +3.4° -> 0°}) driven
      * purely by the card's focus emphasis progress and spring overshoot—zero extra timers, zero
      * background redraws when settled at {@code emphasis == 0} or {@code emphasis == 1}.

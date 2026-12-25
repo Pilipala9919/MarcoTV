@@ -11,8 +11,8 @@ import android.view.WindowManager;
 import java.io.*;
 
 final class WallpaperSource {
-    static final String[] TITLES={"雾蓝海岸","暖沙丘","极夜山脊","旧版峡谷"};
-    static final String[] ASSETS={"wallpapers/coast.jpg","wallpapers/dunes.jpg","wallpapers/aurora.jpg","canyon.jpg"};
+    static final String[] TITLES={"雾蓝海岸","暖沙丘","极夜山脊","旧版峡谷","圣诞松林 · 圣诞姐姐","暖灯木屋 · 圣诞姐姐"};
+    static final String[] ASSETS={"wallpapers/coast.jpg","wallpapers/dunes.jpg","wallpapers/aurora.jpg","canyon.jpg","wallpapers/christmas-sister-forest.jpg","wallpapers/christmas-sister-cabin.jpg"};
     static Bitmap load(Context context){
         SharedPreferences p=context.getSharedPreferences("home",0);
         return load(context,p.getString("wallpaper",""),p.getInt("wallpaper_builtin",0));

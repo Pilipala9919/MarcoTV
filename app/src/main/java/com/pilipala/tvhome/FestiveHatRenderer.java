@@ -66,15 +66,18 @@ final class FestiveHatRenderer {
     }
 
     /**
-     * Draws the 3D plush Santa hat straddling a rounded card's top-right corner ({@code cardRight},
-     * {@code cardTop}), tilting with {@link FestiveDressPolicy#hatWiggleDegrees(float, float)}.
+     * Draws the focus-following 3D plush Santa hat straddling the focused card's top-right corner
+     * ({@code cardRight}, {@code cardTop}), gently landing and tilting with
+     * {@link FestiveDressPolicy#hatWiggleDegrees(float, float)}. Unfocused cards skip drawing.
      */
     static void drawCardCornerHat(Canvas canvas, Context context,
                                   float cardRight, float cardTop,
                                   float cardWidth, float cardHeight,
                                   float clampedEmphasis, float rawEmphasis,
                                   float opacity, Paint paint, RectF scratchDst) {
-        if (canvas == null || paint == null || scratchDst == null || opacity <= 0.01f) {
+        float focusAlpha = FestiveDressPolicy.focusHatOpacity(clampedEmphasis);
+        float clampedAlpha = Math.max(0f, Math.min(1f, opacity)) * focusAlpha;
+        if (canvas == null || paint == null || scratchDst == null || clampedAlpha <= 0.01f) {
             return;
         }
         Bitmap hat = getHatBitmap(context);
@@ -87,11 +90,11 @@ final class FestiveHatRenderer {
         }
         float hatH = hatW * (hat.getHeight() / (float) Math.max(1, hat.getWidth()));
         float wiggleDeg = FestiveDressPolicy.hatWiggleDegrees(clampedEmphasis, rawEmphasis);
-        float clampedAlpha = Math.max(0f, Math.min(1f, opacity));
+        float dropOffsetY = FestiveDressPolicy.focusHatDropOffsetPx(clampedEmphasis, rawEmphasis, hatH);
 
         // Pivot right on the card's top-right corner shoulder so wiggle rotates around the fur cuff
         float pivotX = cardRight - hatW * 0.14f;
-        float pivotY = cardTop + hatH * 0.12f;
+        float pivotY = cardTop + hatH * 0.12f + dropOffsetY;
         float left = -hatW * 0.44f;
         float top = -hatH * 0.62f;
 
@@ -102,8 +105,8 @@ final class FestiveHatRenderer {
         canvas.translate(pivotX, pivotY);
         canvas.rotate(BASE_CORNER_TILT_DEG + wiggleDeg);
 
-        // 1. Soft contact shadow onto the card's top-right corner
-        int shadowAlpha = Math.round(74f * clampedAlpha);
+        // 1. Soft contact shadow onto the card's top-right corner (strengthens as hat lands)
+        int shadowAlpha = Math.round(74f * clampedAlpha * focusAlpha);
         if (shadowAlpha > 2) {
             float shadowDx = hatW * 0.012f;
             float shadowDy = hatH * 0.042f;
