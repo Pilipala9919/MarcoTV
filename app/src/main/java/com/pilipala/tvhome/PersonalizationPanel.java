@@ -32,6 +32,7 @@ final class PersonalizationPanel extends LinearLayout {
     private final Map<String, View> groups = new LinkedHashMap<>();
     private TvDialog page;
     private ChoiceMenu focusDamping;
+    private ChoiceMenu festiveDress;
     private ChoiceMenu clockStyle;
     private ChoiceMenu clockColorMode;
     private ChoiceMenu weatherSource;
@@ -47,6 +48,8 @@ final class PersonalizationPanel extends LinearLayout {
         super(host);
         this.host = host;
         setOrientation(VERTICAL);
+        setPadding(dp(4), dp(4), dp(4), dp(8));
+        TvFocusGuards.allowFocusOverflow(this);
         setDescendantFocusability(FOCUS_AFTER_DESCENDANTS);
 
         section("cards", "桌面卡片与动效");
@@ -77,6 +80,17 @@ final class PersonalizationPanel extends LinearLayout {
         booleanToggle("应用启动转场", LaunchTransitionModel.PREF_KEY, true,
                 "已开启 · 打开应用时磁贴放大 1.15 倍淡出",
                 "已关闭 · 立即直接启动应用", null);
+        festiveDress = new ChoiceMenu(host, "节日限定桌面装扮", FestiveDressPolicy.LABELS,
+                FestiveDressPolicy.clampMode(host.preferences.getInt(
+                        FestiveDressPolicy.PREF_KEY, FestiveDressPolicy.MODE_AUTO_CHRISTMAS)), value -> {
+            host.preferences.edit().putInt(FestiveDressPolicy.PREF_KEY, FestiveDressPolicy.clampMode(value)).apply();
+            host.home.refreshAppearance();
+            host.home.invalidate();
+        }, () -> selectScene("festive_dress_mode"));
+        festiveDress.setOnBeforeOpen(() -> collapseAllExcept(null));
+        LinearLayout.LayoutParams festiveParams = new LinearLayout.LayoutParams(-1, -2);
+        festiveParams.bottomMargin = dp(6);
+        addView(festiveDress, festiveParams);
 
         section("clock", "时间与屏保");
         clockStyle = new ChoiceMenu(host, "时钟字体", ClockScene.STYLES, host.preferences.getInt("clock_style", 0), value -> {
@@ -187,6 +201,7 @@ final class PersonalizationPanel extends LinearLayout {
 
     private void collapseAllExcept(ParameterCard keep) {
         if (focusDamping != null && focusDamping.isExpanded()) focusDamping.closeMenu(false);
+        if (festiveDress != null && festiveDress.isExpanded()) festiveDress.closeMenu(false);
         if (clockStyle != null && clockStyle.isExpanded()) clockStyle.closeMenu(false);
         if (clockColorMode != null && clockColorMode.isExpanded()) clockColorMode.closeMenu(false);
         if (weatherSource != null && weatherSource.isExpanded()) weatherSource.closeMenu(false);
@@ -199,6 +214,10 @@ final class PersonalizationPanel extends LinearLayout {
     private boolean handleBack() {
         if (focusDamping != null && focusDamping.isExpanded()) {
             focusDamping.closeMenu(true);
+            return true;
+        }
+        if (festiveDress != null && festiveDress.isExpanded()) {
+            festiveDress.closeMenu(true);
             return true;
         }
         if (clockStyle != null && clockStyle.isExpanded()) {
@@ -555,6 +574,7 @@ final class PersonalizationPanel extends LinearLayout {
         boolean autoComposeWasOff = !host.preferences.getBoolean("auto_compose_tiles", true);
         SharedPreferences.Editor editor = host.preferences.edit();
         editor.putInt("focus_damping_mode", MotionSpring.MODE_STEADY);
+        editor.putInt(FestiveDressPolicy.PREF_KEY, FestiveDressPolicy.MODE_AUTO_CHRISTMAS);
         editor.putInt("clock_style", 0);
         editor.putInt("clock_color_mode", 0);
         editor.putInt("weather_source", 0);
@@ -570,6 +590,10 @@ final class PersonalizationPanel extends LinearLayout {
         editor.apply();
         focusDamping.setValue(MotionSpring.MODE_STEADY);
         focusDamping.closeMenu(false);
+        if (festiveDress != null) {
+            festiveDress.setValue(FestiveDressPolicy.MODE_AUTO_CHRISTMAS);
+            festiveDress.closeMenu(false);
+        }
         clockStyle.setValue(0);
         clockStyle.closeMenu(false);
         clockColorMode.setValue(0);

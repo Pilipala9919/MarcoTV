@@ -142,4 +142,8 @@ CLAUDE.md
 !scripts/test_shelf_groups.py
 !scripts/RemoteNoticePolicyChecks.java
 !scripts/test_remote_notice.py
+!scripts/FocusAndTlsChecks.java
+!scripts/test_focus_and_tls.py
+!scripts/UpgradePlanChecks.java
+!scripts/test_upgrade_plan.py
 !scripts/release_local.ps1

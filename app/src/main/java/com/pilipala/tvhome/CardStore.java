@@ -38,6 +38,233 @@ final class CardStore {
     void setInputIcon(String id, String iconKey) {
         prefs.edit().putString("icon:" + id, InputSourcePolicy.normalizeIconKey(iconKey)).apply();
     }
+
+    /**
+     * Records physical HDMI port numbers for live passthrough inputs and automatically migrates
+     * user card customizations, shelf memberships, and auto-launch bindings when an OEM firmware
+     * (e.g. TCL Android 14) rotates the hardware suffix of a passthrough {@code TvInputInfo} ID.
+     */
+    void reconcileHdmiInputs(Map<String, String> currentIdToRawLabel, SharedPreferences homePrefs) {
+        if (currentIdToRawLabel == null || currentIdToRawLabel.isEmpty()) return;
+        synchronized (ShelfGroupModel.SHELF_LOCK) {
+            synchronized (FolderModel.FOLDER_LOCK) {
+                Map<String, ?> snapshot = prefs.getAll();
+                Map<String, Integer> savedPorts = new LinkedHashMap<>();
+                for (Map.Entry<String, ?> entry : snapshot.entrySet()) {
+                    String k = entry.getKey();
+                    if (k.startsWith("hdmi_port:")) {
+                        String id = k.substring("hdmi_port:".length());
+                        if (entry.getValue() instanceof Integer) {
+                            int p = (Integer) entry.getValue();
+                            if (p > 0) savedPorts.put(id, p);
+                        }
+                    }
+                }
+                // Only infer fallback port from immutable input ID tail when hdmi_port:<id> was never recorded;
+                // never infer from user-editable card names or auto-launch labels.
+                for (String k : snapshot.keySet()) {
+                    if (k.startsWith("name:") || k.startsWith("icon:") || k.startsWith("size:") || k.startsWith("cover:")) {
+                        String id = k.substring(k.indexOf(':') + 1);
+                        if (!savedPorts.containsKey(id) && !InputSourcePolicy.servicePackageOfInputId(id).isEmpty()) {
+                            int inferred = InputSourcePolicy.extractHdmiPort(id, "");
+                            if (inferred > 0) savedPorts.put(id, inferred);
+                        }
+                    }
+                }
+                if (homePrefs != null) {
+                    AutoLaunchPolicy.Target auto = AutoLaunchPolicy.read(homePrefs);
+                    if (!auto.isEmpty() && auto.kind == AutoLaunchPolicy.KIND_INPUT && !savedPorts.containsKey(auto.id)) {
+                        int inferred = InputSourcePolicy.extractHdmiPort(auto.id, "");
+                        if (inferred > 0) savedPorts.put(auto.id, inferred);
+                    }
+                }
+
+                Map<String, String> rawRemap = InputSourcePolicy.reconcileChangedHdmiIds(currentIdToRawLabel, savedPorts);
+                Map<String, String> remapped = new LinkedHashMap<>();
+                for (Map.Entry<String, String> e : rawRemap.entrySet()) {
+                    if (e.getKey() != null && e.getValue() != null && !e.getKey().equals(e.getValue())) {
+                        remapped.put(e.getKey(), e.getValue());
+                    }
+                }
+
+                SharedPreferences.Editor edit = prefs.edit();
+                boolean dirty = false;
+
+                if (!remapped.isEmpty()) {
+                    dirty = true;
+                    migrateInputsBatchLocked(edit, snapshot, remapped, homePrefs);
+                    for (int i = 0; i < remapped.size(); i++) {
+                        Diagnostics.event("HDMI_PORT_ID_RECONCILED");
+                    }
+                }
+
+                for (Map.Entry<String, String> cur : currentIdToRawLabel.entrySet()) {
+                    int port = InputSourcePolicy.extractHdmiPort(cur.getKey(), cur.getValue());
+                    if (port > 0) {
+                        Object prev = snapshot.get("hdmi_port:" + cur.getKey());
+                        if (!(prev instanceof Integer) || ((Integer) prev) != port || remapped.containsKey(cur.getKey())) {
+                            edit.putInt("hdmi_port:" + cur.getKey(), port);
+                            dirty = true;
+                        }
+                    }
+                }
+                if (dirty) {
+                    edit.apply();
+                }
+            }
+        }
+    }
+
+    private void migrateInputsBatchLocked(SharedPreferences.Editor edit,
+                                          Map<String, ?> snapshot,
+                                          Map<String, String> remapped,
+                                          SharedPreferences homePrefs) {
+        String[] prefixes = new String[]{"name:", "icon:", "size:", "cover:"};
+        // 1. Snapshot all per-card attributes from pre-migration state so swaps (A <-> B) and chains
+        //    (A -> B, B -> C) never overwrite or lose attributes.
+        Map<String, String> stagedAttrs = new LinkedHashMap<>();
+        for (Map.Entry<String, String> move : remapped.entrySet()) {
+            String oldId = move.getKey();
+            String newId = move.getValue();
+            for (String prefix : prefixes) {
+                Object val = snapshot.get(prefix + oldId);
+                if (val instanceof String && !((String) val).isEmpty()) {
+                    stagedAttrs.put(prefix + newId, (String) val);
+                }
+                edit.remove(prefix + oldId);
+            }
+            edit.remove("hdmi_port:" + oldId);
+        }
+        for (Map.Entry<String, String> attr : stagedAttrs.entrySet()) {
+            String targetKey = attr.getKey();
+            String targetId = targetKey.substring(targetKey.indexOf(':') + 1);
+            // Write staged attribute if target had no prior value or target itself was vacated in this batch.
+            if (!snapshot.containsKey(targetKey) || remapped.containsKey(targetId)) {
+                edit.putString(targetKey, attr.getValue());
+            }
+        }
+
+        // 2. Stage custom cover files via temporary files so A <-> B cover swaps never collide.
+        Map<String, File> stagedCovers = new LinkedHashMap<>();
+        int idx = 0;
+        for (Map.Entry<String, String> move : remapped.entrySet()) {
+            String oldId = move.getKey();
+            File oldImg = imageFile(oldId);
+            if (oldImg.isFile()) {
+                File tmp = new File(context.getFilesDir(), "hdmi-cover-swap-" + (idx++) + ".tmp");
+                tmp.delete();
+                if (oldImg.renameTo(tmp)) {
+                    stagedCovers.put(move.getValue(), tmp);
+                }
+                ArtworkCache.remove("cover:" + oldId);
+            }
+        }
+        for (Map.Entry<String, File> cov : stagedCovers.entrySet()) {
+            String newId = cov.getKey();
+            File tmp = cov.getValue();
+            File dst = imageFile(newId);
+            ArtworkCache.remove("cover:" + newId);
+            if (!dst.isFile() || remapped.containsKey(newId)) {
+                dst.delete();
+                if (!tmp.renameTo(dst)) tmp.delete();
+            } else {
+                tmp.delete();
+            }
+        }
+
+        // 3. Batch-remap all membership sets in cards preferences in single passes.
+        for (String setKey : new String[]{
+                "favorites", "hidden", "pinned",
+                ShelfGroupModel.PREF_TV_ADD, ShelfGroupModel.PREF_TV_REMOVE, ShelfGroupModel.PREF_OTHER_REMOVE}) {
+            Set<String> orig = set(setKey);
+            Set<String> updated = remapSetBatch(orig, remapped);
+            if (!updated.equals(orig)) {
+                edit.putStringSet(setKey, updated);
+            }
+        }
+
+        // 4. Batch-remap pin_order, custom shelf groups, and folders.
+        List<String> origPins = FolderModel.readPinOrder(prefs);
+        List<String> nextPins = remapListBatch(origPins, remapped);
+        if (!nextPins.equals(origPins)) {
+            edit.putString("pin_order", joinOrder(nextPins));
+        }
+
+        for (String groupId : customGroupIds()) {
+            List<String> origMembers = customGroupMembers(groupId);
+            List<String> nextMembers = remapListBatch(origMembers, remapped);
+            if (!nextMembers.equals(origMembers)) {
+                edit.putString(groupId, ShelfGroupModel.encodeList(nextMembers));
+            }
+        }
+
+        for (String folderId : folderIds()) {
+            List<String> origMembers = folderMembers(folderId);
+            List<String> nextMembers = remapListBatch(origMembers, remapped);
+            if (!nextMembers.equals(origMembers)) {
+                edit.putString(folderId, FolderModel.encodeMembers(nextMembers));
+            }
+        }
+
+        // 5. Batch-remap all shelf order strings & AutoLaunch target in home preferences.
+        if (homePrefs != null) {
+            SharedPreferences.Editor homeEdit = homePrefs.edit();
+            boolean homeDirty = false;
+            Map<String, ?> homeSnap = homePrefs.getAll();
+            for (Map.Entry<String, ?> he : homeSnap.entrySet()) {
+                String hk = he.getKey();
+                if (("order_inputs".equals(hk) || "order_favorites".equals(hk)
+                        || "order_tv".equals(hk) || "order_other".equals(hk)
+                        || hk.startsWith("order_group:"))
+                        && he.getValue() instanceof String) {
+                    String rawOrder = (String) he.getValue();
+                    if (!rawOrder.isEmpty()) {
+                        List<String> origOrder = Arrays.asList(rawOrder.split("\\|"));
+                        List<String> nextOrder = remapListBatch(origOrder, remapped);
+                        if (!nextOrder.equals(origOrder)) {
+                            homeEdit.putString(hk, joinOrder(nextOrder));
+                            homeDirty = true;
+                        }
+                    }
+                }
+            }
+            AutoLaunchPolicy.Target auto = AutoLaunchPolicy.read(homePrefs);
+            if (!auto.isEmpty() && auto.kind == AutoLaunchPolicy.KIND_INPUT && remapped.containsKey(auto.id)) {
+                homeEdit.putString(AutoLaunchPolicy.PREF_ID, remapped.get(auto.id));
+                homeDirty = true;
+            }
+            if (homeDirty) homeEdit.apply();
+        }
+
+        // 6. Batch-remap parental AppLock locked IDs if any input source was PIN-protected.
+        SharedPreferences lockPrefs = context.getSharedPreferences(AppLockPolicy.PREFS_NAME, Context.MODE_PRIVATE);
+        Set<String> rawLocked = lockPrefs.getStringSet(AppLockPolicy.KEY_LOCKED_IDS, null);
+        if (rawLocked != null && !rawLocked.isEmpty()) {
+            Set<String> nextLocked = remapSetBatch(rawLocked, remapped);
+            if (!nextLocked.equals(rawLocked)) {
+                lockPrefs.edit().putStringSet(AppLockPolicy.KEY_LOCKED_IDS, nextLocked).apply();
+            }
+        }
+    }
+
+    private static Set<String> remapSetBatch(Set<String> input, Map<String, String> remapped) {
+        LinkedHashSet<String> out = new LinkedHashSet<>(input.size());
+        for (String item : input) {
+            String mapped = remapped.get(item);
+            out.add(mapped != null ? mapped : item);
+        }
+        return out;
+    }
+
+    private static List<String> remapListBatch(List<String> input, Map<String, String> remapped) {
+        LinkedHashSet<String> dedup = new LinkedHashSet<>(input.size());
+        for (String item : input) {
+            if (item == null || item.isEmpty()) continue;
+            String mapped = remapped.get(item);
+            dedup.add(mapped != null ? mapped : item);
+        }
+        return new ArrayList<>(dedup);
+    }
     String manual(String id) {
         return prefs.getString("manual:"+id, "");
     }

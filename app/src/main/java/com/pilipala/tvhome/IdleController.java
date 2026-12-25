@@ -15,10 +15,21 @@ final class IdleController {
 
     IdleController(MainActivity host) {
         this.host = host;
-        idle = () -> {
-            if (host.foreground && !host.dialogs.open() && !host.home.isMoving() && !host.recents.visible
-                    && (host.phone == null || !host.phone.active())
-                    && (host.cast == null || !host.cast.isPlaying())) host.home.setIdle(true);
+        idle = new Runnable() {
+            @Override public void run() {
+                if (!host.foreground || host.dialogs.open() || (host.cast != null && host.cast.isPlaying())) {
+                    return;
+                }
+                if (host.home.isMoving() || host.recents.visible
+                        || (host.phone != null && host.phone.busyForIdle())) {
+                    if (idleClockEnabled()) {
+                        int retrySec = Math.max(5, host.preferences.getInt("idle_seconds", 30));
+                        host.handler.postDelayed(this, retrySec * 1000L);
+                    }
+                    return;
+                }
+                host.home.setIdle(true);
+            }
         };
         releaseScreen = () -> {
             if (!host.foreground) return;
@@ -42,8 +53,6 @@ final class IdleController {
             return;
         }
         if (host.foreground && !host.dialogs.open()
-                && (host.phone == null || !host.phone.active())
-                && (host.recents == null || !host.recents.visible)
                 && (host.cast == null || !host.cast.isPlaying())) {
             host.handler.postDelayed(idle, seconds * 1000L);
         }

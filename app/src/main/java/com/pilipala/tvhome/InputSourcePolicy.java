@@ -174,6 +174,147 @@ final class InputSourcePolicy {
         return new String[]{comp.substring(0, slash), comp.substring(slash + 1)};
     }
 
+    /**
+     * Extracts the TvInputService package prefix from a standard {@code TvInputInfo.getId()}
+     * (e.g. {@code "com.tcl.tvinput/.passthrough.TclPassthroughService/HW1413744128"} ->
+     * {@code "com.tcl.tvinput"}), or empty string for non-passthrough / OEM fallback IDs.
+     */
+    static String servicePackageOfInputId(String inputId) {
+        if (inputId == null || inputId.isEmpty() || isOemFallbackId(inputId)) return "";
+        int slash = inputId.indexOf('/');
+        if (slash <= 0) return "";
+        String pkg = inputId.substring(0, slash).trim();
+        return pkg.contains(":") ? "" : pkg;
+    }
+
+    /**
+     * Extracts an unambiguous physical HDMI port number (1..8) from a passthrough input's raw
+     * system label or terminal ID token (e.g. {@code "HDMI 1"}, {@code "HDMI-2 (ARC)"},
+     * {@code ".../HDMI3"}), ignoring opaque multi-digit hardware hashes such as {@code HW1413744128}.
+     *
+     * @return HDMI port number in {@code 1..8}, or {@code 0} when not an unambiguous HDMI port.
+     */
+    static int extractHdmiPort(String inputId, String rawLabel) {
+        int fromLabel = findHdmiDigit(rawLabel);
+        if (fromLabel > 0) return fromLabel;
+        if (inputId != null && !isOemFallbackId(inputId)) {
+            int lastSlash = inputId.lastIndexOf('/');
+            String tail = lastSlash >= 0 ? inputId.substring(lastSlash + 1) : inputId;
+            return findHdmiDigit(tail);
+        }
+        return 0;
+    }
+
+    private static int findHdmiDigit(String text) {
+        if (text == null || text.isEmpty()) return 0;
+        String s = text.toLowerCase(Locale.ROOT);
+        int idx = s.indexOf("hdmi");
+        while (idx >= 0) {
+            int p = idx + 4;
+            while (p < s.length()) {
+                char ch = s.charAt(p);
+                if (ch == ' ' || ch == '-' || ch == '_' || ch == '#') {
+                    p++;
+                } else {
+                    break;
+                }
+            }
+            if (p < s.length()) {
+                char d = s.charAt(p);
+                if (d >= '1' && d <= '8') {
+                    char next = (p + 1 < s.length()) ? s.charAt(p + 1) : '\0';
+                    boolean nextIsDigit = Character.isDigit(next);
+                    boolean nextIsAsciiLetter = (next >= 'a' && next <= 'z');
+                    boolean isSpecVersion = (next == '.' && p + 2 < s.length() && Character.isDigit(s.charAt(p + 2)));
+                    if (!nextIsDigit && !nextIsAsciiLetter && !isSpecVersion) {
+                        return d - '0';
+                    }
+                }
+            }
+            idx = s.indexOf("hdmi", idx + 4);
+        }
+        return 0;
+    }
+
+    /**
+     * Reconciles drifted passthrough {@code TvInputInfo} IDs across firmware updates or service
+     * restarts (e.g. Android 14 TCL TVs where {@code HW1413744128} becomes {@code HW1413744132}
+     * for physical HDMI 1). Maps {@code oldId -> newId} ONLY when:
+     * 1. {@code oldId} is absent from {@code currentIdToRawLabel};
+     * 2. {@code oldId} has a known HDMI port (1..8) and {@code TvInputService} package;
+     * 3. Exactly ONE unmatched current passthrough input in the same {@code TvInputService}
+     *    package exposes that exact HDMI port number.
+     */
+    static Map<String, String> reconcileChangedHdmiIds(Map<String, String> currentIdToRawLabel,
+                                                       Map<String, Integer> savedIdToHdmiPort) {
+        if (currentIdToRawLabel == null || currentIdToRawLabel.isEmpty()
+                || savedIdToHdmiPort == null || savedIdToHdmiPort.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Set<String> unchangedIds = new HashSet<>();
+        Map<String, Integer> currentPorts = new LinkedHashMap<>();
+        for (Map.Entry<String, String> cur : currentIdToRawLabel.entrySet()) {
+            String curId = cur.getKey();
+            int curPort = extractHdmiPort(curId, cur.getValue());
+            currentPorts.put(curId, curPort);
+            Integer savedPort = savedIdToHdmiPort.get(curId);
+            if (savedPort != null && savedPort > 0 && (curPort <= 0 || curPort == savedPort)) {
+                // Exact ID is still present at the same physical HDMI port (or has no contradictory port).
+                unchangedIds.add(curId);
+            }
+        }
+
+        Map<String, List<String>> availableByPkgAndPort = new HashMap<>();
+        for (Map.Entry<String, String> cur : currentIdToRawLabel.entrySet()) {
+            String curId = cur.getKey();
+            if (unchangedIds.contains(curId)) continue;
+            String pkg = servicePackageOfInputId(curId);
+            Integer portObj = currentPorts.get(curId);
+            int port = portObj == null ? 0 : portObj;
+            if (pkg.isEmpty() || port <= 0) continue;
+            String bucketKey = pkg + "#hdmi" + port;
+            List<String> bucket = availableByPkgAndPort.get(bucketKey);
+            if (bucket == null) {
+                bucket = new ArrayList<>(2);
+                availableByPkgAndPort.put(bucketKey, bucket);
+            }
+            bucket.add(curId);
+        }
+        if (availableByPkgAndPort.isEmpty()) return Collections.emptyMap();
+
+        Map<String, List<String>> missingByPkgAndPort = new HashMap<>();
+        for (Map.Entry<String, Integer> saved : savedIdToHdmiPort.entrySet()) {
+            String oldId = saved.getKey();
+            if (unchangedIds.contains(oldId)) continue;
+            Integer portObj = saved.getValue();
+            int port = portObj == null ? 0 : portObj;
+            if (port <= 0) continue;
+            String pkg = servicePackageOfInputId(oldId);
+            if (pkg.isEmpty()) continue;
+            String bucketKey = pkg + "#hdmi" + port;
+            List<String> list = missingByPkgAndPort.get(bucketKey);
+            if (list == null) {
+                list = new ArrayList<>(2);
+                missingByPkgAndPort.put(bucketKey, list);
+            }
+            list.add(oldId);
+        }
+
+        Map<String, String> remapped = new LinkedHashMap<>();
+        for (Map.Entry<String, List<String>> entry : missingByPkgAndPort.entrySet()) {
+            List<String> oldIds = entry.getValue();
+            List<String> newIds = availableByPkgAndPort.get(entry.getKey());
+            if (oldIds != null && oldIds.size() == 1 && newIds != null && newIds.size() == 1) {
+                String from = oldIds.get(0);
+                String to = newIds.get(0);
+                if (!from.equals(to)) {
+                    remapped.put(from, to);
+                }
+            }
+        }
+        return remapped;
+    }
+
     private static String safeLower(String value) {
         return value == null ? "" : value.toLowerCase(Locale.ROOT);
     }

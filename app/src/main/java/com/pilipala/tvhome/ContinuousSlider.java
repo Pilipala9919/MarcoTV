@@ -139,7 +139,8 @@ final class ContinuousSlider extends View {
             paint.setStrokeWidth(dp(3));
             paint.setColor(0xFF536373);
             c.drawLine(left,y,right,y,paint);
-            float knob=left+(right-left)*(displayedValue-min)/(float)(max-min);
+            float inlineRatio=max>min?(displayedValue-min)/(float)(max-min):0f;
+            float knob=left+(right-left)*inlineRatio;
             paint.setColor(0xFFA9DCE2);
             c.drawLine(left,y,knob,y,paint);
             c.drawCircle(knob,y,dp(4+2*focusProgress),paint);
@@ -158,7 +159,8 @@ final class ContinuousSlider extends View {
         paint.setStrokeCap(Paint.Cap.ROUND);
         paint.setStrokeWidth(dp(4));
         c.drawLine(p,y,right,y,paint);
-        float knob=p+(right-p)*(displayedValue-min)/(float)(max-min);
+        float fullRatio=max>min?(displayedValue-min)/(float)(max-min):0f;
+        float knob=p+(right-p)*fullRatio;
         paint.setColor(0xFFA9DCE2);
         c.drawLine(p,y,knob,y,paint);
         c.drawCircle(knob,y,dp(7+2*focusProgress),paint);

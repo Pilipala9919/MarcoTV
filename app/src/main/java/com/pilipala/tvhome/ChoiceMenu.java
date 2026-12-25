@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.pilipala.tvhome;
 
+import android.animation.ArgbEvaluator;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.graphics.drawable.GradientDrawable;
 import android.view.KeyEvent;
 import android.view.View;
 import android.widget.Button;
@@ -14,6 +16,7 @@ import android.widget.RadioButton;
 
 /** Discrete choices use a menu; only continuous values use a slider. */
 final class ChoiceMenu extends LinearLayout {
+    private static final ArgbEvaluator COLORS = new ArgbEvaluator();
     interface Listener {
         void changed(int value);
     }
@@ -22,8 +25,10 @@ final class ChoiceMenu extends LinearLayout {
     private final Listener listener;
     private final Runnable focused;
     private final Button heading;
+    private final GradientDrawable headingBg;
     private final LinearLayout menu;
     private final RadioButton[] options;
+    private final GradientDrawable[] optionBgs;
     private Runnable onBeforeOpen;
     private Listener onOptionConfirmed;
     private int value;
@@ -41,6 +46,7 @@ final class ChoiceMenu extends LinearLayout {
         this.focused=focused;
         this.value=Math.max(0,Math.min(names.length-1,value));
         setOrientation(VERTICAL);
+        TvFocusGuards.allowFocusOverflow(this);
         heading=new Button(context);
         heading.setAllCaps(false);
         heading.setTextSize(13);
@@ -51,11 +57,22 @@ final class ChoiceMenu extends LinearLayout {
         heading.setPadding(dp(12),dp(9),dp(12),dp(9));
         heading.setMinHeight(dp(58));
         heading.setMinimumHeight(dp(58));
+        headingBg=TvDialog.background(0xFF242D38,dp(12));
+        headingBg.setStroke(dp(1),0x18FFFFFF);
+        heading.setBackground(headingBg);
+        final UiMotion headingMotion=new UiMotion(heading,0f,32f,p->{
+            headingBg.setColor((Integer)COLORS.evaluate(p,0xFF242D38,0xFF354B5D));
+            headingBg.setStroke(dp(1),(Integer)COLORS.evaluate(p,0x18FFFFFF,0x58FFFFFF));
+            float s=1f+0.016f*p;
+            heading.setScaleX(s);
+            heading.setScaleY(s);
+        });
         heading.setOnClickListener(v->{
             if(isExpanded())closeMenu();
             else openMenu();
         });
         heading.setOnFocusChangeListener((v,hasFocus)->{
+            headingMotion.to(hasFocus?1f:0f);
             refresh();
             if(hasFocus)focused.run();
         });
@@ -63,13 +80,15 @@ final class ChoiceMenu extends LinearLayout {
         menu=new LinearLayout(context);
         menu.setOrientation(VERTICAL);
         menu.setVisibility(GONE);
-        menu.setPadding(dp(6),dp(4),dp(6),dp(4));
+        menu.setPadding(dp(6),dp(6),dp(6),dp(6));
+        TvFocusGuards.allowFocusOverflow(menu);
         menu.setBackground(TvDialog.background(0xFF192532,dp(12)));
         addView(menu,new LinearLayout.LayoutParams(-1,-2));
         options=new RadioButton[names.length];
+        optionBgs=new GradientDrawable[names.length];
         for(int i=0;i<names.length;i++){
             final int selected=i;
-            RadioButton row=new RadioButton(context);
+            final RadioButton row=new RadioButton(context);
             options[i]=row;
             row.setText(names[i]);
             row.setTextSize(13);
@@ -80,7 +99,17 @@ final class ChoiceMenu extends LinearLayout {
             row.setButtonTintList(ColorStateList.valueOf(0xFFA9DCE2));
             row.setFocusable(true);
             row.setFocusableInTouchMode(true);
+            final GradientDrawable rowBg=TvDialog.background(0xFF192532,dp(8));
+            optionBgs[i]=rowBg;
+            row.setBackground(rowBg);
+            final UiMotion rowMotion=new UiMotion(row,0f,34f,p->{
+                rowBg.setColor((Integer)COLORS.evaluate(p,0xFF192532,0xFF354B5D));
+                float s=1f+0.015f*p;
+                row.setScaleX(s);
+                row.setScaleY(s);
+            });
             row.setOnFocusChangeListener((v,hasFocus)->{
+                rowMotion.to(hasFocus?1f:0f);
                 refresh();
                 if(hasFocus)focused.run();
             });
@@ -141,10 +170,8 @@ final class ChoiceMenu extends LinearLayout {
         label.setSpan(new android.text.style.ForegroundColorSpan(0xFFA9DCE2),title.length()+1,label.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         heading.setText(label);
         heading.setContentDescription(title+"，"+names[value]+"，按确定选择");
-        heading.setBackground(TvDialog.background(heading.hasFocus()?0xFF354B5D:0xFF242D38,dp(12)));
         if(options!=null)for(int i=0;i<options.length;i++)if(options[i]!=null){
             options[i].setChecked(i==value);
-            options[i].setBackground(TvDialog.background(options[i].hasFocus()?0xFF354B5D:0xFF192532,dp(8)));
         }
     }
 }

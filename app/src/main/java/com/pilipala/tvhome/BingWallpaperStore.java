@@ -338,6 +338,7 @@ final class BingWallpaperStore {
                 throw new IOException("Blocked non-HTTPS or untrusted Bing URL");
             }
             HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
+            LegacyTlsCompat.configure(conn);
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(8000);
             conn.setReadTimeout(12000);

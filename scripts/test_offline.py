@@ -42,6 +42,8 @@ SUITES = [
     'test_settings.py',
     'test_updates.py',
     'test_remote_notice.py',
+    'test_focus_and_tls.py',
+    'test_upgrade_plan.py',
     'test_wallpapers.py',
     'test_phone_http.py',
     'test_cast_protocol.py',

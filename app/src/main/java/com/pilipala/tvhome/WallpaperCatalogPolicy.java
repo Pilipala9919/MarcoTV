@@ -109,15 +109,66 @@ final class WallpaperCatalogPolicy {
             String host = u.getHost();
             if (host == null || host.isEmpty()) return false;
             String lower = host.toLowerCase(Locale.ROOT);
-            if (lower.equals("localhost") || lower.endsWith(".localhost")
-                    || lower.equals("127.0.0.1") || lower.startsWith("127.")
-                    || lower.equals("0.0.0.0") || lower.equals("::1") || lower.equals("[::1]")) {
+            while (lower.endsWith(".")) {
+                lower = lower.substring(0, lower.length() - 1);
+            }
+            if (lower.isEmpty()) return false;
+            if (lower.equals("localhost") || lower.endsWith(".localhost")) {
                 return false;
+            }
+            if (lower.startsWith("[") && lower.endsWith("]")) {
+                java.net.InetAddress addr = java.net.InetAddress.getByName(lower);
+                return !(addr.isLoopbackAddress() || addr.isAnyLocalAddress() || addr.isLinkLocalAddress());
+            }
+            if (lower.startsWith("127.") || lower.startsWith("0.") || lower.equals("0") || lower.equals("::1")) {
+                return false;
+            }
+            // Reject single-integer / hex / octal encoded IPv4 loopback or unspecified literals (e.g. 2130706433, 0x7f000001, 0177.0.0.1)
+            if (lower.matches("[0-9x.a-f]+") && !lower.contains("-")) {
+                String[] parts = lower.split("\\.", -1);
+                if (parts.length == 1) {
+                    long num = parseNumericHostPart(parts[0]);
+                    if (num >= 0L) {
+                        long firstOctet = (num >>> 24) & 0xFFL;
+                        if (firstOctet == 127L || firstOctet == 0L) return false;
+                    }
+                } else if (parts.length >= 2 && parts.length <= 4) {
+                    boolean allNumeric = true;
+                    long firstOctet = -1L;
+                    for (int i = 0; i < parts.length; i++) {
+                        long v = parseNumericHostPart(parts[i]);
+                        if (v < 0L) {
+                            allNumeric = false;
+                            break;
+                        }
+                        if (i == 0) firstOctet = v;
+                    }
+                    if (allNumeric && (firstOctet == 127L || firstOctet == 0L)) {
+                        return false;
+                    }
+                }
             }
             return true;
         } catch (Exception e) {
             return false;
         }
+    }
+
+    private static long parseNumericHostPart(String token) {
+        if (token == null || token.isEmpty()) return -1L;
+        try {
+            if (token.startsWith("0x")) {
+                return Long.parseLong(token.substring(2), 16);
+            }
+            if (token.length() > 1 && token.startsWith("0") && token.matches("[0-7]+")) {
+                return Long.parseLong(token, 8);
+            }
+            if (token.matches("[0-9]+")) {
+                return Long.parseLong(token, 10);
+            }
+        } catch (NumberFormatException ignored) {
+        }
+        return -1L;
     }
 
     static String[] candidateUrls(String url) {

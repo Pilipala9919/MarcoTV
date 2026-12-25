@@ -1015,6 +1015,7 @@ final class WeatherRepository {
 
     private static String httpGet(String urlText, Charset charset, int connectTimeoutMs, int readTimeoutMs) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(urlText).openConnection();
+        LegacyTlsCompat.configure(conn);
         conn.setRequestMethod("GET");
         conn.setConnectTimeout(connectTimeoutMs);
         conn.setReadTimeout(readTimeoutMs);

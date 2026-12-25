@@ -922,8 +922,18 @@ final class DefaultHomePanel {
                     .setMessage("没有可靠的设置前快照，不能自动推测原配置。可暂停 Marco 接管，再在电视系统中选择桌面。壁纸、屏保和其他应用的辅助服务保持不变。")
                     .setItems(new String[]{"暂停 Marco 自动恢复","打开系统桌面选择"},(d,w)->{
                         if(w==0)pause();
-                        else try{host.startActivity(new Intent(Settings.ACTION_HOME_SETTINGS));}
-                        catch(RuntimeException e){host.toast("电视未提供桌面选择入口，请从原厂系统设置中选择。");}
+                        else {
+                            boolean opened = false;
+                            for (String act : new String[]{Settings.ACTION_HOME_SETTINGS, Settings.ACTION_SETTINGS}) {
+                                if (!HomeSetup.canOpen(host, act)) continue;
+                                try {
+                                    host.startActivity(new Intent(act));
+                                    opened = true;
+                                    break;
+                                } catch (RuntimeException ignored) { }
+                            }
+                            if (!opened) host.toast("电视未提供桌面选择入口，请从原厂系统设置中选择。");
+                        }
                     }).setNegativeButton("返回",null).create());
             return;
         }

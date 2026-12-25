@@ -331,7 +331,8 @@ final class AppLockPanel {
         LinearLayout container = new LinearLayout(host);
         container.setOrientation(LinearLayout.VERTICAL);
         container.setGravity(Gravity.CENTER_HORIZONTAL);
-        container.setPadding(dp(8), dp(4), dp(8), dp(4));
+        container.setPadding(dp(8), dp(6), dp(8), dp(6));
+        TvFocusGuards.allowFocusOverflow(container);
 
         TextView subView = new TextView(host);
         subView.setText(subtitle);
@@ -344,6 +345,7 @@ final class AppLockPanel {
         LinearLayout dotsRow = new LinearLayout(host);
         dotsRow.setOrientation(LinearLayout.HORIZONTAL);
         dotsRow.setGravity(Gravity.CENTER);
+        TvFocusGuards.allowFocusOverflow(dotsRow);
         final TextView[] dots = new TextView[AppLockPolicy.PIN_LENGTH];
         for (int i = 0; i < AppLockPolicy.PIN_LENGTH; i++) {
             TextView dot = new TextView(host);
@@ -424,6 +426,8 @@ final class AppLockPanel {
         GridLayout pad = new GridLayout(host);
         pad.setColumnCount(3);
         pad.setRowCount(4);
+        pad.setPadding(dp(6), dp(6), dp(6), dp(6));
+        TvFocusGuards.allowFocusOverflow(pad);
         String[] keys = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "清空", "0", "退格"};
         TextView[] cells = new TextView[keys.length];
         int keyW = dp(88);

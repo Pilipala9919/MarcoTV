@@ -86,11 +86,14 @@ final class LiveWallpaperView extends FrameLayout {
     private TextureView textureChild;
     private SurfaceView surfaceChild;
     private boolean childSurfaceReady;
+    private int activeChildToken;
     private volatile int generation;
     private ReadyListener readyListener;
     private ErrorListener errorListener;
     private Runnable startupWatchdog;
     private Runnable postRevealCheck;
+    private Runnable surfaceRevealCushion;
+    private static final long SURFACE_HWC_CUSHION_MS = 110L;
 
     LiveWallpaperView(Context context) {
         super(context);
@@ -247,6 +250,7 @@ final class LiveWallpaperView extends FrameLayout {
         startedAt = mountedAt;
         preparedAt = 0L;
         final int mountToken = ++generation;
+        activeChildToken = mountToken;
         final String path = videoPath;
         cancelWatchdogs();
         setReady(false);
@@ -259,11 +263,15 @@ final class LiveWallpaperView extends FrameLayout {
             tv.setClickable(false);
             tv.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
                 @Override public void onSurfaceTextureAvailable(SurfaceTexture st, int width, int height) {
-                    if (tv != textureChild || mountToken != generation) return;
+                    if (tv != textureChild) return;
+                    if (activeChildToken != generation) {
+                        activeChildToken = ++generation;
+                    }
                     childSurfaceReady = true;
                     updateVideoScale();
                     if (shouldRun() && !started) {
-                        startPlayerAsync(mountToken, LiveWallpaperPolicy.Backend.TEXTURE, st, null);
+                        scheduleStartupWatchdog(activeChildToken, videoPath, LiveWallpaperPolicy.Backend.TEXTURE);
+                        startPlayerAsync(activeChildToken, LiveWallpaperPolicy.Backend.TEXTURE, st, null);
                     }
                 }
 
@@ -284,7 +292,7 @@ final class LiveWallpaperView extends FrameLayout {
                 }
 
                 @Override public void onSurfaceTextureUpdated(SurfaceTexture st) {
-                    if (tv != textureChild || mountToken != generation || !started || !shouldRun()) return;
+                    if (tv != textureChild || activeChildToken != generation || !started || !shouldRun()) return;
                     renderedFrames++;
                     maybeRevealNow("texture_frame");
                 }
@@ -295,7 +303,7 @@ final class LiveWallpaperView extends FrameLayout {
             addView(tv, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
             if (tv.isAvailable() && tv.getSurfaceTexture() != null) {
                 childSurfaceReady = true;
-                startPlayerAsync(mountToken, LiveWallpaperPolicy.Backend.TEXTURE, tv.getSurfaceTexture(), null);
+                startPlayerAsync(activeChildToken, LiveWallpaperPolicy.Backend.TEXTURE, tv.getSurfaceTexture(), null);
             }
             return;
         }
@@ -305,11 +313,15 @@ final class LiveWallpaperView extends FrameLayout {
         sv.setClickable(false);
         sv.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override public void surfaceCreated(SurfaceHolder holder) {
-                if (sv != surfaceChild || mountToken != generation) return;
+                if (sv != surfaceChild) return;
+                if (activeChildToken != generation) {
+                    activeChildToken = ++generation;
+                }
                 childSurfaceReady = true;
                 updateVideoScale();
                 if (shouldRun() && !started) {
-                    startPlayerAsync(mountToken, LiveWallpaperPolicy.Backend.SURFACE, null, holder);
+                    scheduleStartupWatchdog(activeChildToken, videoPath, LiveWallpaperPolicy.Backend.SURFACE);
+                    startPlayerAsync(activeChildToken, LiveWallpaperPolicy.Backend.SURFACE, null, holder);
                 }
             }
 
@@ -338,7 +350,10 @@ final class LiveWallpaperView extends FrameLayout {
     }
 
     private void startMountedChild() {
-        final int token = generation;
+        if (activeChildToken != generation) {
+            activeChildToken = ++generation;
+        }
+        final int token = activeChildToken;
         if (activeBackend == LiveWallpaperPolicy.Backend.TEXTURE && textureChild != null) {
             SurfaceTexture st = textureChild.getSurfaceTexture();
             if (st != null) startPlayerAsync(token, LiveWallpaperPolicy.Backend.TEXTURE, st, null);
@@ -368,6 +383,10 @@ final class LiveWallpaperView extends FrameLayout {
             removeCallbacks(postRevealCheck);
             postRevealCheck = null;
         }
+        if (surfaceRevealCushion != null) {
+            removeCallbacks(surfaceRevealCushion);
+            surfaceRevealCushion = null;
+        }
     }
 
     private void maybeRevealNow(String trigger) {
@@ -380,6 +399,27 @@ final class LiveWallpaperView extends FrameLayout {
             removeCallbacks(startupWatchdog);
             startupWatchdog = null;
         }
+        if (activeBackend == LiveWallpaperPolicy.Backend.SURFACE && !renderingStarted) {
+            if (surfaceRevealCushion == null) {
+                final int token = generation;
+                final String delayedTrigger = trigger + "_hwc_cushion";
+                surfaceRevealCushion = () -> {
+                    surfaceRevealCushion = null;
+                    if (token != generation || ready || !started || !shouldRun()) return;
+                    commitRevealNow(delayedTrigger);
+                };
+                postDelayed(surfaceRevealCushion, SURFACE_HWC_CUSHION_MS);
+            }
+            return;
+        }
+        if (surfaceRevealCushion != null) {
+            removeCallbacks(surfaceRevealCushion);
+            surfaceRevealCushion = null;
+        }
+        commitRevealNow(trigger);
+    }
+
+    private void commitRevealNow(String trigger) {
         framesAtReveal = renderedFrames;
         Log.i("MarcoTV", "Live wallpaper reveal trigger=" + trigger + " backend=" + activeBackend
                 + " frames=" + renderedFrames + " progressChanges=" + surfaceProgress.progressChanges()

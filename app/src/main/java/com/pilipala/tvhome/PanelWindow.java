@@ -24,16 +24,21 @@ final class PanelWindow extends Dialog {
     private int generation;
     private boolean closing;
     private final class PageMotion {
-        final UiMotion x,y,alpha;
+        final UiMotion x,y,alpha,scale;
         PageMotion(View view){
-            x=new UiMotion(view,0,26,view::setTranslationX);
-            y=new UiMotion(view,0,26,view::setTranslationY);
-            alpha=new UiMotion(view,1,26,view::setAlpha);
+            x=new UiMotion(view,0,28,view::setTranslationX);
+            y=new UiMotion(view,0,28,view::setTranslationY);
+            alpha=new UiMotion(view,1,30,view::setAlpha);
+            scale=new UiMotion(view,1,28,s->{
+                view.setScaleX(s);
+                view.setScaleY(s);
+            });
         }
         void stop(){
             x.dispose();
             y.dispose();
             alpha.dispose();
+            scale.dispose();
         }
     }
     private static int resolveTheme(MainActivity host) {
@@ -136,6 +141,7 @@ final class PanelWindow extends Dialog {
         };
         root.setPadding(0, 0, 0, 0);
         root.setFitsSystemWindows(false);
+        TvFocusGuards.allowFocusOverflow(root);
         setContentView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setCanceledOnTouchOutside(false);
@@ -193,8 +199,20 @@ final class PanelWindow extends Dialog {
         }
         root.setOnClickListener(floatingNetwork?v->page.onBackPressed():null);
         root.setClickable(floatingNetwork);
-        int width=getContext().getResources().getDisplayMetrics().widthPixels;
-        int height=getContext().getResources().getDisplayMetrics().heightPixels;
+        android.util.DisplayMetrics dm=getContext().getResources().getDisplayMetrics();
+        int width=dm.widthPixels;
+        int height=dm.heightPixels;
+        try{
+            WindowManager wm=(WindowManager)getContext().getSystemService(android.content.Context.WINDOW_SERVICE);
+            if(wm!=null&&wm.getDefaultDisplay()!=null){
+                android.util.DisplayMetrics realDm=new android.util.DisplayMetrics();
+                wm.getDefaultDisplay().getRealMetrics(realDm);
+                if(realDm.widthPixels>0&&realDm.heightPixels>0){
+                    width=Math.min(width,realDm.widthPixels);
+                    height=Math.min(height,realDm.heightPixels);
+                }
+            }
+        }catch(RuntimeException ignored){}
         content.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         if(content instanceof ViewGroup)((ViewGroup)content).setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
         FrameLayout.LayoutParams p;
@@ -204,12 +222,12 @@ final class PanelWindow extends Dialog {
         }else if(inSettings&&!preview){
             int targetW=centered?800:network?460:540;
             int targetH=centered?476:network?Math.max(page.networkHeight()+44,340):476;
-            p=new FrameLayout.LayoutParams(Math.min(dp(targetW),width-dp(DesignTokens.SPACE_8)),Math.min(dp(targetH),height-dp(36)));
+            p=new FrameLayout.LayoutParams(Math.min(dp(targetW),width-dp(DesignTokens.SPACE_8)),Math.min(dp(targetH),height-dp(DesignTokens.SPACE_6)));
             p.gravity=Gravity.CENTER;
             p.rightMargin=0;
         }else{
             p=new FrameLayout.LayoutParams(Math.min(dp(page.isPersonalization()?276:preview?276:centered?800:floatingNetwork?300:360),
-                    width-dp(DesignTokens.SPACE_6)),Math.min(dp(page.isPersonalization()?516:preview?252:centered?476:floatingNetwork?page.networkHeight():516),height-dp(DesignTokens.SPACE_3)));
+                    width-dp(DesignTokens.SPACE_6)),Math.min(dp(page.isPersonalization()?516:preview?252:centered?476:floatingNetwork?page.networkHeight():516),height-dp(DesignTokens.SPACE_6)));
             p.gravity=centered?Gravity.CENTER:Gravity.RIGHT|Gravity.CENTER_VERTICAL;
             p.rightMargin=centered?0:dp(page.isPersonalization()||preview?20:DesignTokens.SPACE_3);
             if(floatingNetwork){
@@ -234,19 +252,22 @@ final class PanelWindow extends Dialog {
             motions.put(content,enter);
         }
         if(!attached){
-            enter.x.snap(floatingNetwork?0:dp(page.isReturning()?-20:28));
-            enter.y.snap(floatingNetwork?-dp(8):0);
-            enter.alpha.snap(1);
+            enter.x.snap(floatingNetwork?0:dp(page.isReturning()?-18:22));
+            enter.y.snap(floatingNetwork?-dp(8):dp(fullscreen?0:3));
+            enter.alpha.snap(fullscreen?0.18f:0.08f);
+            enter.scale.snap(fullscreen?0.99f:0.972f);
         }
         enter.x.to(0);
         enter.y.to(0);
         enter.alpha.to(1);
+        enter.scale.to(1);
         if(outgoing!=null&&outgoing!=content){
             outgoing.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             if(outgoing instanceof ViewGroup)((ViewGroup)outgoing).setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
             PageMotion leave=motions.get(outgoing);
             if(leave!=null){
-                leave.x.to(dp(page.isReturning()?28:-20));
+                leave.x.to(dp(page.isReturning()?22:-18));
+                leave.scale.to(0.982f);
                 leave.alpha.to(0,()->{
                     if(generation==epoch&&activeContent!=outgoing){
                         root.removeView(outgoing);
@@ -312,7 +333,8 @@ final class PanelWindow extends Dialog {
             dismissNow();
             return;
         }
-        motion.x.to(dp(24));
+        motion.x.to(dp(20));
+        motion.scale.to(0.976f);
         motion.alpha.to(0,()->{
             if(closing&&generation==epoch)dismissNow();
         });

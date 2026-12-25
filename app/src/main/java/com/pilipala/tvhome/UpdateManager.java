@@ -342,6 +342,7 @@ final class UpdateManager {
         for(int hops=0;hops<6;hops++){
             if(!UpdatePolicy.transferUrl(address))throw new IOException("untrusted host");
             HttpURLConnection c=(HttpURLConnection)new URL(address).openConnection();
+            LegacyTlsCompat.configure(c);
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(12000);
             c.setReadTimeout(45000);

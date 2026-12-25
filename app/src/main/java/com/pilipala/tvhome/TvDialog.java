@@ -4,8 +4,12 @@ package com.pilipala.tvhome;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.Context;
 import android.content.DialogInterface;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -22,7 +26,7 @@ final class TvDialog extends Dialog {
     void confirmGuard(ConfirmGuard guard){confirmGuard=guard;}
     void setSavedFocus(View view){savedFocus=view;}
     private final Builder spec;
-    private LinearLayout body;
+    private DialogListBody body;
     private LinearLayout panel;
     private boolean returning;
     private boolean shownOnce;
@@ -161,7 +165,7 @@ final class TvDialog extends Dialog {
         }
     }
     private TextView buildItemRow(final int index){
-        TextView item=row(spec.items[index],spec.single&&index==spec.selected);
+        TextView item=row(spec.items[index],spec.single&&index==spec.selected,true);
         if(spec.icons!=null&&index<spec.icons.length&&spec.icons[index]!=null){
             android.graphics.drawable.Drawable icon=spec.icons[index];
             icon.setBounds(0,0,dp(32),dp(32));
@@ -286,6 +290,7 @@ final class TvDialog extends Dialog {
         // Let the window renderer update scrolling rows without a panel-sized software cache.
         panel.setLayerType(View.LAYER_TYPE_NONE, null);
         panel.setClickable(true);
+        TvFocusGuards.allowFocusOverflow(panel);
         if (spec.fullscreen) {
             panel.setPadding(0, 0, 0, 0);
             panel.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
@@ -323,11 +328,11 @@ final class TvDialog extends Dialog {
         MotionScrollView scroll = new MotionScrollView(getContext());
         scroll.setFadeColor(DesignTokens.BG_LAYER_2_DIALOG);
         scroll.setFillViewport(false);
-        scroll.setClipToPadding(true);
         scroll.setVerticalScrollBarEnabled(false);
-        body = new LinearLayout(getContext());
+        body = new DialogListBody(getContext());
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(3), dp(3), dp(3), dp(3));
+        body.setPadding(dp(6), dp(8), dp(6), dp(8));
+        TvFocusGuards.configureScrollViewport(scroll, body, dp(6), dp(8));
         scroll.addView(body);
         if (spec.message != null && !preview) {
             TextView message = text(spec.message, spec.network?12:14, DesignTokens.TEXT_SECONDARY);
@@ -378,7 +383,8 @@ final class TvDialog extends Dialog {
                 && ((totalButtons >= 3 && (maxBtnLen > 4 || sumBtnLen > 10)) || (totalButtons == 2 && maxBtnLen > 6)));
         LinearLayout buttons = new LinearLayout(getContext());
         buttons.setOrientation(stackButtons?LinearLayout.VERTICAL:LinearLayout.HORIZONTAL);
-        buttons.setPadding(0, dp(10), 0, 0);
+        buttons.setPadding(dp(2), dp(10), dp(2), dp(6));
+        TvFocusGuards.allowFocusOverflow(buttons);
         for (ButtonSpec action : spec.buttons) {
             TextView button = styleButton(row(action.text, false), preview);
             LinearLayout.LayoutParams p = stackButtons
@@ -539,9 +545,15 @@ final class TvDialog extends Dialog {
         return p;
     }
     private TextView row(String value, boolean checked) {
+        return row(value, checked, false);
+    }
+    private TextView row(String value, boolean checked, final boolean useSlidingRail) {
         final int restBg = checked ? DesignTokens.DIALOG_CHECKED_BG : DesignTokens.BG_LAYER_3_ROW;
         final int restText = checked ? DesignTokens.DIALOG_CHECKED_TEXT : DesignTokens.TEXT_PRIMARY_SOFT;
         final int focusedText = checked ? DesignTokens.DIALOG_CHECKED_FOCUSED_TEXT : DesignTokens.FOCUS_INK;
+        final int activeBg = useSlidingRail ? DesignTokens.TRANSPARENT_WHITE : DesignTokens.FOCUS_WHITE;
+        final int activeStroke = useSlidingRail ? DesignTokens.TRANSPARENT_WHITE : DesignTokens.FOCUS_STROKE;
+        final float maxScale = useSlidingRail ? 0.016f : 0.03f;
         TextView t = text(value, 16, restText);
         t.setTypeface(Typeface.create("sans-serif-medium", 0));
         t.setMinHeight(dp(44));
@@ -565,16 +577,116 @@ final class TvDialog extends Dialog {
         final GradientDrawable fill=background(restBg,dp(DesignTokens.RADIUS_S));
         if(checked)fill.setStroke(dp(1),DesignTokens.DIALOG_CHECKED_STROKE);
         t.setBackground(fill);
-        UiMotion focusMotion=new UiMotion(t,0,32,progress->{
-            fill.setColor((Integer)COLORS.evaluate(progress,restBg,DesignTokens.FOCUS_WHITE));
-            fill.setStroke(dp(1),(Integer)COLORS.evaluate(progress,checked?DesignTokens.DIALOG_CHECKED_STROKE:DesignTokens.TRANSPARENT_WHITE,DesignTokens.FOCUS_STROKE));
+        UiMotion focusMotion=new UiMotion(t,0,34,progress->{
+            fill.setColor((Integer)COLORS.evaluate(progress,restBg,activeBg));
+            fill.setStroke(dp(1),(Integer)COLORS.evaluate(progress,checked?DesignTokens.DIALOG_CHECKED_STROKE:DesignTokens.TRANSPARENT_WHITE,activeStroke));
             t.setTextColor((Integer)COLORS.evaluate(progress,restText,focusedText));
+            float s=1f+maxScale*progress;
+            t.setScaleX(s);
+            t.setScaleY(s);
         });
         t.setOnFocusChangeListener((v, focus) -> {
             if(focus&&v.getTag() instanceof Integer)lastItem=(Integer)v.getTag();
+            if(useSlidingRail&&body!=null){
+                if(focus)body.focusRow(v);
+                else body.blurRow(v);
+            }
             focusMotion.to(focus?1:0);
         });
         return t;
+    }
+
+    /** LinearLayout that renders a shared, smoothly gliding focus pill behind dialog list items. */
+    private final class DialogListBody extends LinearLayout {
+        private final Paint pillFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pillStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF pillRect = new RectF();
+        private final UiMotion leftMotion;
+        private final UiMotion topMotion;
+        private final UiMotion rightMotion;
+        private final UiMotion bottomMotion;
+        private final UiMotion alphaMotion;
+        private View tracked;
+        private boolean positioned;
+
+        DialogListBody(Context context) {
+            super(context);
+            pillFill.setStyle(Paint.Style.FILL);
+            pillStroke.setStyle(Paint.Style.STROKE);
+            pillStroke.setStrokeWidth(Math.max(1f, dp(1)));
+            UiMotion.Update redraw = v -> invalidate();
+            leftMotion = new UiMotion(this, 0f, 38f, redraw);
+            topMotion = new UiMotion(this, 0f, 38f, redraw);
+            rightMotion = new UiMotion(this, 0f, 38f, redraw);
+            bottomMotion = new UiMotion(this, 0f, 38f, redraw);
+            alphaMotion = new UiMotion(this, 0f, 34f, redraw);
+        }
+
+        void focusRow(View rowView) {
+            tracked = rowView;
+            syncTarget(false);
+        }
+
+        void blurRow(View rowView) {
+            post(() -> {
+                if (tracked == rowView && (tracked == null || !tracked.hasFocus())) {
+                    View next = findFocus();
+                    if (next == null || !(next.getTag() instanceof Integer)) {
+                        alphaMotion.to(0f);
+                    }
+                }
+            });
+        }
+
+        private void syncTarget(boolean fromLayout) {
+            if (tracked == null || !tracked.hasFocus()) return;
+            int w = tracked.getWidth(), h = tracked.getHeight();
+            if (w <= 0 || h <= 0) return;
+            float expandX = w * 0.008f;
+            float expandY = h * 0.016f;
+            float l = tracked.getLeft() - expandX;
+            float t = tracked.getTop() - expandY;
+            float r = tracked.getRight() + expandX;
+            float b = tracked.getBottom() + expandY;
+            if (!positioned || alphaMotion.spring.value < 0.06f) {
+                leftMotion.snap(l);
+                topMotion.snap(t);
+                rightMotion.snap(r);
+                bottomMotion.snap(b);
+                positioned = true;
+                if (fromLayout) alphaMotion.snap(1f);
+                else alphaMotion.to(1f);
+            } else {
+                leftMotion.to(l);
+                topMotion.to(t);
+                rightMotion.to(r);
+                bottomMotion.to(b);
+                alphaMotion.to(1f);
+            }
+        }
+
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            super.onLayout(changed, l, t, r, b);
+            if (tracked != null && tracked.hasFocus()) {
+                syncTarget(!positioned);
+            }
+        }
+
+        @Override protected void dispatchDraw(Canvas canvas) {
+            float a = Math.max(0f, Math.min(1f, alphaMotion.spring.value));
+            if (positioned && a > 0.01f) {
+                pillRect.set(leftMotion.spring.value, topMotion.spring.value,
+                        rightMotion.spring.value, bottomMotion.spring.value);
+                float rad = dp(DesignTokens.RADIUS_S);
+                int fillAlpha = Math.round(Color.alpha(DesignTokens.FOCUS_WHITE) * a);
+                pillFill.setColor((DesignTokens.FOCUS_WHITE & DesignTokens.RGB_MASK) | (fillAlpha << 24));
+                canvas.drawRoundRect(pillRect, rad, rad, pillFill);
+                int strokeAlpha = Math.round(Color.alpha(DesignTokens.FOCUS_STROKE) * a);
+                pillStroke.setColor((DesignTokens.FOCUS_STROKE & DesignTokens.RGB_MASK) | (strokeAlpha << 24));
+                canvas.drawRoundRect(pillRect, rad, rad, pillStroke);
+            }
+            super.dispatchDraw(canvas);
+        }
     }
     private static final class ButtonSpec {
         String text;

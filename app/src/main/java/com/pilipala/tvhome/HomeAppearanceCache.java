@@ -21,7 +21,7 @@ final class HomeAppearanceCache {
             "wallpaper_dim", "ambient_dim", "ambient_transition", "ambient_source",
             "clock_size", "ambient_clock_size", "ambient_clock_brightness",
             "clock_style", "clock_tilt", "clock_color_mode", "clock_hue", "clock_lightness",
-            "clock_shadow", "weather_precip_mode", "weather_size"
+            "clock_shadow", "weather_precip_mode", "weather_size", "now_playing_style", "festive_dress_mode"
     };
     private static final String[] BOOL_KEYS = {
             "auto_compose_tiles", "left_edge_menu_enabled", "launch_transition_enabled", "key_sound_enabled", "ambient_pure_wallpaper", "ambient_weather", "weather_enabled",
@@ -46,6 +46,8 @@ final class HomeAppearanceCache {
     boolean leftEdgeMenuEnabled = true;
     boolean launchTransitionEnabled = true;
     boolean keySoundEnabled = false;
+    int nowPlayingStyle = 0;
+    int festiveDressMode = 0;
     int ambientTransitionSeconds = 3;
     int ambientSource = 0;
     int performanceAutoTier = 0;
@@ -62,6 +64,9 @@ final class HomeAppearanceCache {
     private SharedPreferences lastSource;
     private boolean dirty = true;
     private int loadCount;
+    private long cachedFestiveLocalDay = Long.MIN_VALUE;
+    private int cachedFestiveEvalMode = -1;
+    private boolean cachedFestiveActive;
 
     void invalidate() {
         dirty = true;
@@ -108,6 +113,9 @@ final class HomeAppearanceCache {
         leftEdgeMenuEnabled = readBool(appearance, "left_edge_menu_enabled", true);
         launchTransitionEnabled = readBool(appearance, "launch_transition_enabled", true);
         keySoundEnabled = readBool(appearance, "key_sound_enabled", false);
+        nowPlayingStyle = Math.max(0, Math.min(1, appearance.getInt("now_playing_style", 0)));
+        festiveDressMode = Math.max(0, Math.min(2, appearance.getInt("festive_dress_mode", 0)));
+        cachedFestiveEvalMode = -1;
         ambientTransitionSeconds = Math.max(1, Math.min(30, appearance.getInt("ambient_transition", 3)));
         ambientSource = appearance.getInt("ambient_source", 0) == 1 ? 1 : 0;
         performanceTierOverride = Math.max(0, Math.min(3, appearance.getInt("performance_tier_override", 0)));
@@ -136,6 +144,25 @@ final class HomeAppearanceCache {
     /** Lock-free read-only SharedPreferences snapshot for ClockScene during onDraw. */
     SharedPreferences snapshot() {
         return snapshot;
+    }
+
+    /** Zero-allocation per-frame check for seasonal Christmas desktop dress-up. */
+    boolean isFestiveDressActive(long nowMillis) {
+        if (festiveDressMode == 2) return false;
+        if (festiveDressMode == 1) return true;
+        java.util.TimeZone tz = java.util.TimeZone.getDefault();
+        long localDay = (nowMillis + tz.getOffset(nowMillis)) / 86400000L;
+        if (localDay == cachedFestiveLocalDay && cachedFestiveEvalMode == festiveDressMode) {
+            return cachedFestiveActive;
+        }
+        java.util.Calendar cal = java.util.Calendar.getInstance(tz);
+        cal.setTimeInMillis(nowMillis);
+        int month1 = cal.get(java.util.Calendar.MONTH) + 1;
+        int day = cal.get(java.util.Calendar.DAY_OF_MONTH);
+        cachedFestiveActive = (month1 == 12 && day >= 24 && day <= 27);
+        cachedFestiveLocalDay = localDay;
+        cachedFestiveEvalMode = festiveDressMode;
+        return cachedFestiveActive;
     }
 
     int dimAlpha(float ambient) {

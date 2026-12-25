@@ -54,7 +54,14 @@ final class WallpaperLoader {
         final int height=host.home.getHeight()>0?host.home.getHeight():host.getResources().getDisplayMetrics().heightPixels;
         host.wallpaperReads.execute(() -> {
             if (stale(generation)) return;
-            Bitmap ready = WallpaperSource.load(host,uri,builtin);
+            Bitmap loaded = WallpaperSource.load(host,uri,builtin);
+            if (loaded == null && videoPath != null && !videoPath.isEmpty() && host.wallpaperLibrary != null) {
+                java.io.File vf = new java.io.File(videoPath);
+                if (vf.isFile()) {
+                    loaded = host.wallpaperLibrary.extractVideoFrame(vf, 1920, 1080);
+                }
+            }
+            final Bitmap ready = loaded;
             if (stale(generation)) {
                 if (ready != null) ready.recycle();
                 return;

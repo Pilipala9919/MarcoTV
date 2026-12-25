@@ -62,16 +62,13 @@ final class AppCatalog {
         if (bannerArt != null) {
             int w = lean ? TileComposer.LEAN_WIDTH : TileComposer.RICH_WIDTH;
             int h = lean ? TileComposer.LEAN_HEIGHT : TileComposer.RICH_HEIGHT;
-            tile.artwork = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-            tile.artwork.setHasMipMap(true);
-            Canvas canvas = new Canvas(tile.artwork);
-            canvas.drawColor(Color.BLACK);
-            bannerArt.setBounds(0, 0, w, h);
-            bannerArt.draw(canvas);
-            tile.artwork.setHasAlpha(false);
-            tile.banner = true;
-            ArtworkCache.put("pkg:" + tile.id + ":banner", tile.artwork);
-            return tile;
+            Bitmap validatedBanner = TileComposer.renderValidatedBanner(bannerArt, w, h);
+            if (validatedBanner != null) {
+                tile.artwork = validatedBanner;
+                tile.banner = true;
+                ArtworkCache.put("pkg:" + tile.id + ":banner", tile.artwork);
+                return tile;
+            }
         }
         if (hasCustomCover) {
             return tile;
@@ -243,6 +240,7 @@ final class AppCatalog {
                 android.util.Log.e("TVHome", "Application discovery", ex);
             }
             boolean tvInputListNonEmpty = false;
+            LinkedHashMap<String, String> livePassthroughLabels = new LinkedHashMap<>();
             try {
                 TvInputManager manager = (TvInputManager) host.getSystemService(Context.TV_INPUT_SERVICE);
                 if (manager != null) {
@@ -254,17 +252,25 @@ final class AppCatalog {
                                 Tile t = new Tile();
                                 t.kind = 1;
                                 t.id = info.getId();
+                                CharSequence rawSysCs = info.loadLabel(host);
+                                String rawSysLabel = rawSysCs == null ? "" : rawSysCs.toString();
                                 CharSequence custom = info.loadCustomLabel(host);
-                                t.label = (custom == null ? info.loadLabel(host) : custom).toString();
+                                t.label = (custom == null || custom.length() == 0) ? rawSysLabel : custom.toString();
                                 t.intent = new Intent(Intent.ACTION_VIEW, TvContract.buildChannelUriForPassthroughInput(t.id))
                                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                                 inputs.tiles.add(t);
+                                String portProbeLabel = InputSourcePolicy.extractHdmiPort(t.id, rawSysLabel) > 0
+                                        ? rawSysLabel : t.label;
+                                livePassthroughLabels.put(t.id, portProbeLabel);
                             }
                         }
                     }
                 }
             } catch (Exception ex) {
                 android.util.Log.i("TVHome", "Inputs not exposed by this device", ex);
+            }
+            if (!livePassthroughLabels.isEmpty()) {
+                host.cards.reconcileHdmiInputs(livePassthroughLabels, host.preferences);
             }
             if (inputs.tiles.isEmpty()) {
                 // F3 厂商信号源显式 Intent 兜底探测（仅在 TvInputManager 返回空列表时触发；探测失败则不显示）：
@@ -608,8 +614,7 @@ final class AppCatalog {
                 ResolveInfo resolved = pm.resolveActivity(intent, 0);
                 if (resolved == null || resolved.activityInfo == null) continue;
                 ActivityInfo ai = resolved.activityInfo;
-                if (!ai.exported || !ai.enabled) continue;
-                if (ai.applicationInfo != null && !ai.applicationInfo.enabled) continue;
+                if (!AppEntries.launchable(host, ai)) continue;
                 Tile t = new Tile();
                 t.kind = 1;
                 t.id = c.cardId();

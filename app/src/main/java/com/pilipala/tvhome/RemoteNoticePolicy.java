@@ -10,6 +10,7 @@ import java.net.URI;
 import java.text.ParsePosition;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
 import java.util.LinkedHashSet;
@@ -45,6 +46,35 @@ final class RemoteNoticePolicy {
 
     static String[] manifestUrls() {
         return new String[] {PRIMARY_MANIFEST_URL, FALLBACK_MANIFEST_URL};
+    }
+
+    static Notice defaultChristmas2026Notice() {
+        return new Notice(
+            "christmas-thanks-2026",
+            true,
+            false,
+            "christmas_thanks",
+            Arrays.asList("android-tv", "android-tv-restricted"),
+            "",
+            0,
+            "",
+            0,
+            Collections.<String>emptyList(),
+            Collections.<String>emptyList(),
+            "2026-12-27T15:59:59Z",
+            "圣诞快乐 · 感谢每一位陪伴 MarcoTV 的你",
+            "从第一行代码到客厅亮起的每一块屏幕，感谢你的信任、包容与真诚反馈。\n"
+                + "因为有你们的陪伴，这方纯净、流畅、免费的电视桌面才有了温度。\n"
+                + "愿今夜飘雪与暖光常伴左右，祝你与家人圣诞快乐、平安喜乐、万事胜意！",
+            "",
+            ACTION_NONE,
+            "",
+            "",
+            "",
+            "收下圣诞祝福",
+            false,
+            false
+        );
     }
 
     static String currentPlatform(boolean restricted) {
@@ -147,6 +177,18 @@ final class RemoteNoticePolicy {
             if (!primaryActionUrl.isEmpty()) return primaryActionUrl;
             if (!secondaryActionUrl.isEmpty()) return secondaryActionUrl;
             return DEFAULT_OFFICIAL_URL;
+        }
+
+        boolean isFestiveChristmas() {
+            if (blocking) return false;
+            if ("christmas".equalsIgnoreCase(kind) || "christmas_thanks".equalsIgnoreCase(kind)) {
+                return true;
+            }
+            return id.toLowerCase(Locale.ROOT).startsWith("christmas-");
+        }
+
+        String effectiveDismissKey() {
+            return isFestiveChristmas() ? (id + ":pixar_v2") : id;
         }
 
         boolean matches(String platform, String currentVersion, int currentBuild, long nowEpochMs) {
@@ -344,7 +386,9 @@ final class RemoteNoticePolicy {
             if (!notice.matches(platform, currentVersion, currentBuild, nowEpochMs)) continue;
             if (notice.blocking) {
                 if (blocking == null) blocking = notice;
-            } else if (dismissible == null && (dismissedIds == null || !dismissedIds.contains(notice.id))) {
+            } else if (dismissible == null && (dismissedIds == null
+                    || (!dismissedIds.contains(notice.effectiveDismissKey())
+                        && (notice.isFestiveChristmas() || !dismissedIds.contains(notice.id))))) {
                 dismissible = notice;
             }
         }

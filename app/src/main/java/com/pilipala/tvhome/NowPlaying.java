@@ -13,6 +13,10 @@ import android.provider.Settings;
 import java.util.*;
 
 final class NowPlaying {
+    static final int STYLE_CLASSIC_CARD = 0;
+    static final int STYLE_CLOCK_CAPSULE = 1;
+    static final String[] STYLE_LABELS = {"左上经典卡片", "时钟旁灵动胶囊"};
+
     static final class Item {
         String title,source,packageName;
         Bitmap artwork;
@@ -82,6 +86,20 @@ final class NowPlaying {
     }
     boolean enabled() {
         return host.preferences.getBoolean("now_playing",true);
+    }
+    int style() {
+        return Math.max(0, Math.min(1, host.preferences.getInt("now_playing_style", STYLE_CLASSIC_CARD)));
+    }
+    String styleLabel() {
+        return STYLE_LABELS[style()];
+    }
+    void cycleStyle() {
+        int next = style() == STYLE_CLASSIC_CARD ? STYLE_CLOCK_CAPSULE : STYLE_CLASSIC_CARD;
+        host.preferences.edit().putInt("now_playing_style", next).apply();
+        if (host.home != null) {
+            host.home.refreshAppearance();
+            host.home.invalidate();
+        }
     }
     boolean authorized() {
         String allowed=Settings.Secure.getString(host.getContentResolver(),"enabled_notification_listeners");
@@ -238,10 +256,10 @@ final class NowPlaying {
     }
     void settings() {
         host.showDialog(new TvDialog.Builder(host).setPageId("playback").setTitle("正在播放")
-                .setOrder("playback","enabled","permission","source","restore","cast")
-                .setMessage("在桌面左上显示其他应用提供的媒体标题、封面和状态。仅使用系统媒体会话，不读取或保存普通通知内容。\n\n显示卡片："+(enabled()?"已开启":"已关闭")+"\n通知使用权："+(authorized()?"已允许":"未允许")+"\n没有提供媒体会话的应用无法显示。暂停会话在观察 30 分钟后收起，可手动恢复。")
-                .setItems(new String[]{enabled()?"关闭播放卡片":"开启播放卡片","打开通知使用权设置","选择播放来源","恢复暂时隐藏的播放卡片","无线投屏与镜像"},(d,w)->{
-            if(w==4){
+                .setOrder("playback","enabled","style","permission","source","restore","cast")
+                .setMessage("在桌面显示其他应用提供的媒体标题、封面和状态（可选「左上经典卡片」或「时钟旁灵动胶囊」）。仅使用系统媒体会话，不读取或保存普通通知内容。\n\n显示卡片："+(enabled()?"已开启":"已关闭")+"\n展示样式："+styleLabel()+"\n通知使用权："+(authorized()?"已允许":"未允许")+"\n没有提供媒体会话的应用无法显示。暂停会话在观察 30 分钟后收起，可手动恢复。")
+                .setItems(new String[]{enabled()?"关闭播放卡片":"开启播放卡片","切换展示样式："+styleLabel(),"打开通知使用权设置","选择播放来源","恢复暂时隐藏的播放卡片","无线投屏与镜像"},(d,w)->{
+            if(w==5){
                 host.cast.show();
                 return;
             }
@@ -250,15 +268,17 @@ final class NowPlaying {
                 refresh();
                 settings();
             }
-            else if(w==2)sources();
-            else if(w==3){
+            else if(w==1){
+                cycleStyle();
+                settings();
+            }
+            else if(w==3)sources();
+            else if(w==4){
                 restoreHidden();
                 settings();
             }
-            else try {
-                host.startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
-            }
-            catch(RuntimeException error){
+            else if(!SystemSettingsGuard.openFirstReachable(host, -1, false,
+                    new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))){
                 host.toast("电视未提供此授权页面，请按安装说明使用 ADB 授权");
             }
         }).setNegativeButton("返回",null).create());

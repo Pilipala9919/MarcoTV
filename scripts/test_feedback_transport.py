@@ -19,7 +19,7 @@ stubs={
 files=[]
 for name,body in stubs.items():
  p=folder/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(body,encoding='utf-8');files.append(p)
-files += [ROOT/'app/src/main/java/com/pilipala/tvhome'/name for name in ['FeedbackManager.java','FeedbackPolicy.java']]
+files += [ROOT/'app/src/main/java/com/pilipala/tvhome'/name for name in ['LegacyTlsCompat.java','FeedbackManager.java','FeedbackPolicy.java']]
 files.append(ROOT/'scripts/FeedbackTransportChecks.java')
 subprocess.run([str(executable(JDK/'bin','javac')),'-encoding','UTF-8','-classpath',str(jar),'-d',str(folder),*[str(p) for p in files]],check=True)
 import os

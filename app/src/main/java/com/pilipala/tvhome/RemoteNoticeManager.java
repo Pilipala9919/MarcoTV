@@ -232,6 +232,10 @@ final class RemoteNoticeManager {
             }
             if (activity != null && activeBlockingNotice != null) {
                 enforceBlockingIfNeeded(activity);
+            } else if (!manualRetry && activity != null && !activity.isFinishing() && !activity.isDestroyed()
+                    && (activeDialog == null || !activeDialog.isShowing())
+                    && !activity.dialogs.open()) {
+                maybeShowSeasonalOfflineChristmas(activity, version, build);
             }
             return;
         }
@@ -276,7 +280,92 @@ final class RemoteNoticeManager {
                 && (activeDialog == null || !activeDialog.isShowing())
                 && !activity.dialogs.open()) {
             showNoticeDialog(activity, eval.dismissibleNotice);
+        } else if (eval.dismissibleNotice == null
+                && activity != null
+                && !activity.isFinishing()
+                && !activity.isDestroyed()
+                && (activeDialog == null || !activeDialog.isShowing())
+                && !activity.dialogs.open()) {
+            maybeShowSeasonalOfflineChristmas(activity, version, build);
         }
+    }
+
+    private void maybeShowSeasonalOfflineChristmas(MainActivity activity, String version, int build) {
+        Notice festive = RemoteNoticePolicy.defaultChristmas2026Notice();
+        String platform = RemoteNoticePolicy.currentPlatform(BuildEdition.RESTRICTED);
+        Set<String> dismissed = RemoteNoticePolicy.decodeDismissedIds(prefs.getString(KEY_DISMISSED_IDS, ""));
+        if (!dismissed.contains(festive.effectiveDismissKey())
+                && festive.matches(platform, version, build, System.currentTimeMillis())) {
+            showNoticeDialog(activity, festive);
+        }
+    }
+
+    void showChristmasShowcase(MainActivity host) {
+        if (host == null || host.isFinishing() || host.isDestroyed()) return;
+        if (activeBlockingNotice != null) return;
+        if (host.dialogs != null && host.dialogs.open()) {
+            host.closeMenus();
+        }
+        showFestiveChristmasDialog(host, RemoteNoticePolicy.defaultChristmas2026Notice(), true);
+    }
+
+    private void showFestiveChristmasDialog(final MainActivity host, final Notice notice, final boolean manualReplay) {
+        if (host == null || host.isFinishing() || host.isDestroyed() || notice == null) return;
+        dismissActiveDialogQuietly();
+        final ChristmasThanksView[] stageRef = new ChristmasThanksView[1];
+        final Dialog dialog = new Dialog(host, android.R.style.Theme_Black_NoTitleBar_Fullscreen) {
+            @Override
+            public boolean dispatchKeyEvent(KeyEvent event) {
+                ChristmasThanksView s = stageRef[0];
+                if (s != null && event != null) {
+                    int code = event.getKeyCode();
+                    if (ChristmasThanksView.InteractionController.isConfirmKey(code)
+                            || code == KeyEvent.KEYCODE_BACK
+                            || code == KeyEvent.KEYCODE_ESCAPE) {
+                        return s.dispatchKeyEvent(event);
+                    }
+                }
+                return super.dispatchKeyEvent(event);
+            }
+        };
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setCancelable(true);
+        dialog.setCanceledOnTouchOutside(true);
+
+        final ChristmasThanksView stage = new ChristmasThanksView(
+                host,
+                notice.effectiveTitle(),
+                notice.message,
+                notice.dismissLabel,
+                () -> {
+                    if (!manualReplay) {
+                        markNoticeDismissed(notice);
+                    }
+                    dialog.dismiss();
+                });
+        stageRef[0] = stage;
+        dialog.setContentView(stage, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        Window win = dialog.getWindow();
+        if (win != null) {
+            win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        }
+        dialog.setOnDismissListener(d -> {
+            if (activeDialog == dialog) {
+                activeDialog = null;
+                activeDialogNotice = null;
+                activeStatusView = null;
+            }
+            if (!manualReplay) {
+                markNoticeDismissed(notice);
+            }
+        });
+        activeDialog = dialog;
+        activeDialogNotice = notice;
+        dialog.show();
+        stage.requestInitialFocus();
     }
 
     private void showNoticeDialog(final MainActivity host, final Notice notice) {
@@ -285,6 +374,10 @@ final class RemoteNoticeManager {
                 && activeDialog.isShowing()
                 && activeDialogNotice != null
                 && activeDialogNotice.sameVisualContent(notice)) {
+            return;
+        }
+        if (notice.isFestiveChristmas()) {
+            showFestiveChristmasDialog(host, notice, false);
             return;
         }
         dismissActiveDialogQuietly();
@@ -311,9 +404,11 @@ final class RemoteNoticeManager {
         FrameLayout backdrop = new FrameLayout(host);
         backdrop.setBackgroundColor(notice.blocking ? 0xe8080c14 : 0xcc080c14);
         backdrop.setPadding(dp(host, 48), dp(host, 36), dp(host, 48), dp(host, 36));
+        TvFocusGuards.allowFocusOverflow(backdrop);
 
         LinearLayout card = new LinearLayout(host);
         card.setOrientation(LinearLayout.VERTICAL);
+        TvFocusGuards.allowFocusOverflow(card);
         GradientDrawable cardBg = new GradientDrawable();
         cardBg.setColor(0xf4161c28);
         cardBg.setCornerRadius(dp(host, 22));
@@ -392,6 +487,8 @@ final class RemoteNoticeManager {
         LinearLayout actions = new LinearLayout(host);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        actions.setPadding(dp(host, 6), dp(host, 6), dp(host, 6), dp(host, 6));
+        TvFocusGuards.allowFocusOverflow(actions);
         LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(-1, -2);
         actLp.topMargin = dp(host, 18);
 
@@ -407,7 +504,7 @@ final class RemoteNoticeManager {
             TextView primaryBtn = makeTvButton(host, primaryLabel, true);
             primaryBtn.setOnClickListener(v -> {
                 if (!notice.blocking) {
-                    markDismissed(notice.id);
+                    markNoticeDismissed(notice);
                     dialog.dismiss();
                 }
                 triggerPrimaryAction(host, notice);
@@ -433,7 +530,7 @@ final class RemoteNoticeManager {
         if (!notice.blocking) {
             TextView closeBtn = makeTvButton(host, notice.dismissLabel, firstFocusBtn == null);
             closeBtn.setOnClickListener(v -> {
-                markDismissed(notice.id);
+                markNoticeDismissed(notice);
                 dialog.dismiss();
             });
             actions.addView(closeBtn, buttonParams(host));
@@ -462,7 +559,7 @@ final class RemoteNoticeManager {
                 activeStatusView = null;
             }
             if (!notice.blocking) {
-                markDismissed(notice.id);
+                markNoticeDismissed(notice);
             } else if (activeBlockingNotice != null && !allowingUpdatePanel) {
                 mainHandler.post(() -> {
                     MainActivity currentHost = hostRef.get();
@@ -524,7 +621,15 @@ final class RemoteNoticeManager {
         tv.setClickable(true);
         tv.setPadding(dp(c, 22), dp(c, 11), dp(c, 22), dp(c, 11));
         applyButtonStyle(c, tv, primary, false);
-        tv.setOnFocusChangeListener((v, hasFocus) -> applyButtonStyle(c, tv, primary, hasFocus));
+        final UiMotion btnMotion = new UiMotion(tv, 0f, 34f, p -> {
+            float s = 1f + 0.038f * p;
+            tv.setScaleX(s);
+            tv.setScaleY(s);
+        });
+        tv.setOnFocusChangeListener((v, hasFocus) -> {
+            applyButtonStyle(c, tv, primary, hasFocus);
+            btnMotion.to(hasFocus ? 1f : 0f);
+        });
         return tv;
     }
 
@@ -565,6 +670,15 @@ final class RemoteNoticeManager {
         });
     }
 
+    private void markNoticeDismissed(Notice notice) {
+        if (notice == null) return;
+        markDismissed(notice.id);
+        String eff = notice.effectiveDismissKey();
+        if (!eff.equals(notice.id)) {
+            markDismissed(eff);
+        }
+    }
+
     private void markDismissed(String id) {
         Set<String> existing =
                 RemoteNoticePolicy.decodeDismissedIds(prefs.getString(KEY_DISMISSED_IDS, ""));
@@ -598,6 +712,7 @@ final class RemoteNoticeManager {
         }
         for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
             HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
+            LegacyTlsCompat.configure(conn);
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
             conn.setReadTimeout(READ_TIMEOUT_MS);

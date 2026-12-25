@@ -6,7 +6,10 @@ import android.animation.ArgbEvaluator;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
@@ -41,12 +44,18 @@ final class SettingsScreen extends LinearLayout {
     private int activeCategory = SettingsTaxonomy.GENERAL;
 
     private final CategoryTab[] tabs = new CategoryTab[SettingsTaxonomy.CATEGORIES.length];
-    private final LinearLayout[] pages = new LinearLayout[SettingsTaxonomy.CATEGORIES.length];
+    private final CategoryPageLayout[] pages = new CategoryPageLayout[SettingsTaxonomy.CATEGORIES.length];
     private final List<RowHolder>[] categoryRows;
     private final Map<String, RowHolder> rowsByKey = new HashMap<>();
 
+    private SidebarRailLayout sidebarRail;
     private MotionScrollView rightScroll;
     private FrameLayout pagesHost;
+    private UiMotion pageSlideMotion;
+    private UiMotion pageAlphaMotion;
+    private UiMotion infoAlphaMotion;
+    private LinearLayout infoCard;
+    private String lastInfoKey = "";
     private TextView rightTitle;
     private TextView statusBadge;
     private TextView infoTitle;
@@ -103,13 +112,15 @@ final class SettingsScreen extends LinearLayout {
         for (int i = 0; i < categoryRows.length; i++) categoryRows[i] = new ArrayList<>();
 
         setOrientation(HORIZONTAL);
-        setClipChildren(true);
-        setClipToPadding(true);
+        TvFocusGuards.allowFocusOverflow(this);
         setPadding(dp(38), dp(28), dp(38), dp(24));
         setDescendantFocusability(FOCUS_AFTER_DESCENDANTS);
 
         addView(buildSidebar(), sidebarLayoutParams());
         addView(buildRightPane(), new LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+        pageSlideMotion = new UiMotion(pagesHost, 0f, 30f, pagesHost::setTranslationY);
+        pageAlphaMotion = new UiMotion(pagesHost, 1f, 30f, pagesHost::setAlpha);
 
         for (int i = 0; i < SettingsTaxonomy.CATEGORIES.length; i++) {
             pages[i] = buildCategoryPage(i);
@@ -181,31 +192,31 @@ final class SettingsScreen extends LinearLayout {
         header.addView(titleBox, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         sidebar.addView(header);
 
-        // 5 reorganized top-level categories
-        LinearLayout rail = new LinearLayout(host);
-        rail.setOrientation(VERTICAL);
-        rail.setClipChildren(false);
-        rail.setClipToPadding(false);
+        // 5 reorganized top-level categories with shared sliding focus rail
+        sidebarRail = new SidebarRailLayout(host);
+        sidebarRail.setOrientation(VERTICAL);
+        TvFocusGuards.allowFocusOverflow(sidebarRail);
         for (int i = 0; i < SettingsTaxonomy.CATEGORIES.length; i++) {
             tabs[i] = createCategoryTab(i, SettingsTaxonomy.CATEGORIES[i]);
             LayoutParams lp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.bottomMargin = dp(5);
-            rail.addView(tabs[i].view, lp);
+            sidebarRail.addView(tabs[i].view, lp);
         }
-        sidebar.addView(rail);
+        sidebar.addView(sidebarRail);
 
         // Flexible spacer pushes contextual info card neatly to bottom-left
         View spacer = new View(host);
         sidebar.addView(spacer, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         // Contextual Apple TV info card
-        LinearLayout infoCard = new LinearLayout(host);
+        infoCard = new LinearLayout(host);
         infoCard.setOrientation(VERTICAL);
         infoCard.setPadding(dp(14), dp(12), dp(14), dp(12));
         infoCard.setMinimumHeight(dp(92));
         GradientDrawable infoBg = TvDialog.background(DesignTokens.BG_LAYER_2_INFO, dp(14));
         infoBg.setStroke(dp(1), DesignTokens.GLASS_GROUP_STROKE);
         infoCard.setBackground(infoBg);
+        infoAlphaMotion = new UiMotion(infoCard, 1f, 32f, infoCard::setAlpha);
 
         infoTitle = label("", 12.5f, DesignTokens.TEXT_PRIMARY_INFO, true);
         infoTitle.setSingleLine(true);
@@ -288,6 +299,7 @@ final class SettingsScreen extends LinearLayout {
             } else {
                 applyTabStyle(tab);
             }
+            if (sidebarRail != null) sidebarRail.syncIndicator(false);
         });
         row.setOnClickListener(v -> {
             selectCategory(index, false);
@@ -300,16 +312,17 @@ final class SettingsScreen extends LinearLayout {
     private void applyTabStyle(CategoryTab tab) {
         boolean selected = tab.index == activeCategory;
         float p = tab.focusProgress;
-        int restBg = selected ? SIDEBAR_SELECTED_BG : DesignTokens.BG_LAYER_3_TRANSPARENT;
-        int restStroke = selected ? SIDEBAR_SELECTED_STROKE : DesignTokens.TRANSPARENT_WHITE;
         int restText = selected ? Color.WHITE : DesignTokens.TEXT_SECONDARY_TAB;
-        tab.background.setColor((Integer) COLORS.evaluate(p, restBg, FOCUS_BG));
-        tab.background.setStroke(dp(1), (Integer) COLORS.evaluate(p, restStroke, DesignTokens.FOCUS_STROKE));
+        // Shared SidebarRailLayout draws the gliding pill background; individual tab stays transparent.
+        tab.background.setColor(Color.TRANSPARENT);
+        tab.background.setStroke(0, DesignTokens.TRANSPARENT_WHITE);
         tab.title.setTextColor((Integer) COLORS.evaluate(p, restText, FOCUS_INK));
-        tab.accentBar.setVisibility(selected && p < 0.25f ? VISIBLE : INVISIBLE);
-        tab.chevronView.setVisibility(selected || p > 0.1f ? VISIBLE : INVISIBLE);
+        tab.accentBar.setVisibility(selected && p < 0.35f ? VISIBLE : INVISIBLE);
+        tab.accentBar.setAlpha(selected ? Math.max(0f, 1f - p * 2.4f) : 0f);
+        tab.chevronView.setVisibility(selected || p > 0.08f ? VISIBLE : INVISIBLE);
+        tab.chevronView.setTranslationX(dp(2f) * p);
         tab.chevron.setTintColor((Integer) COLORS.evaluate(p, DesignTokens.TEXT_MUTED_CHEVRON, FOCUS_INK));
-        float scale = 1f + 0.02f * p;
+        float scale = 1f + 0.022f * p;
         tab.view.setScaleX(scale);
         tab.view.setScaleY(scale);
     }
@@ -317,13 +330,13 @@ final class SettingsScreen extends LinearLayout {
     private View buildRightPane() {
         LinearLayout right = new LinearLayout(host);
         right.setOrientation(VERTICAL);
-        right.setClipChildren(true);
-        right.setClipToPadding(true);
+        TvFocusGuards.allowFocusOverflow(right);
 
         LinearLayout header = new LinearLayout(host);
         header.setOrientation(HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(12), dp(4), dp(12), dp(12));
+        TvFocusGuards.allowFocusOverflow(header);
 
         rightTitle = label("", 21, Color.WHITE, true);
         rightTitle.setSingleLine(true);
@@ -338,26 +351,22 @@ final class SettingsScreen extends LinearLayout {
         rightScroll = new MotionScrollView(host);
         rightScroll.setFadeColor(CANVAS_BG);
         rightScroll.setFillViewport(false);
-        rightScroll.setClipChildren(true);
-        rightScroll.setClipToPadding(true);
         rightScroll.setVerticalScrollBarEnabled(false);
 
         pagesHost = new FrameLayout(host);
-        pagesHost.setClipChildren(true);
-        pagesHost.setClipToPadding(true);
+        TvFocusGuards.configureScrollViewport(rightScroll, pagesHost, 0, 0);
         rightScroll.addView(pagesHost, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         right.addView(rightScroll, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         return right;
     }
 
-    private LinearLayout buildCategoryPage(final int catIndex) {
+    private CategoryPageLayout buildCategoryPage(final int catIndex) {
         SettingsTaxonomy.Category category = SettingsTaxonomy.CATEGORIES[catIndex];
-        LinearLayout page = new LinearLayout(host);
+        CategoryPageLayout page = new CategoryPageLayout(host);
         page.setOrientation(VERTICAL);
-        page.setClipChildren(false);
-        page.setClipToPadding(false);
-        page.setPadding(dp(10), dp(6), dp(10), dp(24));
+        TvFocusGuards.allowFocusOverflow(page);
+        page.setPadding(dp(12), dp(10), dp(12), dp(28));
 
         List<RowHolder> list = categoryRows[catIndex];
         for (int s = 0; s < category.sections.length; s++) {
@@ -367,11 +376,18 @@ final class SettingsScreen extends LinearLayout {
             secLabel.setPadding(dp(14), dp(s == 0 ? 2 : DesignTokens.SPACE_2), dp(10), dp(7));
             page.addView(secLabel);
 
-            LinearLayout group = new LinearLayout(host);
+            final CategoryPageLayout ownerPage = page;
+            LinearLayout group = new LinearLayout(host) {
+                @Override protected void dispatchDraw(Canvas canvas) {
+                    if (ownerPage.isActiveGroup(this)) {
+                        ownerPage.drawPillInsideGroup(canvas, this);
+                    }
+                    super.dispatchDraw(canvas);
+                }
+            };
             group.setOrientation(VERTICAL);
-            group.setClipChildren(false);
-            group.setClipToPadding(false);
-            group.setPadding(dp(4), dp(4), dp(4), dp(4));
+            TvFocusGuards.allowFocusOverflow(group);
+            group.setPadding(dp(6), dp(6), dp(6), dp(6));
             GradientDrawable groupBg = TvDialog.background(GROUP_BG, dp(DesignTokens.SPACE_2));
             groupBg.setStroke(dp(1), GROUP_STROKE);
             group.setBackground(groupBg);
@@ -438,6 +454,7 @@ final class SettingsScreen extends LinearLayout {
         row.addView(valueView, valLp);
 
         ImageView toggleView = null;
+        ImageView chevImage = null;
         SettingsIconDrawable.Chevron chevron = null;
         if (item.kind == SettingsTaxonomy.Item.TOGGLE) {
             toggleView = new ImageView(host);
@@ -452,15 +469,19 @@ final class SettingsScreen extends LinearLayout {
             LayoutParams cLp = new LayoutParams(dp(15), dp(15));
             cLp.leftMargin = dp(6);
             row.addView(chevView, cLp);
+            chevImage = chevView;
         }
 
         final SettingsIconDrawable.Chevron chevRef = chevron;
-        UiMotion focusMotion = new UiMotion(row, 0, 32, progress -> {
-            fill.setColor((Integer) COLORS.evaluate(progress, DesignTokens.FOCUS_WHITE_TRANSPARENT, FOCUS_BG));
+        final ImageView chevViewRef = chevImage;
+        UiMotion focusMotion = new UiMotion(row, 0, 34, progress -> {
+            // Shared CategoryPageLayout draws the gliding focus card; keep row fill transparent.
+            fill.setColor(Color.TRANSPARENT);
             titleView.setTextColor((Integer) COLORS.evaluate(progress, REST_TEXT, FOCUS_INK));
             valueView.setTextColor((Integer) COLORS.evaluate(progress, REST_SUB, FOCUS_SUB));
             if (chevRef != null) chevRef.setTintColor((Integer) COLORS.evaluate(progress, DesignTokens.TEXT_MUTED_ROW_CHEVRON, FOCUS_INK));
-            float scale = 1f + 0.015f * progress;
+            if (chevViewRef != null) chevViewRef.setTranslationX(dp(2.5f) * progress);
+            float scale = 1f + 0.018f * progress;
             row.setScaleX(scale);
             row.setScaleY(scale);
         });
@@ -469,8 +490,11 @@ final class SettingsScreen extends LinearLayout {
             focusMotion.to(hasFocus ? 1 : 0);
             if (hasFocus) {
                 if (activeCategory != catIndex) selectCategory(catIndex, false);
+                if (pages[catIndex] != null) pages[catIndex].focusRow(row);
+                if (sidebarRail != null) sidebarRail.syncIndicator(false);
                 updateInfo(item.title, item.hint, true);
-                row.requestRectangleOnScreen(new android.graphics.Rect(0, -dp(18), row.getWidth(), row.getHeight() + dp(18)), false);
+            } else if (pages[catIndex] != null) {
+                pages[catIndex].blurRow(row);
             }
         });
         row.setOnClickListener(v -> {
@@ -497,21 +521,38 @@ final class SettingsScreen extends LinearLayout {
 
     private void selectCategory(int index, boolean resetScroll) {
         if (index < 0 || index >= SettingsTaxonomy.CATEGORIES.length) return;
+        int previous = activeCategory;
         boolean changed = activeCategory != index;
         activeCategory = index;
         for (int i = 0; i < pages.length; i++) {
             pages[i].setVisibility(i == activeCategory ? VISIBLE : GONE);
+            if (i != activeCategory) pages[i].hideIndicatorImmediate();
             applyTabStyle(tabs[i]);
         }
+        if (sidebarRail != null) sidebarRail.syncIndicator(false);
         rightTitle.setText(SettingsTaxonomy.CATEGORIES[activeCategory].title);
         if (changed || resetScroll) rightScroll.snapTop();
+        if (changed && pageSlideMotion != null && pageAlphaMotion != null && isAttachedToWindow()) {
+            int dir = index >= previous ? 1 : -1;
+            pageSlideMotion.snap(dp(12) * dir);
+            pageSlideMotion.to(0f);
+            pageAlphaMotion.snap(0.32f);
+            pageAlphaMotion.to(1f);
+        }
         refreshCategory(activeCategory);
         updateCategoryBadge();
     }
 
     private void updateInfo(String title, String body, boolean inRight) {
+        String nextKey = title + "|" + body;
+        boolean changed = !nextKey.equals(lastInfoKey);
+        lastInfoKey = nextKey;
         infoTitle.setText(title);
         infoBody.setText(body);
+        if (changed && infoAlphaMotion != null && isAttachedToWindow()) {
+            infoAlphaMotion.snap(0.68f);
+            infoAlphaMotion.to(1f);
+        }
         remoteHint.setText(inRight
                 ? "左键 / 返回切分类  ·  确定修改  ·  Home 回桌面"
                 : "上下切分类  ·  右键进入  ·  返回回桌面");
@@ -729,6 +770,9 @@ final class SettingsScreen extends LinearLayout {
                 }
                 return "已开启";
             }
+            case "festive_dress_mode":
+                return FestiveDressPolicy.shortLabel(
+                        host.preferences.getInt(FestiveDressPolicy.PREF_KEY, FestiveDressPolicy.MODE_AUTO_CHRISTMAS));
             case "performance_tier":
                 return PerformanceTier.settingsSummary(host.preferences, host.performanceAutoPrefs());
             case "ambient_source":
@@ -756,6 +800,8 @@ final class SettingsScreen extends LinearLayout {
                 return countLabel(countCards("favorites"), "暂无");
             case "hidden_cards":
                 return countLabel(countCards("hidden"), "无隐藏");
+            case "playback_style":
+                return host.playback.styleLabel();
             case "playback_source": {
                 int avail = host.playback.availableCount();
                 return avail > 0 ? avail + " 个会话" : "自动选择";
@@ -861,6 +907,17 @@ final class SettingsScreen extends LinearLayout {
             case "weather":
                 new WeatherPanel(host).show();
                 break;
+            case "festive_dress_mode": {
+                int cur = host.preferences.getInt(FestiveDressPolicy.PREF_KEY, FestiveDressPolicy.MODE_AUTO_CHRISTMAS);
+                int next = FestiveDressPolicy.cycleMode(cur);
+                host.preferences.edit().putInt(FestiveDressPolicy.PREF_KEY, next).apply();
+                if (host.home != null) {
+                    host.home.refreshAppearance();
+                    host.home.invalidate();
+                }
+                refreshCategory(SettingsTaxonomy.GENERAL);
+                break;
+            }
             case "control_center_enabled": {
                 boolean next = !host.preferences.getBoolean("control_center_enabled", true);
                 host.preferences.edit().putBoolean("control_center_enabled", next).apply();
@@ -958,13 +1015,16 @@ final class SettingsScreen extends LinearLayout {
                 host.playback.refresh();
                 refreshCategory(SettingsTaxonomy.APPS);
                 break;
+            case "playback_style":
+                host.playback.cycleStyle();
+                refreshCategory(SettingsTaxonomy.APPS);
+                break;
             case "playback_source":
                 host.playback.sources();
                 break;
             case "playback_permission":
-                try {
-                    host.startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
-                } catch (RuntimeException error) {
+                if (!SystemSettingsGuard.openFirstReachable(host, -1, false,
+                        new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))) {
                     host.toast("电视未提供此授权页面，请按安装说明使用 ADB 授权");
                 }
                 break;
@@ -1170,5 +1230,214 @@ final class SettingsScreen extends LinearLayout {
             }
             return true;
         });
+    }
+
+    /** Left category rail with a single gliding pill that morphs between active focus and selected glass. */
+    private final class SidebarRailLayout extends LinearLayout {
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF pill = new RectF();
+        private final UiMotion topMotion;
+        private final UiMotion bottomMotion;
+        private final UiMotion focusMixMotion;
+        private boolean positioned;
+
+        SidebarRailLayout(Context context) {
+            super(context);
+            fillPaint.setStyle(Paint.Style.FILL);
+            strokePaint.setStyle(Paint.Style.STROKE);
+            strokePaint.setStrokeWidth(Math.max(1f, dp(1)));
+            UiMotion.Update redraw = v -> invalidate();
+            topMotion = new UiMotion(this, 0f, 36f, redraw);
+            bottomMotion = new UiMotion(this, 0f, 36f, redraw);
+            focusMixMotion = new UiMotion(this, 1f, 32f, redraw);
+        }
+
+        void syncIndicator(boolean fromLayout) {
+            CategoryTab target = null;
+            boolean sidebarFocused = false;
+            for (CategoryTab tab : tabs) {
+                if (tab != null && tab.view.hasFocus()) {
+                    target = tab;
+                    sidebarFocused = true;
+                    break;
+                }
+            }
+            if (target == null && activeCategory >= 0 && activeCategory < tabs.length) {
+                target = tabs[activeCategory];
+            }
+            if (target == null || target.view.getHeight() <= 0) return;
+            float expandY = sidebarFocused ? target.view.getHeight() * 0.022f : 0f;
+            float t = target.view.getTop() - expandY;
+            float b = target.view.getBottom() + expandY;
+            float mix = sidebarFocused ? 1f : 0f;
+            if (!positioned || fromLayout) {
+                topMotion.snap(t);
+                bottomMotion.snap(b);
+                focusMixMotion.snap(mix);
+                positioned = true;
+                invalidate();
+            } else {
+                topMotion.to(t);
+                bottomMotion.to(b);
+                focusMixMotion.to(mix);
+            }
+        }
+
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            super.onLayout(changed, l, t, r, b);
+            syncIndicator(!positioned);
+        }
+
+        @Override protected void dispatchDraw(Canvas canvas) {
+            if (positioned && getWidth() > 0) {
+                float mix = Math.max(0f, Math.min(1f, focusMixMotion.spring.value));
+                float expandX = getWidth() * 0.011f * mix;
+                pill.set(-expandX, topMotion.spring.value, getWidth() + expandX, bottomMotion.spring.value);
+                float rad = dp(13);
+                fillPaint.setColor((Integer) COLORS.evaluate(mix, SIDEBAR_SELECTED_BG, FOCUS_BG));
+                strokePaint.setColor((Integer) COLORS.evaluate(mix, SIDEBAR_SELECTED_STROKE, DesignTokens.FOCUS_STROKE));
+                canvas.drawRoundRect(pill, rad, rad, fillPaint);
+                canvas.drawRoundRect(pill, rad, rad, strokePaint);
+            }
+            super.dispatchDraw(canvas);
+        }
+    }
+
+    /** Right category page with a continuous focus card that glides smoothly across rows and section groups. */
+    private final class CategoryPageLayout extends LinearLayout {
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF pill = new RectF();
+        private final UiMotion leftMotion;
+        private final UiMotion topMotion;
+        private final UiMotion rightMotion;
+        private final UiMotion bottomMotion;
+        private final UiMotion alphaMotion;
+        private View trackedRow;
+        private View lastGroup;
+        private boolean positioned;
+
+        CategoryPageLayout(Context context) {
+            super(context);
+            fillPaint.setStyle(Paint.Style.FILL);
+            strokePaint.setStyle(Paint.Style.STROKE);
+            strokePaint.setStrokeWidth(Math.max(1f, dp(1)));
+            UiMotion.Update redraw = v -> invalidatePillTargets();
+            leftMotion = new UiMotion(this, 0f, 38f, redraw);
+            topMotion = new UiMotion(this, 0f, 38f, redraw);
+            rightMotion = new UiMotion(this, 0f, 38f, redraw);
+            bottomMotion = new UiMotion(this, 0f, 38f, redraw);
+            alphaMotion = new UiMotion(this, 0f, 34f, redraw);
+        }
+
+        private View currentGroup() {
+            return (trackedRow != null && trackedRow.getParent() instanceof View)
+                    ? (View) trackedRow.getParent() : lastGroup;
+        }
+
+        boolean isActiveGroup(View groupView) {
+            return groupView != null && groupView == currentGroup();
+        }
+
+        private void invalidatePillTargets() {
+            invalidate();
+            View g = currentGroup();
+            if (g != null) g.invalidate();
+            if (lastGroup != null && lastGroup != g) lastGroup.invalidate();
+        }
+
+        void focusRow(View rowView) {
+            View prevGroup = currentGroup();
+            trackedRow = rowView;
+            if (rowView != null && rowView.getParent() instanceof View) {
+                lastGroup = (View) rowView.getParent();
+            }
+            if (prevGroup != null && prevGroup != lastGroup) {
+                positioned = false;
+                prevGroup.invalidate();
+            }
+            syncTarget(false);
+            invalidatePillTargets();
+        }
+
+        void blurRow(View rowView) {
+            post(() -> {
+                if (trackedRow == rowView && (trackedRow == null || !trackedRow.hasFocus())) {
+                    if (!isFocusInRightPane()) {
+                        alphaMotion.to(0f);
+                    }
+                }
+            });
+        }
+
+        void hideIndicatorImmediate() {
+            trackedRow = null;
+            positioned = false;
+            alphaMotion.snap(0f);
+        }
+
+        private void syncTarget(boolean fromLayout) {
+            if (trackedRow == null || !trackedRow.hasFocus()) return;
+            int w = trackedRow.getWidth(), h = trackedRow.getHeight();
+            if (w <= 0 || h <= 0) return;
+            int relLeft = trackedRow.getLeft();
+            int relTop = trackedRow.getTop();
+            ViewParent p = trackedRow.getParent();
+            while (p instanceof View && p != this) {
+                View pv = (View) p;
+                relLeft += pv.getLeft();
+                relTop += pv.getTop();
+                p = pv.getParent();
+            }
+            float expandX = w * 0.009f;
+            float expandY = h * 0.018f;
+            float l = relLeft - expandX;
+            float t = relTop - expandY;
+            float r = relLeft + w + expandX;
+            float b = relTop + h + expandY;
+            if (!positioned || alphaMotion.spring.value < 0.06f) {
+                leftMotion.snap(l);
+                topMotion.snap(t);
+                rightMotion.snap(r);
+                bottomMotion.snap(b);
+                positioned = true;
+                if (fromLayout) alphaMotion.snap(1f);
+                else alphaMotion.to(1f);
+            } else {
+                leftMotion.to(l);
+                topMotion.to(t);
+                rightMotion.to(r);
+                bottomMotion.to(b);
+                alphaMotion.to(1f);
+            }
+        }
+
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            super.onLayout(changed, l, t, r, b);
+            if (trackedRow != null && trackedRow.hasFocus()) {
+                syncTarget(!positioned);
+            }
+        }
+
+        @Override protected void dispatchDraw(Canvas canvas) {
+            super.dispatchDraw(canvas);
+        }
+
+        void drawPillInsideGroup(Canvas groupCanvas, View groupView) {
+            float a = Math.max(0f, Math.min(1f, alphaMotion.spring.value));
+            if (!positioned || a <= 0.01f) return;
+            float rad = dp(DesignTokens.RADIUS_S);
+            pill.set(leftMotion.spring.value - groupView.getLeft(),
+                    topMotion.spring.value - groupView.getTop(),
+                    rightMotion.spring.value - groupView.getLeft(),
+                    bottomMotion.spring.value - groupView.getTop());
+            int fillA = Math.round(Color.alpha(FOCUS_BG) * a);
+            fillPaint.setColor((FOCUS_BG & DesignTokens.RGB_MASK) | (fillA << 24));
+            groupCanvas.drawRoundRect(pill, rad, rad, fillPaint);
+            int strokeA = Math.round(Color.alpha(DesignTokens.FOCUS_STROKE) * a);
+            strokePaint.setColor((DesignTokens.FOCUS_STROKE & DesignTokens.RGB_MASK) | (strokeA << 24));
+            groupCanvas.drawRoundRect(pill, rad, rad, strokePaint);
+        }
     }
 }

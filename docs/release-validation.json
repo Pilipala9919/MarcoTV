@@ -1,7 +1,7 @@
 {
-  "version": "0.26.1",
-  "version_code": 58,
-  "date": "2026-12-19",
+  "version": "0.26.2",
+  "version_code": 59,
+  "date": "2026-12-25",
   "release_channel": "stable",
   "apk_sha256": "pending-local-official-signing",
   "restricted_apk_sha256": "pending-local-official-signing",
@@ -19,7 +19,7 @@
     ]
   },
   "release_checks": {
-    "offline_suites_passed": 40,
+    "offline_suites_passed": 43,
     "installation_web_route_combinations": 72,
     "drawer_home_device_apk_compiled": true,
     "lite_edition_checks_passed": 39

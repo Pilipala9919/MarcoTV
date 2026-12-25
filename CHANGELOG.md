@@ -1,5 +1,20 @@
 # 更新记录
 
+## 0.26.2 · 2026-12-25
+
+- **2026 圣诞节日限定桌面装扮与 3D 圣诞特别致谢舞台**：
+  - 新增 `FestiveDressPolicy`、`FestiveHatRenderer` 与 `santa_hat.webp`：默认在 `12.24–12.27` 自动为首页、文件夹与全部应用抽屉的每张卡片佩戴立体毛绒圣诞帽（选中放大时按弹簧进度产生阻尼惯性微摆，静置零重绘开销），并在右上角时间（`ClockScene`）点缀迷你圣诞帽、字顶积雪微光与冬青果节日问候（自动适配浅色/深色壁纸对比、跟随防烧屏位移、纯净壁纸屏保下自动隐藏）；节后自动恢复纯净桌面，亦可在「设置 → 通用与桌面 → 桌面外观」与 Magic Desktop 随时切换「节日自动 / 始终开启 / 关闭」。
+  - 新增 `ChristmasThanksView`（OpenGL ES 2.0 `TextureView` 着色器 + 零分配 2D 拆信交互舞台，内置 8 张原创分层 WebP 素材与 MarcoTV `v1.1.0` 标准深浅字标），支持低配 GPU 自动回退 2D 合成与遥控器确认键拆封信件。
+- **P0 核心体验修复（Android 6–15 天气 TLS、磁贴合成、Marco 互联持续在线与焦点防裁切）**：
+  - 新增 `LegacyTlsCompat`：内置 `ISRG Root X1` 与 `HARICA TLS RSA Root CA 2021` 官方根证书，并在 API 24+ 实现 `X509ExtendedTrustManager` 与 3 参数主机名感知校验以兼容 `network_security_config` 域名配置，修复 Android 6–11 老电视在线天气 HTTPS 握手失败（Issue `#11`）。
+  - 增强 `TileComposer.renderValidatedBanner` 与 `TilePalette`：拦截伪装为横幅的 1:1 方形图标与四周留空透明图标，自动改走 16:9 渐变合成与圆角遮罩，并优化透明底深色图标对比度。
+  - 新增 `TvFocusGuards` 并加固 `MotionScrollView`、`AllAppsDrawer`、`SettingsScreen`、`FolderOverlay`、`PanelWindow` 与 `WallpaperCenterDialog`，消除焦点放大边缘硬裁切并实现设置页双栏焦点胶囊丝滑过渡。
+  - 升级 `PhoneManager` 与手机端网页：移除 5 分钟空闲与切屏自动断连，改为 `Max-Age=604800` 持久会话 Cookie、PWA `manifest.json` 桌面主屏支持与切回前台自动无感重连。
+- **P1 / P2 架构升级（存储配额治理、HDMI 端口漂移重绑、设置跳转防护、显示安全阀与时钟旁播放胶囊）**：
+  - 新增 `StorageBudgetPolicy` 与 `ArtworkCache.sweepStaleTemps`：对在线壁纸缓存执行 512 MB / 256 MB 分档 LRU 自动淘汰（保护当前使用及后台下载中壁纸）并在首帧后异步清理陈旧临时文件；`MainActivity` 监听外接存储插拔并实时刷新桌面与本地壁纸目录。
+  - 增强 `InputSourcePolicy` 与 `CardStore.reconcileHdmiInputs`：记录物理 HDMI 端口号（1–8，自动跳过 `HDMI 2.1` 协议号干扰），在 TCL 等 Android 14 固件重启旋转或互换 `TvInputInfo` 硬件后缀时原子批量迁移自定义名称、图标、封面、分组、文件夹、开机直达与家长锁状态。
+  - 新增 `SystemSettingsGuard`（拦截空壳/禁用/缺权限系统设置入口并自动降级回退）、`DisplaySafetyGuard`（中低配设备强制开启高渲染档位时提供 30 秒倒计时确认与崩溃安全同步回滚）、`LiveWallpaperView` 表面重建令牌自愈，以及 `NowPlaying` 右上角「时钟旁灵动胶囊」展示样式（展开顶栏且大字号时钟空间不足时平滑避让）。
+
 ## 0.26.0 · 2026-12-15
 
 - **全量整合 `0.22.2` / `0.22.3` 与 `0.23`–`0.25.3` 特性，并强化默认桌面守护、桌面天气与低配电视流畅度**：

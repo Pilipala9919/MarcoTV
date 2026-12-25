@@ -222,6 +222,31 @@ public final class TileComposerChecks {
             deleteTree(tempRoot);
         }
 
+        // 13. Wide-banner aspect filter & sharp multi-color box rounding detection (sideloaded anime APKs)
+        check("wide_banner_aspect_rejects_square_fake_banners",
+                TilePalette.isWideBannerAspect(320, 180)
+                        && TilePalette.isWideBannerAspect(640, 360)
+                        && !TilePalette.isWideBannerAspect(192, 192)
+                        && !TilePalette.isWideBannerAspect(180, 240));
+        int[] sharpAnimeSquare = new int[48 * 48];
+        for (int y = 0; y < 48; y++) {
+            for (int x = 0; x < 48; x++) {
+                // Multi-colored illustration (blue sky top, pink hair mid, dark outfit bottom) -> 0 edge backdrop, sharp corners
+                sharpAnimeSquare[y * 48 + x] = y < 16 ? 0xFF4DA6FF : (y < 32 ? 0xFFFF7AA8 : 0xFF1F2436);
+            }
+        }
+        int[] floatingDisc = new int[48 * 48];
+        for (int y = 0; y < 48; y++) {
+            for (int x = 0; x < 48; x++) {
+                int dx = x - 24, dy = y - 24;
+                if (dx * dx + dy * dy <= 20 * 20) floatingDisc[y * 48 + x] = 0xFFFF5C8A;
+            }
+        }
+        check("sharp_multicolor_square_icon_triggers_rounded_box_mask",
+                TilePalette.extractEdgeBackdropColor(sharpAnimeSquare, 48, 48) == 0
+                        && TilePalette.shouldRoundBoxIcon(sharpAnimeSquare, 48, 48)
+                        && !TilePalette.shouldRoundBoxIcon(floatingDisc, 48, 48));
+
         System.out.println("OK " + passed + " tile composer checks");
     }
 }

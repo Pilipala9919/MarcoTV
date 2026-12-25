@@ -81,8 +81,19 @@ final class DesktopStage extends FrameLayout {
         liveWallpaper.setListeners(
                 ready -> home.setLiveVideoReady(ready),
                 path -> host.handler.post(() -> {
-                    if (!host.isDestroyed() && host.foreground) {
-                        host.toast("当前视频编码暂不被本机支持，已回退为静态首帧壁纸");
+                    home.coverWithPosterImmediately();
+                    liveWallpaper.setVideoPath("");
+                    if (path != null && !path.isEmpty() && host.preferences != null
+                            && path.equals(host.preferences.getString("wallpaper_video", ""))) {
+                        host.preferences.edit().remove("wallpaper_video").apply();
+                    }
+                    if (!host.isDestroyed()) {
+                        if (home.wallpaper == null) {
+                            host.loadWallpaper();
+                        }
+                        if (host.foreground) {
+                            host.toast("当前视频编码暂不被本机支持，已回退为静态首帧壁纸");
+                        }
                     }
                 })
         );

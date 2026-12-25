@@ -153,6 +153,7 @@ final class SettingsNavigator {
         host.showDialog(new TvDialog.Builder(host).setPageId("about").setTitle("Marco TV")
                 .setMessage(ProjectInfo.about())
                 .setPositiveButton("返回",null)
+                .setNeutralButton("圣诞致谢动效",(d,w)->host.handler.post(()->RemoteNoticeManager.get(host).showChristmasShowcase(host)))
                 .setNeutralButton("开源许可",(d,w)->host.handler.post(()->host.showDialog(new TvDialog.Builder(host)
                 .setPageId("licenses").setTitle("开源许可")
                 .setMessage(ProjectInfo.licenses(host))
@@ -884,28 +885,117 @@ final class SettingsNavigator {
     }
 
     void performanceTierSettings() {
-        int autoTier = host.performanceAutoTier();
-        int currentOverride = PerformanceTier.readManualOverride(host.preferences);
+        final int autoTier = host.performanceAutoTier();
+        final int currentOverride = PerformanceTier.readManualOverride(host.preferences);
         String msg = "本机自动判定：" + PerformanceTier.tierLabel(autoTier)
                 + "\n• 效果优先：阴影、3D 厚度层、掠光、视差与启动转场全开"
                 + "\n• 均衡：关闭掠光，高斯阴影仅保留一层"
                 + "\n• 流畅优先：关闭阴影位图、3D 厚度层、视差与启动转场，焦点缩放直接跳到目标"
-                + "\n\n手动覆盖优先于自动判定；仅用户手动覆盖会随备份保存，自动判定结果不跨设备备份。";
+                + "\n\n手动覆盖优先于自动判定；在中低配设备上强制开启更高渲染档位时，将提供 30 秒安全确认倒计时，超时未确认自动回滚。";
         host.showDialog(new TvDialog.Builder(host)
                 .setPageId("performance_tier")
                 .setTitle("性能档位")
                 .setMessage(msg)
                 .setSingleChoiceItems(PerformanceTier.OVERRIDE_LABELS, currentOverride, (d, which) -> {
-                    PerformanceTier.setManualOverride(host.preferences, which);
-                    if (host.home != null) {
-                        host.home.refreshAppearance();
-                        host.home.invalidate();
+                    int livePrior = PerformanceTier.readManualOverride(host.preferences);
+                    if (DisplaySafetyGuard.requiresSafetyConfirmation(autoTier, livePrior, which)) {
+                        applyPerformanceTierWithSafetyCountdown(livePrior, which);
+                        return;
                     }
+                    DisplaySafetyGuard.confirmPending(DisplaySafetyGuard.prefs(host));
+                    PerformanceTier.setManualOverride(host.preferences, which);
+                    applyLivePerformanceRefresh();
                     host.toast("性能档位：" + PerformanceTier.settingsSummary(host.preferences, host.performanceAutoPrefs()));
                     performanceTierSettings();
                 })
                 .setNegativeButton("返回", null)
                 .create());
+    }
+
+    private void applyLivePerformanceRefresh() {
+        if (host.home != null) {
+            host.home.refreshAppearance();
+            host.home.invalidate();
+        }
+        host.syncLiveWallpaper();
+    }
+
+    private void applyPerformanceTierWithSafetyCountdown(final int priorOverride, final int candidateOverride) {
+        final android.content.SharedPreferences guardPrefs = DisplaySafetyGuard.prefs(host);
+        DisplaySafetyGuard.armPending(host.preferences, guardPrefs, priorOverride, candidateOverride);
+        applyLivePerformanceRefresh();
+
+        final boolean[] settled = new boolean[]{false};
+        final long deadlineElapsed = android.os.SystemClock.elapsedRealtime()
+                + DisplaySafetyGuard.COUNTDOWN_SECONDS * 1000L;
+        final android.widget.TextView countdownView = new android.widget.TextView(host);
+        countdownView.setTextColor(0xFFFFDF9E);
+        countdownView.setTextSize(15f);
+        int pad = Math.round(8f * host.getResources().getDisplayMetrics().density);
+        countdownView.setPadding(0, pad, 0, pad);
+        countdownView.setText("剩余确认时间：" + DisplaySafetyGuard.COUNTDOWN_SECONDS + " 秒（超时或按返回将自动恢复原设置）");
+
+        final Runnable refreshParentPage = () -> {
+            if (!host.isDestroyed() && host.foreground && host.dialogs.hasPage("performance_tier")) {
+                host.handler.post(() -> {
+                    if (!host.isDestroyed() && host.foreground && host.isPage("performance_tier")) {
+                        performanceTierSettings();
+                    }
+                });
+            }
+        };
+
+        final Runnable doRollback = () -> {
+            if (settled[0]) return;
+            settled[0] = true;
+            if (DisplaySafetyGuard.rollbackPending(host.preferences, guardPrefs) >= 0) {
+                Diagnostics.event("DISPLAY_SAFETY_COUNTDOWN_ROLLBACK");
+                applyLivePerformanceRefresh();
+                if (!host.isDestroyed()) {
+                    host.toast("未确认高画质渲染档位，已自动恢复为原安全设置");
+                }
+                refreshParentPage.run();
+            }
+        };
+
+        final TvDialog confirmDialog = new TvDialog.Builder(host)
+                .setPageId("performance_tier_confirm")
+                .setTitle("确认保留新的渲染档位？")
+                .setMessage("已临时切换为「" + PerformanceTier.overrideLabel(candidateOverride) + "」。\n"
+                        + "若遥控器响应变慢或画面异常，无需操作，30 秒后将自动恢复原档位。")
+                .setView(countdownView)
+                .setPositiveButton("保留当前档位", (dlg, w) -> {
+                    settled[0] = true;
+                    DisplaySafetyGuard.confirmPending(guardPrefs);
+                    host.toast("已保留性能档位：" + PerformanceTier.settingsSummary(host.preferences, host.performanceAutoPrefs()));
+                    refreshParentPage.run();
+                })
+                .setNegativeButton("立即恢复原设置", (dlg, w) -> doRollback.run())
+                .create();
+        confirmDialog.onLeave(doRollback);
+        host.showDialog(confirmDialog);
+
+        final Runnable tick = new Runnable() {
+            @Override public void run() {
+                if (settled[0] || host.isDestroyed()) {
+                    return;
+                }
+                long leftMs = deadlineElapsed - android.os.SystemClock.elapsedRealtime();
+                int leftSec = (int) Math.ceil(leftMs / 1000.0);
+                if (leftSec <= 0) {
+                    doRollback.run();
+                    if (confirmDialog.isShowing()) {
+                        confirmDialog.dismiss();
+                    } else if (host.dialogs.hasPage("performance_tier_confirm")) {
+                        host.dialogs.popTo("performance_tier");
+                    }
+                    return;
+                }
+                countdownView.setText("剩余确认时间：" + leftSec + " 秒（超时或按返回将自动恢复原设置）");
+                host.handler.postDelayed(this, Math.min(1000L, Math.max(150L, leftMs - (leftSec - 1) * 1000L)));
+            }
+        };
+        host.handler.postDelayed(tick, 1000L);
     }
 
     void systemPanel(){

@@ -76,6 +76,7 @@ final class WallpaperCenterDialog {
     private String focusedUnifiedId;
     private boolean catalogBusy;
     private boolean catalogFailed;
+    private Runnable registeredPhoneListener;
 
     private static final class CardEntry {
         static final int KIND_IMPORTED = 0;
@@ -207,7 +208,12 @@ final class WallpaperCenterDialog {
     }
 
     static void show(MainActivity host) {
+        if (host == null || host.isFinishing() || host.isDestroyed()) return;
         new WallpaperCenterDialog(host).open();
+    }
+
+    Set<String> activeOnlineDownloadIds() {
+        return closed.get() ? Collections.<String>emptySet() : onlineStore.activeDownloadIds();
     }
 
     private WallpaperCenterDialog(MainActivity host) {
@@ -226,15 +232,15 @@ final class WallpaperCenterDialog {
 
         LinearLayout root = new LinearLayout(host);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(36), dp(24), dp(36), dp(18));
-        root.setClipChildren(true);
-        root.setClipToPadding(true);
+        root.setPadding(dp(36), dp(22), dp(36), dp(18));
+        TvFocusGuards.allowFocusOverflow(root);
 
         // Top header bar: "我的壁纸" on left + "扫码导入壁纸" primary pill on right
         LinearLayout header = new LinearLayout(host);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(6), 0, dp(6), dp(14));
+        header.setPadding(dp(6), dp(6), dp(6), dp(14));
+        TvFocusGuards.allowFocusOverflow(header);
 
         LinearLayout titleBox = new LinearLayout(host);
         titleBox.setOrientation(LinearLayout.VERTICAL);
@@ -267,14 +273,11 @@ final class WallpaperCenterDialog {
         scrollView.setFadeColor(CANVAS_BG);
         scrollView.setFillViewport(false);
         scrollView.setVerticalScrollBarEnabled(false);
-        scrollView.setClipChildren(true);
-        scrollView.setClipToPadding(true);
 
         gridHost = new LinearLayout(host);
         gridHost.setOrientation(LinearLayout.VERTICAL);
-        gridHost.setClipChildren(false);
-        gridHost.setClipToPadding(false);
-        gridHost.setPadding(dp(4), dp(6), dp(4), dp(18));
+        gridHost.setPadding(dp(10), dp(14), dp(10), dp(20));
+        TvFocusGuards.configureScrollViewport(scrollView, gridHost, dp(10), dp(14));
         scrollView.addView(gridHost, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         root.addView(scrollView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -311,12 +314,13 @@ final class WallpaperCenterDialog {
         host.activeWallpaperCenter = this;
 
         if (host.phone != null) {
-            host.phone.setWallpaperImportedListener(() -> host.handler.post(() -> {
+            registeredPhoneListener = () -> host.handler.post(() -> {
                 if (!closed.get() && !host.isDestroyed()) {
                     focusedUnifiedId = WallpaperLibrary.activeId(host.preferences);
                     reloadGrid();
                 }
-            }));
+            });
+            host.phone.setWallpaperImportedListener(registeredPhoneListener);
         }
 
         host.showDialog(dialog);
@@ -365,7 +369,17 @@ final class WallpaperCenterDialog {
         return btn;
     }
 
+    void onExternalStorageChanged() {
+        if (!closed.get()) {
+            scanLocalDirectoryInBackground(true, true);
+        }
+    }
+
     private void scanLocalDirectoryInBackground(boolean notifyToast) {
+        scanLocalDirectoryInBackground(notifyToast, false);
+    }
+
+    private void scanLocalDirectoryInBackground(final boolean notifyToast, final boolean toastOnlyIfChanged) {
         if (closed.get()) return;
         host.loader.execute(() -> {
             List<LocalWallpaperPolicy.ScannedFile> scanned = host.wallpaperLibrary.listLocalDirFiles(host.preferences);
@@ -385,7 +399,7 @@ final class WallpaperCenterDialog {
                 localDirItems = scanned;
                 if (changed) reloadGrid();
                 else updateSubtitle();
-                if (notifyToast) {
+                if (notifyToast && (!toastOnlyIfChanged || changed)) {
                     host.toast(scanned.isEmpty()
                             ? "本地目录暂未发现可用壁纸（支持 JPG/PNG/WebP/MP4/WebM）"
                             : "已从本地目录刷新 " + scanned.size() + " 张壁纸");
@@ -1597,7 +1611,10 @@ final class WallpaperCenterDialog {
         for (AtomicBoolean flag : downloadCancels.values()) flag.set(true);
         downloadCancels.clear();
         downloadProgress.clear();
-        if (host.phone != null) host.phone.setWallpaperImportedListener(null);
+        if (host.phone != null && registeredPhoneListener != null) {
+            host.phone.clearWallpaperImportedListener(registeredPhoneListener);
+            registeredPhoneListener = null;
+        }
         onlineStore.cancelActive();
         catalogNet.shutdownNow();
         downloadPool.shutdownNow();

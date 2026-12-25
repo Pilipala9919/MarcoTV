@@ -498,6 +498,7 @@ final class AllAppsDrawer {
 
             // Central frosted-glass sheet viewport with 5-column wide 16:9 Apple TV cards
             viewport = new FrameLayout(host);
+            TvFocusGuards.allowFocusOverflow(viewport);
             LinearLayout.LayoutParams shelfLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
             shelfLp.topMargin = px(16);
             page.addView(viewport, shelfLp);
@@ -523,10 +524,9 @@ final class AllAppsDrawer {
             };
             grid.setColumnCount(AllAppsDrawerModel.COLUMNS);
             grid.setOrientation(GridLayout.HORIZONTAL);
-            grid.setClipChildren(false);
-            grid.setClipToPadding(false);
             grid.setFocusable(false);
-            grid.setPadding(px(29), px(16), px(29), px(8));
+            grid.setPadding(px(29), px(22), px(29), px(22));
+            TvFocusGuards.configureScrollViewport(scrollView, grid, px(29), px(22));
             scrollView.addView(grid, new ScrollView.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             scrollView.setScrollListener(this::scheduleVisibleArtworkLoads);
@@ -547,7 +547,8 @@ final class AllAppsDrawer {
             // Bottom action bar matching 0.22.3 AllAppsPage
             LinearLayout footer = new LinearLayout(host);
             footer.setGravity(Gravity.CENTER_VERTICAL);
-            footer.setPadding(px(16), 0, px(8), 0);
+            footer.setPadding(px(16), px(6), px(12), px(6));
+            TvFocusGuards.allowFocusOverflow(footer);
             TextView help = labelText("确定打开   ·   长按管理", 23, DesignTokens.DRAWER_HELP_TEXT);
             help.setShadowLayer(px(4), 0, px(2), DesignTokens.DRAWER_HELP_SHADOW);
             footer.addView(help, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -600,17 +601,23 @@ final class AllAppsDrawer {
         }
 
         private TextView actionButton(LinearLayout row, String label, Runnable callback) {
-            TextView button = labelText(label, 22, DesignTokens.TEXT_WHITE);
+            final TextView button = labelText(label, 22, DesignTokens.TEXT_WHITE);
             button.setGravity(Gravity.CENTER);
             button.setPadding(px(24), 0, px(24), 0);
             button.setId(View.generateViewId());
             button.setFocusable(true);
             button.setFocusableInTouchMode(true);
             button.setOnClickListener(v -> callback.run());
-            StateListDrawable states = new StateListDrawable();
-            states.addState(new int[]{android.R.attr.state_focused}, TvDialog.background(DesignTokens.DRAWER_ACTION_BG_FOCUS, px(27)));
-            states.addState(new int[]{}, TvDialog.background(DesignTokens.DRAWER_ACTION_BG_REST, px(27)));
-            button.setBackground(states);
+            final GradientDrawable bg = TvDialog.background(DesignTokens.DRAWER_ACTION_BG_REST, px(27));
+            button.setBackground(bg);
+            final android.animation.ArgbEvaluator eval = new android.animation.ArgbEvaluator();
+            final UiMotion motion = new UiMotion(button, 0f, 32f, p -> {
+                bg.setColor((Integer) eval.evaluate(p, DesignTokens.DRAWER_ACTION_BG_REST, DesignTokens.DRAWER_ACTION_BG_FOCUS));
+                float s = 1f + 0.035f * p;
+                button.setScaleX(s);
+                button.setScaleY(s);
+            });
+            button.setOnFocusChangeListener((v, focused) -> motion.to(focused ? 1f : 0f));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, px(52));
             lp.leftMargin = px(14);
             row.addView(button, lp);
@@ -734,13 +741,11 @@ final class AllAppsDrawer {
                             if (resolved == null && resolveInfo != null) {
                                 Drawable bannerArt = loadHighResDrawable(pm, resolveInfo, true);
                                 if (bannerArt != null) {
-                                    Bitmap bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888);
-                                    bmp.setHasMipMap(true);
-                                    Canvas c = new Canvas(bmp);
-                                    bannerArt.setBounds(0, 0, targetW, targetH);
-                                    bannerArt.draw(c);
-                                    storeCachedTile(resolvedArtworkKey, bmp);
-                                    resolved = bmp;
+                                    Bitmap bmp = TileComposer.renderValidatedBanner(bannerArt, targetW, targetH);
+                                    if (bmp != null) {
+                                        storeCachedTile(resolvedArtworkKey, bmp);
+                                        resolved = bmp;
+                                    }
                                 }
                             }
                             if (resolved == null) {
@@ -973,6 +978,7 @@ final class AllAppsDrawer {
         final Entry entry;
         private final float unit;
         private final CardFaceView face;
+        private final HatBadgeView hatOverlay;
         private final TextView caption;
         private final GradientDrawable rim = new GradientDrawable();
         private final UiMotion focusMotion;
@@ -1028,6 +1034,12 @@ final class AllAppsDrawer {
             caption.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             addView(caption, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
+            hatOverlay = new HatBadgeView();
+            hatOverlay.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            hatOverlay.setFocusable(false);
+            hatOverlay.setClickable(false);
+            addView(hatOverlay, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
             focusMotion = new UiMotion(this, 0f, 22f, value -> {
                 emphasis = value;
                 applyMotion();
@@ -1052,6 +1064,7 @@ final class AllAppsDrawer {
 
         void refreshArtwork() {
             face.invalidate();
+            if (hatOverlay != null) hatOverlay.invalidate();
             applyMotion();
         }
 
@@ -1069,11 +1082,15 @@ final class AllAppsDrawer {
                     MeasureSpec.makeMeasureSpec(artHeight, MeasureSpec.EXACTLY));
             caption.measure(MeasureSpec.makeMeasureSpec(Math.max(1, width - px(8)), MeasureSpec.EXACTLY),
                     MeasureSpec.makeMeasureSpec(titleHeight, MeasureSpec.EXACTLY));
-            setMeasuredDimension(width, px(42) + artHeight + titleHeight + px(9));
+            int totalH = px(42) + artHeight + titleHeight + px(9);
+            hatOverlay.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(totalH, MeasureSpec.EXACTLY));
+            setMeasuredDimension(width, totalH);
         }
 
         @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
             int w = getWidth();
+            int h = getHeight();
             int fw = face.getMeasuredWidth();
             int fh = face.getMeasuredHeight();
             int y = px(42);
@@ -1082,6 +1099,7 @@ final class AllAppsDrawer {
             face.invalidateOutline();
             int cw = caption.getMeasuredWidth();
             caption.layout((w - cw) / 2, y + fh + px(6), (w + cw) / 2, y + fh + px(6) + caption.getMeasuredHeight());
+            hatOverlay.layout(0, 0, w, h);
         }
 
         @Override protected void onFocusChanged(boolean gained, int direction, Rect previous) {
@@ -1120,10 +1138,46 @@ final class AllAppsDrawer {
             face.setScaleX(zoom);
             face.setScaleY(zoom);
             face.setTranslationY(-16f * e * unit);
-            face.setElevation(px(4) + unit * 12f * e);
+            float elev = px(4) + unit * 12f * e;
+            face.setElevation(elev);
+            if (hatOverlay != null) {
+                hatOverlay.setElevation(elev + Math.max(1f, unit));
+                hatOverlay.invalidate();
+            }
             setTranslationZ(unit * e);
             rim.setAlpha(Math.round(38f + 172f * e));
             caption.setAlpha(hasVisibleArtwork() ? e : 1f);
+        }
+
+        /** Unclipped elevated festive hat layer riding above CardFaceView's outline-clipped RenderNode. */
+        private final class HatBadgeView extends View {
+            private final Paint hatPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
+            private final RectF hatRect = new RectF();
+
+            HatBadgeView() {
+                super(host);
+                setLayerType(LAYER_TYPE_NONE, null);
+            }
+
+            @Override protected void onDraw(Canvas canvas) {
+                if (host.home == null || !host.home.appearanceCache.isFestiveDressActive(System.currentTimeMillis())) {
+                    return;
+                }
+                int fw = face.getWidth();
+                int fh = face.getHeight();
+                if (fw <= 0 || fh <= 0) return;
+                float zoom = face.getScaleX();
+                float cx = face.getLeft() + fw * 0.5f + face.getTranslationX();
+                float cy = face.getTop() + fh * 0.5f + face.getTranslationY();
+                float scaledW = fw * zoom;
+                float scaledH = fh * zoom;
+                float cardRight = cx + scaledW * 0.5f;
+                float cardTop = cy - scaledH * 0.5f;
+                float clampedE = Math.max(0f, Math.min(1f, emphasis));
+                FestiveHatRenderer.drawCardCornerHat(
+                        canvas, host, cardRight, cardTop, scaledW, scaledH,
+                        clampedE, emphasis, 1f, hatPaint, hatRect);
+            }
         }
 
         /** Hardware outline-clipped card surface resolving artwork on demand from shared caches. */

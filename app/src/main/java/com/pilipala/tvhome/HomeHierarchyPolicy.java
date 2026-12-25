@@ -85,4 +85,35 @@ final class HomeHierarchyPolicy {
         if (inExpandedBar) return DesignTokens.GLASS_PILL_EXPANDED;
         return brightFocusedSlot ? DesignTokens.GLASS_PILL_DARK : DesignTokens.GLASS_PILL_LIGHT;
     }
+
+    static final float CLOCK_CAPSULE_FADE_OUT_WIDTH = 204f;
+    static final float CLOCK_CAPSULE_FULL_WIDTH = 236f;
+
+    /**
+     * Computes {left, top, right, bottom} in 1920x1080 virtual coordinates for the Now Playing
+     * Clock Capsule so it sits cleanly to the left of the top-right clock & Wi-Fi icon without
+     * colliding with the top-left brand header pill (even when expanded at large clock sizes).
+     */
+    static float[] computeClockCapsuleBounds(float clockLeftX, float headerRightEdgeX) {
+        float rightEdge = Math.max(540f, clockLeftX - 96f);
+        float minLeft = Math.max(330f, headerRightEdgeX + 24f);
+        float availW = Math.max(0f, Math.min(410f, rightEdge - minLeft));
+        float leftEdge = rightEdge - availW;
+        return new float[]{leftEdge, 76f, rightEdge, 140f};
+    }
+
+    /**
+     * Smoothly fades out the top-right Clock Capsule when an expanded header bar and oversized
+     * desktop clock leave less than {@link #CLOCK_CAPSULE_FULL_WIDTH} of horizontal room.
+     */
+    static float clockCapsuleVisibility(float capsuleWidth) {
+        if (!Float.isFinite(capsuleWidth) || capsuleWidth <= CLOCK_CAPSULE_FADE_OUT_WIDTH) {
+            return 0f;
+        }
+        if (capsuleWidth >= CLOCK_CAPSULE_FULL_WIDTH) {
+            return 1f;
+        }
+        return (capsuleWidth - CLOCK_CAPSULE_FADE_OUT_WIDTH)
+                / (CLOCK_CAPSULE_FULL_WIDTH - CLOCK_CAPSULE_FADE_OUT_WIDTH);
+    }
 }

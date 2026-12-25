@@ -104,6 +104,25 @@ public final class RemoteNoticePolicyChecks {
         check(RemoteNoticePolicy.evaluateManifest(naiveExp, "android-tv", "0.26.0", 57, Collections.<String>emptySet(), now).blockingNotice != null,
             "naive datetime must not prefix-match yyyy-MM-dd");
 
+        // Festive Christmas notice: upgrade-safe animation dismiss key & expiry
+        Notice xmas = RemoteNoticePolicy.defaultChristmas2026Notice();
+        long xmasDay = 1798176000000L; // 2026-12-25T05:20:00Z
+        check(xmas.isFestiveChristmas(), "default Christmas notice recognized as festive");
+        check("christmas-thanks-2026:pixar_v2".equals(xmas.effectiveDismissKey()), "festive notice uses Pixar v2 dismiss key");
+        check(xmas.matches("android-tv", "0.26.2", 59, xmasDay), "Christmas notice matches standard on Dec 25");
+        check(xmas.matches("android-tv-restricted", "0.26.2", 59, xmasDay), "Christmas notice matches restricted on Dec 25");
+        String xmasManifest = "{\"schema\":1,\"enabled\":true,\"notices\":[" + xmas.toJson().toString() + "]}";
+        Set<String> legacyDismissedOnly = Collections.singleton("christmas-thanks-2026");
+        Evaluation upgradedEval = RemoteNoticePolicy.evaluateManifest(
+            xmasManifest, "android-tv", "0.26.2", 59, legacyDismissedOnly, xmasDay);
+        check(upgradedEval.dismissibleNotice != null, "user upgrading from text-only 0.26.1 still sees animated Christmas showcase once");
+        Set<String> animDismissed = new HashSet<String>();
+        animDismissed.add("christmas-thanks-2026");
+        animDismissed.add("christmas-thanks-2026:pixar_v2");
+        Evaluation afterAnimDismiss = RemoteNoticePolicy.evaluateManifest(
+            xmasManifest, "android-tv", "0.26.2", 59, animDismissed, xmasDay);
+        check(afterAnimDismiss.dismissibleNotice == null, "dismissing animated Christmas showcase suppresses repeat popups");
+
         System.out.println("MarcoTV RemoteNoticePolicyChecks: ALL PASSED");
     }
 }

@@ -342,20 +342,14 @@ final class NetworkPanel {
                 .setNegativeButton("返回网络",(d,w)->show()).create());
     }
     private void openWifiSettings() {
-        String[] actions = Build.VERSION.SDK_INT >= 29
-                ? new String[]{WIFI_PANEL, Settings.ACTION_WIFI_SETTINGS, Settings.ACTION_SETTINGS}
-                : new String[]{Settings.ACTION_WIFI_SETTINGS, Settings.ACTION_SETTINGS};
-        for (String action : actions) {
-            Intent intent = new Intent(action);
-            if (intent.resolveActivity(activity.getPackageManager()) == null) continue;
-            try {
-                settingsEpoch = activity.menuEpoch;
-                activity.startActivityForResult(intent, WIFI_SETTINGS);
-                return;
-            } catch (RuntimeException ignored) {
-                settingsEpoch = -1;
-            }
+        Intent[] candidates = Build.VERSION.SDK_INT >= 29
+                ? new Intent[]{new Intent(WIFI_PANEL), new Intent(Settings.ACTION_WIFI_SETTINGS)}
+                : new Intent[]{new Intent(Settings.ACTION_WIFI_SETTINGS)};
+        settingsEpoch = activity.menuEpoch;
+        if (SystemSettingsGuard.openFirstReachable(activity, WIFI_SETTINGS, true, candidates)) {
+            return;
         }
+        settingsEpoch = -1;
         toast("无法打开电视的 Wi-Fi 设置，请从电视主设置进入");
         show();
     }

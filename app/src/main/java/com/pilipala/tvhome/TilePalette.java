@@ -12,6 +12,7 @@ package com.pilipala.tvhome;
 final class TilePalette {
     static final int SAMPLE_SIZE = 24;
     static final int FALLBACK_DOMINANT = 0xFF253244;
+    static final int TRANSPARENT_DARK_GLYPH_DOMINANT = 0xFFD8E0EC;
     static final int LIGHT_INK = 0xFFFFFFFF;
     static final int DARK_INK = 0xFF141A24;
     static final float GRADIENT_TOP_DELTA = 0.08f;
@@ -89,7 +90,7 @@ final class TilePalette {
      * and near-white/near-black pixels, and taking the HSL saturation-weighted mode bucket.
      */
     static int extractDominantColor(int[] pixels, int width, int height) {
-        if (pixels == null || width <= 0 || height <= 0 || pixels.length < width * height) {
+        if (pixels == null || width <= 0 || height <= 0 || (long) pixels.length < (long) width * (long) height) {
             return FALLBACK_DOMINANT;
         }
         float[] weights = new float[BUCKET_COUNT];
@@ -99,6 +100,9 @@ final class TilePalette {
         float[] hsl = new float[3];
         int grayCount = 0;
         long grayR = 0, grayG = 0, grayB = 0;
+        int transparentCount = 0;
+        int opaqueDarkCount = 0;
+        int opaqueBrightCount = 0;
 
         int gridW = width == SAMPLE_SIZE ? width : SAMPLE_SIZE;
         int gridH = height == SAMPLE_SIZE ? height : SAMPLE_SIZE;
@@ -109,13 +113,23 @@ final class TilePalette {
                 int x = (width == gridW) ? sx : Math.min(width - 1, (int) ((sx + 0.5f) * width / gridW));
                 int argb = pixels[rowOffset + x];
                 int alpha = (argb >>> 24) & 0xFF;
-                if (alpha < 128) continue;
+                if (alpha < 128) {
+                    transparentCount++;
+                    continue;
+                }
 
                 rgbToHsl(argb, hsl);
                 float h = hsl[0];
                 float s = hsl[1];
                 float l = hsl[2];
-                if (l > 0.90f || l < 0.10f) continue;
+                if (l > 0.90f) {
+                    opaqueBrightCount++;
+                    continue;
+                }
+                if (l < 0.10f) {
+                    opaqueDarkCount++;
+                    continue;
+                }
 
                 int r = (argb >>> 16) & 0xFF;
                 int g = (argb >>> 8) & 0xFF;
@@ -159,6 +173,10 @@ final class TilePalette {
             int b = clampByte((int) Math.round(grayB / (double) grayCount));
             return 0xFF000000 | (r << 16) | (g << 8) | b;
         }
+        int totalSampled = gridW * gridH;
+        if (transparentCount >= totalSampled / 4 && opaqueDarkCount > 0 && opaqueBrightCount == 0) {
+            return TRANSPARENT_DARK_GLYPH_DOMINANT;
+        }
         return FALLBACK_DOMINANT;
     }
 
@@ -181,7 +199,7 @@ final class TilePalette {
      * free-floating transparent logos fall back to {@link #extractDominantColor}.
      */
     static int extractEdgeBackdropColor(int[] pixels, int width, int height) {
-        if (pixels == null || width < 6 || height < 6 || pixels.length < width * height) {
+        if (pixels == null || width < 6 || height < 6 || (long) pixels.length < (long) width * (long) height) {
             return 0;
         }
         int minX = width, maxX = -1, minY = height, maxY = -1;
@@ -335,6 +353,54 @@ final class TilePalette {
 
     static boolean isDarkInk(int inkColor) {
         return inkColor == DARK_INK;
+    }
+
+    /**
+     * True only when a declared {@code android:banner} drawable has a genuine wide TV aspect ratio
+     * (>= 1.35:1). Sideloaded mobile/anime APKs frequently point {@code android:banner} at their
+     * 1:1 square launcher icon, which must be synthesized via TileComposer instead of stretched.
+     */
+    static boolean isWideBannerAspect(int width, int height) {
+        return width > 0 && height > 0 && (width / (float) height) >= 1.35f;
+    }
+
+    /**
+     * Returns true when a non-seamless icon bitmap fills a sharp-cornered opaque square/rectangle
+     * (e.g. full-bleed multi-colored anime character art) so TileComposer should apply a squircle
+     * rounded-rect mask instead of floating raw 90-degree corners over the card gradient.
+     */
+    static boolean shouldRoundBoxIcon(int[] pixels, int width, int height) {
+        if (pixels == null || width < 8 || height < 8 || (long) pixels.length < (long) width * (long) height) {
+            return false;
+        }
+        int minX = width, maxX = -1, minY = height, maxY = -1;
+        int opaque = 0;
+        for (int y = 0; y < height; y++) {
+            int row = y * width;
+            for (int x = 0; x < width; x++) {
+                if (((pixels[row + x] >>> 24) & 0xFF) >= 180) {
+                    opaque++;
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+        int boxW = maxX - minX + 1;
+        int boxH = maxY - minY + 1;
+        if (boxW < 8 || boxH < 8) return false;
+        float fill = opaque / (float) (boxW * boxH);
+        if (fill < 0.88f) return false;
+        // Check 4 inner-corner pixels (inset by ~4% of box size); already-rounded icons are transparent there.
+        int insetX = Math.max(1, boxW / 24);
+        int insetY = Math.max(1, boxH / 24);
+        int c0 = (pixels[(minY + insetY) * width + (minX + insetX)] >>> 24) & 0xFF;
+        int c1 = (pixels[(minY + insetY) * width + (maxX - insetX)] >>> 24) & 0xFF;
+        int c2 = (pixels[(maxY - insetY) * width + (minX + insetX)] >>> 24) & 0xFF;
+        int c3 = (pixels[(maxY - insetY) * width + (maxX - insetX)] >>> 24) & 0xFF;
+        int sharpCorners = (c0 >= 180 ? 1 : 0) + (c1 >= 180 ? 1 : 0) + (c2 >= 180 ? 1 : 0) + (c3 >= 180 ? 1 : 0);
+        return sharpCorners >= 3;
     }
 
     private static float linearize(float channel) {

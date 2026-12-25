@@ -15,6 +15,11 @@
 
 图像中不含时钟、应用图标或桌面组件，运行时按画幅居中覆盖。桌面、时间及动画由应用实时绘制。
 
+### 节日致谢舞台与桌面圣诞装扮资源（2026 圣诞）
+
+`app/src/main/assets/christmas/` 下的 9 张分层 WebP 图像（`pine.webp`、`cards.webp`、`santa.webp`、`bokeh.webp`、`pocket.webp`、`flap.webp`、`seal.webp`、`paper.webp`、`santa_hat.webp`）由 Pilipala 为 Marco TV 原创生成并分层制作，按 GPL-3.0-only 随仓库发布，分别供 `ChristmasThanksView` OpenGL ES 2.0 混合舞台与遥控器交互拆信，以及 `HomeView`、`AllAppsDrawer` 与 `ClockScene` 节日限定立体圣诞帽装扮实时合成使用。
+`app/src/main/assets/brand/` 下的 `tv-wordmark-white.png` 与 `tv-wordmark-ink.png` 自 [MarcoTV 品牌视觉手册 v1.1.0](docs/brand/README.md)（基准修订 `a2f48dd`）标准横版字标等比导出，不作任何字形重排或描边改动。
+
 ## 品牌视觉与图标
 
 新素材与文档须从 [MarcoTV 品牌视觉手册 v1.1.0 与固定模板](docs/brand/README.md) 引用同一轮廓字标。以下为已发布应用资源的历史说明。

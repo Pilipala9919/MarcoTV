@@ -28,13 +28,17 @@ final class PhoneManager implements PhoneHttp.Handler {
     private final MainActivity host;
     private PhoneHttp server;
     private volatile String authority="",pairCode="",nonce="",clientAddress="",cookie="",csrf="",initialTab="desktop",initialCardId="",initialCardLabel="";
-    private volatile long until, pairUntil;
     private volatile boolean approved,closed=true;
     private volatile long generation;
     private volatile Runnable wallpaperImportedListener;
     private long revision=1,previewAt;
     void setWallpaperImportedListener(Runnable listener){
         wallpaperImportedListener=listener;
+    }
+    void clearWallpaperImportedListener(Runnable expected){
+        if(wallpaperImportedListener==expected){
+            wallpaperImportedListener=null;
+        }
     }
     private boolean ambientPreview;
     boolean ambientPreview(){
@@ -48,18 +52,16 @@ final class PhoneManager implements PhoneHttp.Handler {
             clearPreview();
         }
     };
-    private final Runnable timeout=new Runnable(){
+    private final Runnable previewWatchdog=new Runnable(){
         public void run(){
-            if(closed)return;
-            if(SystemClock.elapsedRealtime()>until){
-                stop();
-                return;
-            }
-            if(previewAt>0&&SystemClock.elapsedRealtime()-previewAt>30000){
+            if(closed||previewAt<=0)return;
+            long elapsed=SystemClock.elapsedRealtime()-previewAt;
+            if(elapsed>=30000){
                 revision++;
                 clearPreview();
+                return;
             }
-            host.handler.postDelayed(this,1000);
+            host.handler.postDelayed(this,Math.max(1000,30000-elapsed));
         }
     };
     PhoneManager(MainActivity h){
@@ -75,7 +77,10 @@ final class PhoneManager implements PhoneHttp.Handler {
         else qr(0);
     }
     boolean active(){
-        return !closed;
+        return !closed&&server!=null;
+    }
+    boolean busyForIdle(){
+        return active()&&(previewing()||receivePercent()>=0||awaitingConfirmation());
     }
     void catalogChanged(){
         revision++;
@@ -84,11 +89,16 @@ final class PhoneManager implements PhoneHttp.Handler {
         return !host.previewPreferences.values.isEmpty();
     }
     void clearPreview(){
-        if(host.previewPreferences.values.isEmpty())return;
+        host.handler.removeCallbacks(previewWatchdog);
+        if(host.previewPreferences.values.isEmpty()){
+            previewAt=0;
+            return;
+        }
         host.previewPreferences.values.clear();
         previewAt=0;
         host.home.refreshAppearance();
         host.home.invalidate();
+        host.armIdle();
     }
     void show(){
         initialTab="desktop";
@@ -99,7 +109,7 @@ final class PhoneManager implements PhoneHttp.Handler {
             return;
         }
         host.showDialog(new TvDialog.Builder(host).setPageId("phone").setTitle("Marco 互联")
-                .setMessage((approved?"手机已连接":"等待手机扫码确认")+"\n仅限当前局域网；15 分钟未操作自动关闭。")
+                .setMessage((approved?"手机已持续连接":"等待手机扫码确认")+"\n仅限当前局域网；连接后保持持续在线，不会自动断连。")
                 .setItems(new String[]{"显示连接二维码","无线投屏与镜像","已接收文件","断开并关闭 Marco 互联"},(d,w)->{
                     if(w==0)qr(0);
                     else if(w==1)host.cast.show();
@@ -217,16 +227,17 @@ final class PhoneManager implements PhoneHttp.Handler {
             cookie=secret();
             csrf=secret();
             approved=false;
-            pairUntil=SystemClock.elapsedRealtime()+5*60000;
-            until=SystemClock.elapsedRealtime()+15*60000;
-            // Bind only the chosen physical interface. It is not a VPN or public relay.
+            // Bind only the chosen physical interface. Persistent LAN session; never auto-closes on idle.
+            if(server!=null){
+                server.close();
+                server=null;
+            }
             server=new PhoneHttp(InetAddress.getByName(address),0,new File(host.getCacheDir(),"phone-transfer"),this);
             authority=address+":"+server.port();
             closed=false;
             generation++;
             host.armIdle();
             if(host.cast!=null)host.cast.syncReceiver();
-            host.handler.post(timeout);
             qr(mode);
         }catch(Exception e){
             stop();
@@ -251,15 +262,24 @@ final class PhoneManager implements PhoneHttp.Handler {
     private void qr(int mode){
         boolean wallpaperMode=mode==1;
         boolean cardMode=mode==2;
-        if(approved){
+        if(approved&&active()){
             host.toast("本次已配对；连接新手机请先断开并重新开启");
             return;
         }
-        if(SystemClock.elapsedRealtime()>pairUntil){
+        if(closed||server==null||authority.isEmpty()){
+            startServerAndShowQr(mode);
+            return;
+        }
+        String currentAddress=address();
+        if(currentAddress!=null&&!authority.startsWith(currentAddress+":")){
+            stop();
+            startServerAndShowQr(mode);
+            return;
+        }
+        if(pairCode.isEmpty()){
             pairCode=secret();
             nonce="";
             clientAddress="";
-            pairUntil=SystemClock.elapsedRealtime()+5*60000;
         }
         String query="/";
         if(wallpaperMode)query="/?tab=wallpaper";
@@ -299,10 +319,10 @@ final class PhoneManager implements PhoneHttp.Handler {
         text.setTextSize(15);
         text.setLineSpacing(dp(5),1);
         text.setText(wallpaperMode
-                ?"1  手机与电视连接同一 Wi-Fi\n2  手机相机扫码，浏览器直接进入壁纸页\n3  在电视确认允许后，选择照片或 MP4 视频上传\n\n支持静态壁纸（≤ 50 MB）与 MP4 / WebM 动态壁纸（≤ 80 MB）\n上传后自动保存到「我的壁纸」并立即设为桌面壁纸\n二维码 5 分钟有效 · 无需安装手机 App"
+                ?"1  手机与电视连接同一 Wi-Fi\n2  手机相机扫码，浏览器直接进入壁纸页\n3  在电视确认允许后，选择照片或 MP4 视频上传\n\n支持静态壁纸（≤ 50 MB）与 MP4 / WebM 动态壁纸（≤ 80 MB）\n上传后自动保存到「我的壁纸」并立即设为桌面壁纸\n持续性连接不自动断连 · 无需安装手机 App"
                 :cardMode
-                ?"1  手机与电视连接同一 Wi-Fi\n2  手机相机扫码，直接打开「"+initialCardLabel+"」卡片编辑页\n3  在电视确认允许后，选图裁切上传或调整长宽高\n\n支持 JPG / PNG / WebP（≤ 50 MB）\n支持所有应用与信号源卡片 · 上传后电视即时生效\n二维码 5 分钟有效 · 无需安装手机 App"
-                :"1  手机与电视连接同一网络\n2  用手机相机扫码，浏览器打开\n3  在电视上确认允许连接\n\n手机网页选「文件」可发送 APK、ZIP 等文件\n同时已开启 DLNA，视频 App 可直接投屏\n二维码 5 分钟有效 · 无需手机 App");
+                ?"1  手机与电视连接同一 Wi-Fi\n2  手机相机扫码，直接打开「"+initialCardLabel+"」卡片编辑页\n3  在电视确认允许后，选图裁切上传或调整长宽高\n\n支持 JPG / PNG / WebP（≤ 50 MB）\n支持所有应用与信号源卡片 · 上传后电视即时生效\n持续性连接不自动断连 · 无需安装手机 App"
+                :"1  手机与电视连接同一网络\n2  用手机相机扫码，浏览器打开\n3  在电视上确认允许连接\n\n手机网页选「文件」可发送 APK、ZIP 等文件\n同时已开启 DLNA，视频 App 可直接投屏\n持续性连接不自动断连 · 无需手机 App");
         instructions.addView(text);
         if(mode==0){
             Button inbox=new Button(host);
@@ -336,6 +356,7 @@ final class PhoneManager implements PhoneHttp.Handler {
         closed=true;
         generation++;
         approved=false;
+        authority="";
         nonce="";
         clientAddress="";
         pairCode="";
@@ -343,7 +364,7 @@ final class PhoneManager implements PhoneHttp.Handler {
         csrf="";
         initialCardId="";
         initialCardLabel="";
-        host.handler.removeCallbacks(timeout);
+        host.handler.removeCallbacks(previewWatchdog);
         clearPreview();
         if(server!=null){
             server.close();
@@ -373,23 +394,22 @@ final class PhoneManager implements PhoneHttp.Handler {
         return false;
     }
     public PhoneHttp.Response check(PhoneHttp.Request r)throws Exception{
-        if(closed||SystemClock.elapsedRealtime()>until)return fail(410,"连接已过期，请在电视重新开启Marco 互联");
+        if(closed||server==null)return fail(410,"连接已关闭，请在电视重新开启Marco 互联");
         if(!authority.equals(r.header("host")))return fail(403,"无效的访问地址");
         if(r.method.equals("POST")&&!r.header("origin").equals("http://"+authority))return fail(403,"请从电视提供的页面操作");
-        if(r.path.equals("/")||r.path.equals("/phone.js")||r.path.equals("/phone.css"))return r.method.equals("GET")?null:fail(405,"不支持的操作");
+        if(r.path.equals("/")||r.path.equals("/phone.js")||r.path.equals("/phone.css")||r.path.equals("/manifest.json"))return r.method.equals("GET")?null:fail(405,"不支持的操作");
         if(r.path.equals("/pair"))return r.method.equals("POST")?null:fail(405,"不支持的操作");
         if(!authorized(r))return fail(401,"请扫码并在电视确认连接");
         if(r.method.equals("POST")&&!secretEquals(csrf,r.header("x-marco-csrf")))return fail(403,"连接校验失败，请刷新");
         if(r.path.equals("/receive-file")){
             if(!r.method.equals("POST"))return fail(405,"请使用文件上传页面");
-            if(r.length<=PhoneHttp.MAX_FILE_BYTES)until=SystemClock.elapsedRealtime()+15*60000;
         }
         return null;
     }
     public PhoneHttp.Response handle(PhoneHttp.Request r)throws Exception{
         PhoneHttp.Response denied=check(r);
         if(denied!=null)return denied;
-        if(r.path.equals("/")||r.path.equals("/phone.js")||r.path.equals("/phone.css")){
+        if(r.path.equals("/")||r.path.equals("/phone.js")||r.path.equals("/phone.css")||r.path.equals("/manifest.json")){
             String name=r.path.equals("/")?"index.html":r.path.substring(1);
             ByteArrayOutputStream out=new ByteArrayOutputStream();
             try(InputStream in=host.getAssets().open("phone/"+name)){
@@ -397,11 +417,13 @@ final class PhoneManager implements PhoneHttp.Handler {
                 int n;
                 while((n=in.read(b))!=-1)out.write(b,0,n);
             }
-            return new PhoneHttp.Response(200,name.endsWith("js")?"text/javascript; charset=utf-8":name.endsWith("css")?"text/css; charset=utf-8":"text/html; charset=utf-8",
-                    out.toByteArray());
+            String mime=name.endsWith("js")?"text/javascript; charset=utf-8"
+                    :name.endsWith("css")?"text/css; charset=utf-8"
+                    :name.endsWith("json")?"application/manifest+json; charset=utf-8"
+                    :"text/html; charset=utf-8";
+            return new PhoneHttp.Response(200,mime,out.toByteArray());
         }
         if(r.path.equals("/pair"))return main(()->pair(r,new JSONObject(r.text())));
-        if(r.method.equals("POST"))until=SystemClock.elapsedRealtime()+15*60000;
         if(r.method.equals("GET")){
             switch(r.path){
                 case "/state":
@@ -449,7 +471,7 @@ final class PhoneManager implements PhoneHttp.Handler {
         return main(()->action(body));
     }
     private PhoneHttp.Response pair(PhoneHttp.Request r,JSONObject b)throws Exception{
-        if(closed||SystemClock.elapsedRealtime()>pairUntil||!secretEquals(pairCode,b.optString("code")))return fail(403,"二维码已过期或连接码不正确");
+        if(closed||server==null||pairCode.isEmpty()||!secretEquals(pairCode,b.optString("code")))return fail(403,"连接码不正确或已配对，请在电视重新查看二维码");
         String supplied=b.optString("nonce");
         if(!supplied.matches("[a-f0-9]{32}")||r.remoteAddress.isEmpty())return fail(400,"请重新打开连接页面");
         if(nonce.isEmpty()){
@@ -487,7 +509,7 @@ final class PhoneManager implements PhoneHttp.Handler {
         PhoneHttp.Response result=json(new JSONObject().put("status",approved?"connected":"pending").put("csrf",approved?csrf:""));
         if(approved){
             pairCode="";
-            result.headers.put("Set-Cookie","MarcoSession="+cookie+"; HttpOnly; SameSite=Strict; Path=/");
+            result.headers.put("Set-Cookie","MarcoSession="+cookie+"; Max-Age=604800; HttpOnly; SameSite=Strict; Path=/");
         }
         return result;
     }
@@ -577,9 +599,12 @@ final class PhoneManager implements PhoneHttp.Handler {
         if(closed||!approved)return fail(401,"连接已关闭");
         String op=b.getString("op");
         if(op.equals("disconnect")){
+            final long disconnectGen=generation;
             approved=false;
             clearPreview();
-            host.handler.postDelayed(()->stop(),300);
+            host.handler.postDelayed(()->{
+                if(generation==disconnectGen&&!approved)stop();
+            },300);
             return json(new JSONObject().put("message","连接已关闭"));
         }
         if(op.equals("cancel")){
@@ -621,6 +646,8 @@ final class PhoneManager implements PhoneHttp.Handler {
             host.previewPreferences.values.putAll(next);
             ambientPreview=b.optString("key").startsWith("ambient_");
             previewAt=SystemClock.elapsedRealtime();
+            host.handler.removeCallbacks(previewWatchdog);
+            host.handler.postDelayed(previewWatchdog,30000);
             host.home.setIdle(false);
             host.home.refreshAppearance();
             if(next.containsKey("card_width")){
@@ -1062,6 +1089,7 @@ final class PhoneManager implements PhoneHttp.Handler {
                 if(closed)throw new IOException("连接已关闭");
                 if(!WallpaperCatalogPolicy.userVideoImportUrl(current))throw new IOException("不支持跳转至该地址");
                 conn=(HttpURLConnection)new URL(current).openConnection();
+                LegacyTlsCompat.configure(conn);
                 conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(12000);
                 conn.setReadTimeout(30000);

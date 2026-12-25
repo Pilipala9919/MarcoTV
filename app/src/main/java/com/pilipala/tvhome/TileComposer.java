@@ -3,8 +3,10 @@
 package com.pilipala.tvhome;
 
 import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.RadialGradient;
 import android.graphics.Rect;
@@ -27,7 +29,7 @@ import java.util.concurrent.Executors;
  * 4. Cache result in {@link ArtworkCache}'s memory + cacheDir disk layer (isolated from BackupStore).
  */
 final class TileComposer {
-    static final int COMPOSER_VERSION = 2;
+    static final int COMPOSER_VERSION = 3;
     static final int RICH_WIDTH = 640;
     static final int RICH_HEIGHT = 360;
     static final int LEAN_WIDTH = 512;
@@ -76,6 +78,85 @@ final class TileComposer {
         String safeLabel = label == null ? "" : label;
         return "pkg:" + safePkg + ":composed:v" + COMPOSER_VERSION
                 + ":" + w + "x" + h + ":" + lastUpdateTime + ":" + safeLabel;
+    }
+
+    /**
+     * Validates and renders a declared {@code android:banner} drawable into an opaque 16:9 bitmap,
+     * rejecting fake 1:1 square launcher icons or centered square icons padded with transparency
+     * (common in sideloaded anime/mobile APKs) so callers fall back to {@link TileComposer}.
+     */
+    static Bitmap renderValidatedBanner(Drawable bannerArt, int targetW, int targetH) {
+        if (bannerArt == null || targetW <= 0 || targetH <= 0) return null;
+        int iw = bannerArt.getIntrinsicWidth();
+        int ih = bannerArt.getIntrinsicHeight();
+        if (iw > 0 && ih > 0 && !TilePalette.isWideBannerAspect(iw, ih)) {
+            return null;
+        }
+        Bitmap raw = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888);
+        Canvas rawCanvas = new Canvas(raw);
+        bannerArt.setBounds(0, 0, targetW, targetH);
+        bannerArt.draw(rawCanvas);
+
+        final int gx = 32, gy = 18;
+        int minX = gx, maxX = -1, minY = gy, maxY = -1;
+        int opaqueSamples = 0;
+        for (int sy = 0; sy < gy; sy++) {
+            int py = Math.min(targetH - 1, (sy * targetH + targetH / 2) / gy);
+            for (int sx = 0; sx < gx; sx++) {
+                int px = Math.min(targetW - 1, (sx * targetW + targetW / 2) / gx);
+                int a = (raw.getPixel(px, py) >>> 24) & 0xFF;
+                if (a >= 48) {
+                    opaqueSamples++;
+                    if (sx < minX) minX = sx;
+                    if (sx > maxX) maxX = sx;
+                    if (sy < minY) minY = sy;
+                    if (sy > maxY) maxY = sy;
+                }
+            }
+        }
+        if (opaqueSamples == 0) {
+            raw.recycle();
+            return null;
+        }
+        int spanPxW = (maxX - minX + 1) * targetW / gx;
+        int spanPxH = (maxY - minY + 1) * targetH / gy;
+        if (opaqueSamples < (gx * gy) * 0.62f && !TilePalette.isWideBannerAspect(spanPxW, spanPxH)) {
+            raw.recycle();
+            return null;
+        }
+        if (opaqueSamples >= gx * gy) {
+            raw.setHasMipMap(true);
+            raw.setHasAlpha(false);
+            return raw;
+        }
+        int dominant = extractDominant(raw);
+        int[] grad = TilePalette.gradientColors(dominant);
+        Bitmap out = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888);
+        out.setHasMipMap(true);
+        Canvas outCanvas = new Canvas(out);
+        Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+        bgPaint.setShader(new LinearGradient(0f, 0f, 0f, targetH, grad[0], grad[1], Shader.TileMode.CLAMP));
+        outCanvas.drawRect(0f, 0f, targetW, targetH, bgPaint);
+        bgPaint.setShader(null);
+        outCanvas.drawBitmap(raw, 0f, 0f, null);
+        raw.recycle();
+        out.setHasAlpha(false);
+        return out;
+    }
+
+    private static boolean shouldRoundIconBox(Bitmap iconBitmap) {
+        if (iconBitmap == null || iconBitmap.isRecycled()) return false;
+        Bitmap sample = Bitmap.createBitmap(EDGE_SAMPLE_SIZE, EDGE_SAMPLE_SIZE, Bitmap.Config.ARGB_8888);
+        try {
+            Canvas c = new Canvas(sample);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            c.drawBitmap(iconBitmap, null, new Rect(0, 0, EDGE_SAMPLE_SIZE, EDGE_SAMPLE_SIZE), p);
+            int[] pixels = new int[EDGE_SAMPLE_SIZE * EDGE_SAMPLE_SIZE];
+            sample.getPixels(pixels, 0, EDGE_SAMPLE_SIZE, 0, 0, EDGE_SAMPLE_SIZE, EDGE_SAMPLE_SIZE);
+            return TilePalette.shouldRoundBoxIcon(pixels, EDGE_SAMPLE_SIZE, EDGE_SAMPLE_SIZE);
+        } finally {
+            sample.recycle();
+        }
     }
 
     /** Renders a Drawable into a square ARGB bitmap safe to pass across worker threads. */
@@ -307,7 +388,7 @@ final class TileComposer {
                 if (feathered != null) feathered.recycle();
             }
         } else {
-            // Subtle soft contact shadow behind free-floating transparent icon
+            // Subtle soft contact shadow behind free-floating or rounded-box icon
             float shadowR = iconSize * 0.56f;
             paint.setShader(new RadialGradient(
                     iconCenterX, iconCenterY + iconSize * 0.08f, shadowR,
@@ -316,8 +397,27 @@ final class TileComposer {
             canvas.drawCircle(iconCenterX, iconCenterY + iconSize * 0.08f, shadowR, paint);
             paint.setShader(null);
 
-            canvas.drawBitmap(iconBitmap, null,
-                    new RectF(iconLeft, iconTop, iconLeft + iconSize, iconTop + iconSize), paint);
+            RectF dst = new RectF(iconLeft, iconTop, iconLeft + iconSize, iconTop + iconSize);
+            if (shouldRoundIconBox(iconBitmap)) {
+                float cornerRadius = iconSize * 0.225f;
+                BitmapShader shader = new BitmapShader(iconBitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+                Matrix m = new Matrix();
+                m.setRectToRect(new RectF(0f, 0f, iconBitmap.getWidth(), iconBitmap.getHeight()), dst, Matrix.ScaleToFit.FILL);
+                shader.setLocalMatrix(m);
+                paint.setShader(shader);
+                canvas.drawRoundRect(dst, cornerRadius, cornerRadius, paint);
+                paint.setShader(null);
+
+                Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
+                rim.setStyle(Paint.Style.STROKE);
+                rim.setStrokeWidth(Math.max(1f, 1.35f * (h / (float) RICH_HEIGHT)));
+                rim.setColor(0x36FFFFFF);
+                float inset = rim.getStrokeWidth() * 0.5f;
+                RectF rimRect = new RectF(dst.left + inset, dst.top + inset, dst.right - inset, dst.bottom - inset);
+                canvas.drawRoundRect(rimRect, cornerRadius, cornerRadius, rim);
+            } else {
+                canvas.drawBitmap(iconBitmap, null, dst, paint);
+            }
         }
 
         // 4. Right-side app name in Title typography with contrast-selected ink
@@ -403,10 +503,19 @@ final class TileComposer {
         }
     }
 
+    private static int alignSurrogateCut(String s, int index) {
+        int cut = Math.max(0, Math.min(index, s.length()));
+        if (cut > 0 && cut < s.length()
+                && Character.isHighSurrogate(s.charAt(cut - 1))
+                && Character.isLowSurrogate(s.charAt(cut))) {
+            cut--;
+        }
+        return cut == 0 && !s.isEmpty() ? s.offsetByCodePoints(0, 1) : cut;
+    }
+
     private static String[] wrapTwoLines(String text, float maxWidth, Paint paint) {
         if (paint.measureText(text) <= maxWidth) return new String[]{text};
-        int split = paint.breakText(text, true, maxWidth, null);
-        if (split <= 0) split = 1;
+        int split = alignSurrogateCut(text, paint.breakText(text, true, maxWidth, null));
         // Prefer breaking at whitespace if close to the end of line 1
         int space = text.lastIndexOf(' ', Math.min(split, text.length() - 1));
         if (space > split / 2 && space > 0) split = space;
@@ -415,8 +524,7 @@ final class TileComposer {
         if (rest.isEmpty()) return new String[]{line1};
         if (paint.measureText(rest) <= maxWidth) return new String[]{line1, rest};
         float ellipsisW = paint.measureText("…");
-        int fit = paint.breakText(rest, true, Math.max(1f, maxWidth - ellipsisW), null);
-        if (fit <= 0) fit = 1;
+        int fit = alignSurrogateCut(rest, paint.breakText(rest, true, Math.max(1f, maxWidth - ellipsisW), null));
         return new String[]{line1, rest.substring(0, fit).trim() + "…"};
     }
 }

@@ -76,6 +76,7 @@ final class HomeView extends View {
     private final ClockScene clockScene;
     private float wallTopLeftLum = 0.16f, wallTopRightLum = 0.16f, wallShelfLum = 0.16f;
     private boolean desktopBrightShelf;
+    private boolean frameFestiveDressActive;
     private WeatherSnapshot currentWeather;
     void setWallpaperLuminance(float topLeft, float topRight, float shelf) {
         wallTopLeftLum = topLeft;
@@ -117,6 +118,8 @@ final class HomeView extends View {
     private final Path headerClipPath = new Path();
     private String lastPlaybackTitle, clippedPlaybackTitle = "";
     private String lastPlaybackSource, clippedPlaybackSource = "";
+    private int lastPlaybackLayoutStyle = -1;
+    private int lastPlaybackLayoutMaxW = -1;
     private final Matrix artworkMatrix = new Matrix();
     private final Paint artworkPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
     private final MotionSpring section = new MotionSpring(0, 20, 0.001f);
@@ -664,9 +667,12 @@ final class HomeView extends View {
         }
         boolean wantRecent=key!=null&&key.startsWith("recent_");
         boolean wantAmbient=key!=null&&key.startsWith("ambient_");
+        boolean wantWeather=isWeatherPreviewKey(key);
         boolean changedScene=wasNull||nowNull
                 ||previewKey.startsWith("recent_")!=wantRecent
-                ||previewKey.startsWith("ambient_")!=wantAmbient;
+                ||previewKey.startsWith("ambient_")!=wantAmbient
+                ||isWeatherPreviewKey(previewKey)!=wantWeather
+                ||!previewKey.equals(key);
         previewKey=key;
         if(previewFade!=null)previewFade.cancel();
         if(previewAmbientMotion==null){
@@ -1070,6 +1076,7 @@ final class HomeView extends View {
         }
         float desktopVis = previewKey!=null ? (1f - previewRecent) : 1f;
         android.content.SharedPreferences appearance = appearanceCache.snapshot();
+        frameFestiveDressActive = appearanceCache.isFestiveDressActive(System.currentTimeMillis());
         int dimPct = appearanceCache.wallpaperDim;
         boolean brightHeader = DesktopContrast.isBright(DesktopContrast.effectiveLuminance(wallTopLeftLum, dimPct));
         boolean brightTopRight = DesktopContrast.isBright(DesktopContrast.effectiveLuminance(wallTopRightLum, dimPct));
@@ -1077,7 +1084,7 @@ final class HomeView extends View {
         // Only the real idle screen drifts; previews and phone previews stay put.
         float launchOtherAlpha = launchTransition.otherContentAlphaMultiplier();
         if (desktopVis > 0.05f) {
-            boolean weatherPreview = previewKey != null && (previewKey.startsWith("weather") || "ambient_weather".equals(previewKey));
+            boolean weatherPreview = isWeatherPreviewKey(previewKey);
             clockScene.setTopRightLuminance(wallTopRightLum);
             clockScene.setWeather(currentWeather, weatherPreview);
             if (launchTransition.isActive()) {
@@ -1232,6 +1239,10 @@ final class HomeView extends View {
         canvas.restore();
     }
 
+    private static boolean isWeatherPreviewKey(String key) {
+        return key != null && (key.startsWith("weather") || "ambient_weather".equals(key));
+    }
+
     private static float clamp01(float value) {
         return Math.max(0f, Math.min(1f, value));
     }
@@ -1249,8 +1260,83 @@ final class HomeView extends View {
         return Color.argb(a, r, g, b);
     }
 
+    private void currentPlaybackBounds(RectF out) {
+        if (appearanceCache.nowPlayingStyle == NowPlaying.STYLE_CLOCK_CAPSULE) {
+            float expand = clamp01(headerMenuExpand.value);
+            float animBarRight = headerCollapsedRight + (headerTotalRight - headerCollapsedRight) * expand;
+            float headerRight = headerPosition(animBarRight);
+            float[] b = HomeHierarchyPolicy.computeClockCapsuleBounds(clockScene.left(appearanceCache.snapshot()), headerRight);
+            out.set(b[0], b[1], b[2], b[3]);
+        } else {
+            out.set(112f, 192f, 742f, 310f);
+        }
+    }
+
     private void drawPlayback(Canvas canvas,float opacity) {
         NowPlaying.Item item=host.playback.item;
+        int styleMode = appearanceCache.nowPlayingStyle;
+        if (styleMode == NowPlaying.STYLE_CLOCK_CAPSULE) {
+            currentPlaybackBounds(rect);
+            float capVis = HomeHierarchyPolicy.clockCapsuleVisibility(rect.width());
+            opacity *= capVis;
+            if (opacity <= 0.01f) return;
+            boolean focused = (row == -2);
+            boolean brightBg = clockScene.isBrightClockArea(appearanceCache.snapshot());
+            int restBg = brightBg ? 0x36101824 : 0x381A2436;
+            int restFg = brightBg ? 0xEE111822 : DesignTokens.PLAYBACK_FG_REST;
+            int restSub = brightBg ? 0xBB232F3E : DesignTokens.PLAYBACK_SUB_REST;
+            paint.setColor(alphaColor(focused ? DesignTokens.PLAYBACK_BG_FOCUS : restBg, opacity));
+            canvas.drawRoundRect(rect, 32f, 32f, paint);
+            if (!focused) {
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(1.2f);
+                paint.setColor(alphaColor(brightBg ? 0x26000000 : 0x2EFFFFFF, opacity));
+                canvas.drawRoundRect(rect, 32f, 32f, paint);
+                paint.setStyle(Paint.Style.FILL);
+            }
+            int fg = alphaColor(focused ? DesignTokens.PLAYBACK_FG_FOCUS : restFg, opacity);
+            int sub = alphaColor(focused ? DesignTokens.PLAYBACK_SUB_FOCUS : restSub, opacity);
+            float artSize = 46f;
+            float artLeft = rect.left + 10f;
+            float artTop = rect.centerY() - artSize * 0.5f;
+            if (item.artwork != null && !item.artwork.isRecycled()) {
+                int save = canvas.save();
+                playbackClip.reset();
+                iconBounds.set(artLeft, artTop, artLeft + artSize, artTop + artSize);
+                playbackClip.addRoundRect(iconBounds, 23f, 23f, Path.Direction.CW);
+                canvas.clipPath(playbackClip);
+                artworkPaint.setAlpha(Math.round(255 * opacity));
+                canvas.drawBitmap(item.artwork, null, iconBounds, artworkPaint);
+                canvas.restoreToCount(save);
+            } else {
+                icon(canvas, item.playing ? "\ue037" : "\ue034", artLeft + artSize * 0.5f, rect.centerY(), 26f, fg);
+            }
+            // Live status indicator dot
+            paint.setColor(alphaColor(item.playing ? 0xFF56E39F : 0xFFFFC96B, opacity));
+            canvas.drawCircle(rect.right - 18f, rect.centerY(), 4.5f, paint);
+
+            int availTextW = Math.max(120, Math.round(rect.width() - 96f));
+            if (!Objects.equals(item.title, lastPlaybackTitle)
+                    || lastPlaybackLayoutStyle != styleMode
+                    || lastPlaybackLayoutMaxW != availTextW) {
+                lastPlaybackTitle = item.title;
+                clippedPlaybackTitle = clippedLabel(item.title == null ? "" : item.title, availTextW, 19);
+            }
+            String capsuleSub = (item.playing ? "播放中 · " : "已暂停 · ") + (item.source == null ? "" : item.source);
+            if (!Objects.equals(capsuleSub, lastPlaybackSource)
+                    || lastPlaybackLayoutStyle != styleMode
+                    || lastPlaybackLayoutMaxW != availTextW) {
+                lastPlaybackSource = capsuleSub;
+                clippedPlaybackSource = clippedLabel(capsuleSub, availTextW, 14);
+            }
+            lastPlaybackLayoutStyle = styleMode;
+            lastPlaybackLayoutMaxW = availTextW;
+
+            float textX = artLeft + artSize + 12f;
+            text(canvas, clippedPlaybackTitle, textX, rect.top + 28f, 19f, bold, fg, Paint.Align.LEFT);
+            text(canvas, clippedPlaybackSource, textX, rect.top + 49f, 14f, normal, sub, Paint.Align.LEFT);
+            return;
+        }
         rect.set(112,192,742,310);
         paint.setColor(alphaColor(row==-2?DesignTokens.PLAYBACK_BG_FOCUS:DesignTokens.PLAYBACK_BG_REST,opacity));
         canvas.drawRoundRect(rect,24,24,paint);
@@ -1265,14 +1351,15 @@ final class HomeView extends View {
             canvas.drawBitmap(item.artwork,null,iconBounds,artworkPaint);
             canvas.restoreToCount(save);
         } else icon(canvas,item.playing?"\ue037":"\ue034",171,251,44,foreground);
-        if(!Objects.equals(item.title,lastPlaybackTitle)){
+        if(!Objects.equals(item.title,lastPlaybackTitle) || lastPlaybackLayoutStyle != styleMode){
             lastPlaybackTitle=item.title;
             clippedPlaybackTitle=clippedLabel(item.title==null?"":item.title,440,26);
         }
-        if(!Objects.equals(item.source,lastPlaybackSource)){
+        if(!Objects.equals(item.source,lastPlaybackSource) || lastPlaybackLayoutStyle != styleMode){
             lastPlaybackSource=item.source;
             clippedPlaybackSource=clippedLabel(item.source==null?"":item.source,440,18);
         }
+        lastPlaybackLayoutStyle = styleMode;
         text(canvas,item.playing?"正在播放":"已暂停",238,225,18,bold,foreground,Paint.Align.LEFT);
         text(canvas,clippedPlaybackTitle,238,258,26,bold,foreground,Paint.Align.LEFT);
         text(canvas,clippedPlaybackSource,238,287,18,normal,alphaColor(row==-2?DesignTokens.PLAYBACK_SUB_FOCUS:DesignTokens.PLAYBACK_SUB_REST,opacity),Paint.Align.LEFT);
@@ -2035,6 +2122,11 @@ final class HomeView extends View {
                     alphaColor(DesignTokens.TEXT_WHITE, opacity), Paint.Align.CENTER);
             canvas.restore();
         }
+        if (frameFestiveDressActive) {
+            FestiveHatRenderer.drawCardCornerHat(
+                    canvas, host, rect.right, rect.top, w, h,
+                    emphasis, rawEmphasis, opacity, artworkPaint, iconBounds);
+        }
         if (labelScale > 0.005f && (emphasis > .005f || labelOpacity > 0)) {
             float labelMax = Math.max(120f, baseWidth - 20f);
             if (tile.displayLabel == null || Math.abs(tile.displayLabelWidth - labelMax) > 1f) {
@@ -2590,6 +2682,15 @@ final class HomeView extends View {
             int prevRow = row;
             if(code==KeyEvent.KEYCODE_DPAD_UP)row=-1;
             else if(code==KeyEvent.KEYCODE_DPAD_DOWN)row=0;
+            else if (appearanceCache.nowPlayingStyle == NowPlaying.STYLE_CLOCK_CAPSULE
+                    && code == KeyEvent.KEYCODE_DPAD_LEFT) {
+                row = -1;
+                headerMenu.restore(HomeHeaderMenu.SLOT_BRAND, false);
+            } else if (appearanceCache.nowPlayingStyle == NowPlaying.STYLE_CLOCK_CAPSULE
+                    && code == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                row = -1;
+                headerMenu.restore(HomeHeaderMenu.SLOT_WIFI, false);
+            }
             if (row != prevRow) KeySoundPolicy.playNavigation(this, appearanceCache.keySoundEnabled, code);
             describeFocus();
             ensureVisible();
@@ -2788,11 +2889,16 @@ final class HomeView extends View {
             describeFocus();
             return true;
         }
-        if(y>=192&&y<=310&&x>=112&&x<=742&&host.playback.item!=null){
-            row=-2;
-            describeFocus();
-            host.playback.controls();
-            return true;
+        if (host.playback.item != null) {
+            currentPlaybackBounds(rect);
+            boolean capsuleVisible = appearanceCache.nowPlayingStyle != NowPlaying.STYLE_CLOCK_CAPSULE
+                    || HomeHierarchyPolicy.clockCapsuleVisibility(rect.width()) > 0.15f;
+            if (capsuleVisible && x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
+                row = -2;
+                describeFocus();
+                host.playback.controls();
+                return true;
+            }
         }
         if (!rows.isEmpty() && inShelfTouchBand(y)) {
             Row r = rows.get(Math.max(0, row));

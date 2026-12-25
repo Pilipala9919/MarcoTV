@@ -150,6 +150,21 @@ public final class MainActivity extends Activity {
         return arrivalGate.isDesktopVisible(hasWindowFocus(), isPanelWindowFocused(), isFinishing(), isDestroyed());
     }
     private boolean receiverRegistered;
+    private boolean mediaReceiverRegistered;
+    private boolean storageBudgetSwept;
+    private final Runnable debouncedMediaRefresh = () -> {
+        if (isDestroyed() || isFinishing()) return;
+        loadApplications();
+        if (activeWallpaperCenter != null) {
+            activeWallpaperCenter.onExternalStorageChanged();
+        }
+    };
+    private final BroadcastReceiver mediaStorageChanges = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            handler.removeCallbacks(debouncedMediaRefresh);
+            handler.postDelayed(debouncedMediaRefresh, 350L);
+        }
+    };
     final IdleController screensaver = new IdleController(this);
     void idleChanged(boolean idle) {
         screensaver.changed(idle);
@@ -230,6 +245,9 @@ public final class MainActivity extends Activity {
         SystemIntegration.refreshHomeService(this);
         SystemIntegration.startRecovery(this);
         preferences = getSharedPreferences("home", MODE_PRIVATE);
+        if (DisplaySafetyGuard.rollbackPending(preferences, DisplaySafetyGuard.prefs(this)) >= 0) {
+            Diagnostics.event("DISPLAY_SAFETY_BOOT_ROLLBACK");
+        }
         preferences.registerOnSharedPreferenceChangeListener(appearanceListener);
         previewPreferences = new PreviewPreferences(preferences);
         if (!preferences.getBoolean("identity_v06", false)) {
@@ -296,6 +314,18 @@ public final class MainActivity extends Activity {
         timeFilter.addAction(Intent.ACTION_TIME_TICK);
         registerReceiver(timeChanges, timeFilter);
         receiverRegistered = true;
+        try {
+            IntentFilter mediaFilter = new IntentFilter();
+            mediaFilter.addAction(Intent.ACTION_MEDIA_MOUNTED);
+            mediaFilter.addAction(Intent.ACTION_MEDIA_UNMOUNTED);
+            mediaFilter.addAction(Intent.ACTION_MEDIA_EJECT);
+            mediaFilter.addAction(Intent.ACTION_MEDIA_REMOVED);
+            mediaFilter.addAction(Intent.ACTION_MEDIA_BAD_REMOVAL);
+            mediaFilter.addDataScheme("file");
+            registerReceiver(mediaStorageChanges, mediaFilter);
+            mediaReceiverRegistered = true;
+        } catch (RuntimeException ignored) {
+        }
         if(getIntent().hasCategory(Intent.CATEGORY_HOME)&&recents.enabled())homePressTracker.press(SystemClock.elapsedRealtime(),preferences.getInt("recent_double_ms",
                 400));
         stageAutoLaunchTrigger(getIntent(), false, createExplicitHomeReturn);
@@ -371,6 +401,9 @@ public final class MainActivity extends Activity {
             Diagnostics.event("WAKE_HOME_RESTORED");
         }
         screensaver.resume();
+        if (stage != null && home != null && stage.liveWallpaper.hasVideo() && !stage.liveWallpaper.isVideoReady()) {
+            home.coverWithPosterImmediately();
+        }
         if (home != null) {
             home.resetKeyTrackingState();
             home.setIdle(false);
@@ -554,6 +587,13 @@ public final class MainActivity extends Activity {
             unregisterReceiver(packageChanges);
             unregisterReceiver(timeChanges);
         }
+        if (mediaReceiverRegistered) {
+            try {
+                unregisterReceiver(mediaStorageChanges);
+            } catch (RuntimeException ignored) {
+            }
+            mediaReceiverRegistered = false;
+        }
         if (preferences != null) preferences.unregisterOnSharedPreferenceChangeListener(appearanceListener);
         if(weather!=null)weather.destroy();
         RemoteNoticeManager.get(this).onActivityDestroyed(this);
@@ -624,9 +664,44 @@ public final class MainActivity extends Activity {
         if (drawer != null) drawer.notifyWallpaperChanged(generation);
     }
 
+    private void runStorageBudgetSweep() {
+        try {
+            java.io.File filesDir = getFilesDir();
+            java.io.File cacheDir = getCacheDir();
+            java.io.File onlineDir = new java.io.File(filesDir, "online-wallpapers");
+            long usable = filesDir != null ? filesDir.getUsableSpace() : -1L;
+            long budget = StorageBudgetPolicy.resolveOnlineCacheBudgetBytes(
+                    effectivePerformanceTier(), ArtworkCache.lean(this), usable);
+            String activeWallpaperId = WallpaperLibrary.activeId(preferences);
+            java.util.Set<String> inFlight = activeWallpaperCenter != null
+                    ? activeWallpaperCenter.activeOnlineDownloadIds()
+                    : java.util.Collections.<String>emptySet();
+            int tileTemps = ArtworkCache.sweepStaleTemps(StorageBudgetPolicy.STALE_TEMP_GRACE_MS);
+            StorageBudgetPolicy.SweepReport report = StorageBudgetPolicy.sweep(
+                    filesDir, cacheDir, onlineDir, null,
+                    activeWallpaperId, inFlight, budget, System.currentTimeMillis(),
+                    StorageBudgetPolicy.STALE_TEMP_GRACE_MS);
+            if (report.reclaimedBytes > 0L || tileTemps > 0) {
+                android.util.Log.i("MarcoTV", "Storage budget sweep reclaimed=" + report.reclaimedBytes
+                        + " evictedCaches=" + report.evictedCacheFiles
+                        + " deletedTemps=" + (report.deletedStaleTemps + tileTemps));
+            }
+        } catch (RuntimeException ignored) {
+        }
+    }
+
     private void onHomeFirstFrameDrawn() {
         firstFrameGuard.markFirstFrameDrawn();
         cancelFirstFrameWatchdog();
+        if (!storageBudgetSwept) {
+            storageBudgetSwept = true;
+            Runnable startSweep = () -> {
+                if (isDestroyed()) return;
+                loader.execute(this::runStorageBudgetSweep);
+            };
+            if (home != null) home.postDelayed(startSweep, 1200L);
+            else handler.postDelayed(startSweep, 1200L);
+        }
         if (pendingGlesPerformanceProbe) {
             pendingGlesPerformanceProbe = false;
             Runnable startProbe = () -> {
@@ -729,6 +804,9 @@ public final class MainActivity extends Activity {
     void launchAfterWallpaperRelease(AppLaunch launch) {
         final int request = ++appLaunchGeneration;
         appHandoff = AppHandoff.RELEASING;
+        if (stage != null && home != null && stage.liveWallpaper.hasVideo()) {
+            home.coverWithPosterImmediately();
+        }
         syncLiveWallpaper();
         stage.liveWallpaper.afterPlayerReleased(() ->
                 wallpaperLibrary.afterFrameReadersReleased(() -> dispatchAppLaunch(request, launch)));

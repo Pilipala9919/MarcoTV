@@ -59,6 +59,7 @@ final class ParameterCard extends LinearLayout {
         this.onBeforeExpand = onBeforeExpand;
 
         setOrientation(VERTICAL);
+        TvFocusGuards.allowFocusOverflow(this);
         setDescendantFocusability(FOCUS_AFTER_DESCENDANTS);
         cardBg = TvDialog.background(0xFF232C37, dp(12));
         cardBg.setStroke(dp(1), 0x14FFFFFF);
@@ -103,11 +104,13 @@ final class ParameterCard extends LinearLayout {
         header.addView(chevronView, chevLp);
 
         addView(header, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        TvFocusGuards.allowFocusOverflow(header);
 
         drawer = new LinearLayout(context);
         drawer.setOrientation(VERTICAL);
         drawer.setVisibility(GONE);
         drawer.setPadding(dp(2), 0, dp(2), dp(6));
+        TvFocusGuards.allowFocusOverflow(drawer);
         addView(drawer, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
         focusMotion = new UiMotion(this, 0, 30, progress -> {

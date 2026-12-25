@@ -247,6 +247,7 @@ final class OnlineWallpaperStore {
     File downloadWallpaper(Item item, Progress progress, AtomicBoolean cancelled) throws Exception {
         File existing = verifiedLocalFile(item);
         if (existing != null) {
+            StorageBudgetPolicy.touchFile(existing, System.currentTimeMillis());
             if (item.video) ensureVideoPoster(item, existing);
             if (progress != null) progress.onPercent(100);
             return existing;
@@ -286,6 +287,8 @@ final class OnlineWallpaperStore {
                     posterFile(item).delete();
                     ensureVideoPoster(item, target);
                 }
+                StorageBudgetPolicy.touchFile(target, System.currentTimeMillis());
+                pruneCacheBudgetForActive(item.id);
                 return target;
             } catch (InterruptedIOException e) {
                 part.delete();
@@ -410,8 +413,11 @@ final class OnlineWallpaperStore {
             cached = verifiedLocalFile(item);
         }
         if (cached == null) throw new IOException("本地壁纸校验失败，请重新下载");
+        long now = System.currentTimeMillis();
+        StorageBudgetPolicy.touchFile(cached, now);
         File source = item.video ? ensureVideoPoster(item, cached) : cached;
         if (source == null || !source.isFile()) throw new IOException("无法生成视频壁纸预览帧");
+        StorageBudgetPolicy.touchFile(source, now);
         File staged = File.createTempFile("wallpaper-online-", ".img", context.getFilesDir());
         try (InputStream in = new FileInputStream(source); OutputStream out = new FileOutputStream(staged)) {
             copyStream(in, out);
@@ -419,6 +425,31 @@ final class OnlineWallpaperStore {
         } catch (IOException error) {
             staged.delete();
             throw error;
+        }
+    }
+
+    Set<String> activeDownloadIds() {
+        return new HashSet<>(itemConnections.keySet());
+    }
+
+    private void pruneCacheBudgetForActive(String newlyDownloadedItemId) {
+        try {
+            android.content.SharedPreferences homePrefs =
+                    context.getSharedPreferences("home", Context.MODE_PRIVATE);
+            android.content.SharedPreferences autoPrefs = PerformanceTier.autoPrefs(context);
+            int tier = PerformanceTier.resolveFromPreferences(homePrefs, autoPrefs);
+            boolean lean = ArtworkCache.lean(context);
+            File folder = dir();
+            long budget = StorageBudgetPolicy.resolveOnlineCacheBudgetBytes(
+                    tier, lean, folder.getUsableSpace());
+            String activeId = WallpaperLibrary.activeId(homePrefs);
+            Set<String> extraProtected = new HashSet<>(itemConnections.keySet());
+            if (newlyDownloadedItemId != null && !newlyDownloadedItemId.isEmpty()) {
+                extraProtected.add(newlyDownloadedItemId);
+            }
+            StorageBudgetPolicy.sweep(null, null, folder, null, activeId, extraProtected,
+                    budget, System.currentTimeMillis(), StorageBudgetPolicy.STALE_TEMP_GRACE_MS);
+        } catch (RuntimeException ignored) {
         }
     }
 
@@ -520,6 +551,7 @@ final class OnlineWallpaperStore {
             if (cancelled.get()) throw new InterruptedIOException("cancelled");
             if (!WallpaperCatalogPolicy.transferUrl(current)) throw new IOException("Blocked URL");
             HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
+            LegacyTlsCompat.configure(conn);
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(45000);

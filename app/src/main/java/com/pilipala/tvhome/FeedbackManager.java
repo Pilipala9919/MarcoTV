@@ -113,6 +113,7 @@ final class FeedbackManager {
     }
     private static JSONObject request(String path,JSONObject body,Context autoContext)throws Exception{
         HttpURLConnection connection=(HttpURLConnection)new URL(SITE+path).openConnection();
+        LegacyTlsCompat.configure(connection);
         synchronized(lock){
             if(autoContext!=null&&(!automatic(autoContext)||!Diagnostics.enabled(autoContext)))throw new IOException("Consent withdrawn");
             active=connection;

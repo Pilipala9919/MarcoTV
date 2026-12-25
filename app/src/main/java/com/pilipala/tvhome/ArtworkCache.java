@@ -170,6 +170,23 @@ final class ArtworkCache {
         }
     }
 
+    static int sweepStaleTemps(long graceMs) {
+        File dir = diskDir;
+        if (dir == null || !dir.isDirectory()) return 0;
+        long cutoff = System.currentTimeMillis() - Math.max(0L, graceMs);
+        int deleted = 0;
+        synchronized (DISK_LOCK) {
+            File[] files = dir.listFiles();
+            if (files == null) return 0;
+            for (File f : files) {
+                if (f.isFile() && f.getName().endsWith(".tmp") && f.lastModified() <= cutoff) {
+                    if (f.delete()) deleted++;
+                }
+            }
+        }
+        return deleted;
+    }
+
     static void clearDisk() {
         File dir = diskDir;
         if (dir == null || !dir.isDirectory()) return;

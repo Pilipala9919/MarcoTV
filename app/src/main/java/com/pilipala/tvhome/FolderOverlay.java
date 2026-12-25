@@ -101,13 +101,11 @@ final class FolderOverlay extends FrameLayout {
 
         scrollView = new MotionScrollView(host);
         scrollView.setVerticalScrollBarEnabled(false);
-        scrollView.setClipChildren(false);
-        scrollView.setClipToPadding(false);
+        scrollView.setFadeColor(DesignTokens.FOLDER_OVERLAY_BG);
 
         grid = new GridLayout(host);
-        grid.setClipChildren(false);
-        grid.setClipToPadding(false);
-        grid.setPadding(dp(4), dp(6), dp(4), dp(6));
+        grid.setPadding(dp(8), dp(10), dp(8), dp(10));
+        TvFocusGuards.configureScrollViewport(scrollView, grid, dp(8), dp(10));
         scrollView.addView(grid, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
         panel.addView(scrollView, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
@@ -454,6 +452,13 @@ final class FolderOverlay extends FrameLayout {
             paint.setColor((Integer) COLORS.evaluate(emphasis, DesignTokens.DRAWER_TILE_STROKE_REST, DesignTokens.FOCUS_STROKE));
             canvas.drawRoundRect(cardRect, rad, rad, paint);
             paint.setStyle(Paint.Style.FILL);
+
+            if (host.home != null && host.home.appearanceCache.isFestiveDressActive(System.currentTimeMillis())) {
+                float rawE = focusMotion != null ? focusMotion.spring.value : emphasis;
+                FestiveHatRenderer.drawCardCornerHat(
+                        canvas, host, cardRect.right, cardRect.top, w, h,
+                        emphasis, rawE, 1f, paint, iconRect);
+            }
 
             String label = tile.label == null ? "" : tile.label;
             textPaint.setTypeface(emphasis > 0.5f ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
