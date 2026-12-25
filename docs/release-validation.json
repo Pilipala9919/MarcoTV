@@ -3,8 +3,8 @@
   "version_code": 59,
   "date": "2026-12-25",
   "release_channel": "stable",
-  "apk_sha256": "pending-local-official-signing",
-  "restricted_apk_sha256": "pending-local-official-signing",
+  "apk_sha256": "8d4ef2eec8949198124e8cfae60febebf6027cf7e237b99d214209c75f14c056",
+  "restricted_apk_sha256": "0e9a44c104c3b95879283a99f20f57872fa0a219a74719fb516376277ca34efc",
   "signer_sha256": "484874b8ec541bfb73f10bb584e8f814cb81ba08ec0926cebe4aa94f407c74c9",
   "hardware_baseline": {
     "model": "Xiaomi MiTV-ASTP0",
