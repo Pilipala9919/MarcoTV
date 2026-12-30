@@ -47,4 +47,4 @@ jobs:
         with:
           name: MarcoTV-installers-CI-development-signature
           path: dist/MarcoTV-Installer-*
-          retention-days: 7
+          retention-days: 1
