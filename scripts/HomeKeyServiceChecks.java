@@ -1770,6 +1770,7 @@ class MainActivity extends android.app.Activity {
     HealthPanel health = new HealthPanel();
     SettingsNavigator navigator = new SettingsNavigator();
     boolean isDesktopVisible() { return false; }
+    boolean isPage(String id) { return false; }
 }
 class DefaultHomePanel {
     void show() {}
@@ -1777,6 +1778,8 @@ class DefaultHomePanel {
     void assistant() {}
     void compatibility() {}
     void restore() {}
+    void notePendingAccessibilityRelease() {}
+    void guideLocalReleaseStuckFilter() {}
 }
 class HealthPanel { void status() {} }
 class SettingsNavigator { void personalization(String key) {} }

@@ -1314,7 +1314,7 @@ final class SystemIntegration {
                 .setNeutralButton("手机查看向导", (d,w)->((MainActivity)activity).defaultHome.assistant())
                 .setNegativeButton("稍后", null).create());
     }
-    static void disableHomeCompat(Activity activity) {
+    static void disableHomeCompat(Context activity) {
         HomeSetup.pause(activity, "你已关闭 Home 兼容；重新开启前不会恢复。");
         Set<String> wanted = services(Settings.Secure.getString(activity.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES));
         for (String service : new ArrayList<>(wanted)) if (own(service)) wanted.remove(service);
@@ -1499,15 +1499,25 @@ final class SystemIntegration {
             return false;
         }
         disableHomeCompat(activity);
-        if (HomeSetup.serviceEnabled(activity)) {
-            try {
-                activity.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-                android.widget.Toast.makeText(activity, "请在辅助功能中仅关闭 Marco TV（保留其他辅助服务）", android.widget.Toast.LENGTH_LONG).show();
-            } catch (RuntimeException e) {
-                android.widget.Toast.makeText(activity, "请前往系统辅助功能仅关闭 Marco TV", android.widget.Toast.LENGTH_LONG).show();
-            }
-        } else {
+        if (authorized(activity) && HomeSetup.serviceEnabled(activity)) {
+            removeOwnHomeService(activity);
+        }
+        if (!HomeSetup.serviceEnabled(activity)) {
             android.widget.Toast.makeText(activity, "已仅关闭 Marco TV 辅助服务并释放按键过滤，其他辅助服务未改动", android.widget.Toast.LENGTH_LONG).show();
+            return true;
+        }
+        if (!HomeSetup.isAccessibilityEntryBroken(activity)
+                && SystemSettingsGuard.openTrackedAction(activity, Settings.ACTION_ACCESSIBILITY_SETTINGS)) {
+            if (activity instanceof MainActivity && ((MainActivity) activity).defaultHome != null) {
+                ((MainActivity) activity).defaultHome.notePendingAccessibilityRelease();
+            }
+            android.widget.Toast.makeText(activity, "请在辅助功能中仅关闭 Marco TV（保留其他辅助服务）", android.widget.Toast.LENGTH_LONG).show();
+            return true;
+        }
+        if (activity instanceof MainActivity && ((MainActivity) activity).defaultHome != null) {
+            ((MainActivity) activity).defaultHome.guideLocalReleaseStuckFilter();
+        } else {
+            android.widget.Toast.makeText(activity, "系统无障碍设置页不可用，请开启本机调试（5555）后重试一键释放 Marco 辅助服务", android.widget.Toast.LENGTH_LONG).show();
         }
         return true;
     }
@@ -1518,7 +1528,13 @@ final class SystemIntegration {
         TvDialog dialog=new TvDialog.Builder(activity).setPageId("home_gestures").setTitle("桌面与遥控器兼容模式")
                 .setMessage(homeGesturesMessage(activity,state,runtime))
                 .setItems(homeGesturesItems(activity),(d,w)->{
-            if(w==8){releaseStuckKeyFilterService(activity);homeGestures(activity,host);return;}
+            if(w==8){
+                releaseStuckKeyFilterService(activity);
+                if(!(activity instanceof MainActivity && ((MainActivity)activity).isPage("home_release_5555"))){
+                    homeGestures(activity,host);
+                }
+                return;
+            }
             if(w==7){((MainActivity)activity).navigator.personalization("recent_double_ms");return;}
             if(w==0){
                 if(BuildEdition.RESTRICTED){

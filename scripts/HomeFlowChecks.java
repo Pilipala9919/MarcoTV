@@ -66,8 +66,10 @@ public final class HomeFlowChecks {
         Build.BRAND = "Xiaomi";
         Build.MODEL = "MiTV-ASTP0";
         Build.DISPLAY = "PPR1.180610.011";
+        Build.FINGERPRINT = "Xiaomi/MiTV/MiTV:9/PPR1.180610.011/1:user/release-keys";
         Build.VERSION.SDK_INT = 28;
         Build.VERSION.RELEASE = "9";
+        Build.VERSION.INCREMENTAL = "1";
         SystemClock.elapsed = 10000L;
         Handler.clearDelayed();
         HomeSetup.bootIdOverride = "boot-uuid-1";
@@ -194,6 +196,7 @@ public final class HomeFlowChecks {
         host.defaultHome.show();
         host.dialogs.active().clickItem(0);
         host.dialogs.active().clickPositive();
+        SystemClock.elapsed += 4000L;
         setService(false, false);
         host.defaultHome.resumed();
         check("t1_accessibility_cancel_does_not_jump_to_adb",
@@ -994,6 +997,7 @@ public final class HomeFlowChecks {
         check("r2_5_order1_bridge_sync_first_receives_wake_false",
                 duringPending != null && !duringPending.optBoolean("wake"));
         // User exits Accessibility Settings WITHOUT granting the service -> resumed() finishes consent and syncs bridge!
+        SystemClock.elapsed += 4000L;
         setService(false, false);
         bridgeConfigs.clear();
         host.defaultHome.resumed();
@@ -1018,6 +1022,7 @@ public final class HomeFlowChecks {
         drainBridgeSync();
         bridgeConfigs.clear();
         // Simulate MainActivity.onResume ordering: finishCompatibilityConsent -> reconcile -> TaskBridgeClient.sync -> defaultHome.resumed
+        SystemClock.elapsed += 4000L;
         host.simulateOnResume(true);
         drainBridgeSync();
         JSONObject order2Final = bridgeConfigs.isEmpty() ? null : bridgeConfigs.get(bridgeConfigs.size() - 1);
@@ -1433,6 +1438,7 @@ public final class HomeFlowChecks {
                 && host.sysPrefs.getLong("setup_home_seen", 0L) == 1700002222000L
                 && !bridgeConfigs.isEmpty() && !bridgeConfigs.get(bridgeConfigs.size() - 1).optBoolean("wake"));
         // User exits Accessibility Settings WITHOUT granting permission!
+        SystemClock.elapsed += 4000L;
         setService(false, false);
         bridgeConfigs.clear();
         host.simulateOnResume(true);
@@ -1780,6 +1786,7 @@ public final class HomeFlowChecks {
         bridgeConfigs.clear();
         host.defaultHome.compatibility();
         host.dialogs.active().clickPositive(); // opens Accessibility Settings
+        SystemClock.elapsed += 4000L;
         host.simulateOnResume(true); // returned without granting
         drainBridgeSync();
         JSONObject r4_2aCfg = bridgeConfigs.isEmpty() ? null : bridgeConfigs.get(bridgeConfigs.size() - 1);
@@ -1800,6 +1807,7 @@ public final class HomeFlowChecks {
         bridgeConfigs.clear();
         host.defaultHome.compatibility();
         host.dialogs.active().clickPositive();
+        SystemClock.elapsed += 4000L;
         host.simulateOnResume(true);
         drainBridgeSync();
         JSONObject r4_2bCfg = bridgeConfigs.isEmpty() ? null : bridgeConfigs.get(bridgeConfigs.size() - 1);
@@ -4284,8 +4292,164 @@ public final class HomeFlowChecks {
         testGuardModeAndFilterRefresh();
         testDesktopModesAndOemExperiment();
         testShellBridgeColdBootPersistenceAndFailover();
+        testSystemSettingsBounceCircuitBreakerAndRelease();
         System.out.println("OK " + passed + " end-to-end home setup flow, attribution, persistence and round-2/3/4 regression checks");
         System.exit(0);
+    }
+
+    static void testSystemSettingsBounceCircuitBreakerAndRelease() throws Exception {
+        // 1. Xiaomi HyperOS 3 (MiTV-MFTR0 / Android 14) dashboard: Accessibility Settings bounces back in 450ms ->
+        //    trips firmware-bound circuit breaker, switches HeroAction to RUN_AUTO_SETUP, shows crash-fallback banner
+        //    (never "尚未在系统无障碍中开启"), exposes manual fallback in help(), and recovers on OTA fingerprint change!
+        final String[] lastFeedback = {""};
+        final HomeBrandStrategy.StepStatus[] lastStatus = {null};
+        final int[] refreshCount = {0};
+        MainActivity dashHost = new MainActivity() {
+            @Override DefaultHomePanel.DashboardSurface createDefaultHomeDashboard(DefaultHomePanel p) {
+                return new DefaultHomePanel.DashboardSurface() {
+                    @Override public android.view.View asView() { return null; }
+                    @Override public void refresh() { refreshCount[0]++; }
+                    @Override public void setInlineRunning(boolean running, String progressMessage) { lastFeedback[0] = progressMessage; }
+                    @Override public void setInlineFeedback(HomeBrandStrategy.StepStatus status, String message, boolean focusDebugTool) {
+                        lastStatus[0] = status;
+                        lastFeedback[0] = message;
+                        refresh();
+                    }
+                };
+            }
+        };
+        BuildEdition.RESTRICTED = false;
+        Build.MANUFACTURER = "Xiaomi";
+        Build.BRAND = "Xiaomi";
+        Build.MODEL = "MiTV-MFTR0";
+        Build.DISPLAY = "OS3.0.101.0.UFTMATV";
+        Build.FINGERPRINT = "Xiaomi/freeguy/freeguy:14/OS3.0.101.0.UFTMATV/101:user/release-keys";
+        Build.VERSION.SDK_INT = 34;
+        Build.VERSION.RELEASE = "14";
+        Build.VERSION.INCREMENTAL = "OS3.0.101.0.UFTMATV";
+        SystemClock.elapsed = 10_000L;
+        Diagnostics.events.clear();
+        LocalAdbWire.reset();
+        LocalAdbWire.activeHost = dashHost;
+        Settings.Global.ints.clear();
+        Settings.Secure.ints.clear();
+        Settings.Secure.strings.clear();
+        HomeKeyService.resetForTest();
+        dashHost.pm.homes.add(homeEntry("com.mitv.tvhome", "com.mitv.tvhome.MainActivity", true, true, true, true));
+        dashHost.pm.currentHome = "com.mitv.tvhome/com.mitv.tvhome.MainActivity";
+        dashHost.pm.actions.put(Settings.ACTION_ACCESSIBILITY_SETTINGS,
+                homeEntry("com.android.tv.settings", "com.android.tv.settings.oemlink.AccessibilitySettingsActivity", true, true, true, true));
+        dashHost.defaultHome = new DefaultHomePanel(dashHost);
+        dashHost.foreground = true;
+        dashHost.windowFocus = true;
+
+        dashHost.defaultHome.show();
+        HomeBrandStrategy.Plan beforePlan = dashHost.defaultHome.buildBrandPlan();
+        check("bounce_hyperos3_initially_targets_open_accessibility",
+                beforePlan.heroAction == HomeBrandStrategy.HeroAction.OPEN_ACCESSIBILITY
+                && HomeSetup.hasAccessibilityEntry(dashHost));
+
+        dashHost.defaultHome.executeHeroInline();
+        check("bounce_hyperos3_launched_accessibility_settings",
+                dashHost.startedActivities.size() == 1
+                && Settings.ACTION_ACCESSIBILITY_SETTINGS.equals(dashHost.startedActivities.get(0).getAction()));
+
+        // Simulate com.android.tv.settings crashing in onCreatePreferences after 450ms
+        SystemClock.elapsed += 450L;
+        dashHost.defaultHome.resumed();
+        HomeBrandStrategy.Plan afterPlan = dashHost.defaultHome.buildBrandPlan();
+        check("bounce_hyperos3_450ms_crash_trips_breaker_and_switches_to_auto_setup",
+                HomeSetup.isAccessibilityEntryBroken(dashHost)
+                && !HomeSetup.hasAccessibilityEntry(dashHost)
+                && Diagnostics.events.contains("SYSTEM_SETTINGS_BOUNCE_TRIPPED")
+                && afterPlan.heroAction == HomeBrandStrategy.HeroAction.RUN_AUTO_SETUP
+                && lastStatus[0] == HomeBrandStrategy.StepStatus.WARNING
+                && lastFeedback[0].contains("异常闪退")
+                && lastFeedback[0].contains("5555")
+                && !lastFeedback[0].contains("尚未在系统无障碍中开启"));
+
+        // Secondary manual fallback entry appears in help() when broken
+        dashHost.defaultHome.help();
+        String[] helpItems = dashHost.dialogs.active().items;
+        check("bounce_help_exposes_manual_retry_fallback_when_broken",
+                helpItems[helpItems.length - 1].contains("重试打开系统无障碍"));
+
+        // OTA firmware upgrade changes fingerprint -> automatically unblocks accessibility entry!
+        Build.VERSION.INCREMENTAL = "OS3.0.102.0.UFTMATV";
+        check("bounce_ota_upgrade_auto_recovers_accessibility_probe",
+                !HomeSetup.isAccessibilityEntryBroken(dashHost)
+                && HomeSetup.hasAccessibilityEntry(dashHost));
+
+        // 2. Fallback dialog mode: < 1200ms bounce shows home_accessibility_broken (not "尚未启用" loop)
+        MainActivity dlgHost = freshEnv();
+        dlgHost.pm.actions.remove(Settings.ACTION_HOME_SETTINGS);
+        dlgHost.defaultHome.show();
+        dlgHost.dialogs.active().clickItem(0);
+        dlgHost.dialogs.active().clickPositive();
+        SystemClock.elapsed += 500L;
+        dlgHost.defaultHome.resumed();
+        check("bounce_dialog_mode_shows_crash_guidance_instead_of_toast_loop",
+                dlgHost.isPage("home_accessibility_broken")
+                && HomeSetup.isAccessibilityEntryBroken(dlgHost)
+                && dlgHost.toasts.stream().noneMatch(t -> t.contains("尚未启用 Home 兼容服务")));
+
+        // 3. ACTION_HOME_SETTINGS < 1200ms bounce trips home picker breaker
+        MainActivity pickerHost = freshEnv();
+        pickerHost.roleAvailable = false;
+        pickerHost.defaultHome.request();
+        SystemClock.elapsed += 400L;
+        pickerHost.defaultHome.resumed();
+        check("bounce_home_settings_crash_trips_picker_breaker",
+                HomeSetup.isHomeSettingsBroken(pickerHost)
+                && !HomeSetup.hasPicker(pickerHost));
+
+        // 4. releaseStuckKeyFilterService: authorized removes ONLY Marco's service without jumping to settings!
+        MainActivity authRelease = freshEnv();
+        authRelease.secureAuthorized = true;
+        authRelease.sysPrefs.edit().putBoolean("home_compat", true).apply();
+        Settings.Secure.ints.put(Settings.Secure.ACCESSIBILITY_ENABLED, 1);
+        Settings.Secure.strings.put(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                "com.other/.KeepService:" + HomeSetup.SERVICE);
+        HomeKeyService.connected = true;
+        HomeKeyService.runtimeKeyFilterRequested = true;
+        HomeKeyService.runtimeModeApplied = true;
+        SystemIntegration.setGuardMode(authRelease, HomeSetupPolicy.GuardMode.WINDOW_PULLBACK);
+        // Simulate OEM refusing to clear key filter bit
+        HomeKeyService.runtimeKeyFilterRequested = true;
+        boolean releasedAuth = SystemIntegration.releaseStuckKeyFilterService(authRelease);
+        check("release_stuck_filter_authorized_removes_only_marco_without_opening_settings",
+                releasedAuth
+                && authRelease.startedActivities.isEmpty()
+                && !HomeSetup.serviceEnabled(authRelease)
+                && "com.other/.KeepService".equals(
+                        Settings.Secure.strings.get(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)));
+
+        // 5. releaseStuckKeyFilterService: unauthorized + broken accessibility -> guides local 5555 release (never crashes!)
+        MainActivity brokenRelease = freshEnv();
+        brokenRelease.secureAuthorized = false;
+        SystemSettingsGuard.markActionBroken(brokenRelease.sysPrefs,
+                Settings.ACTION_ACCESSIBILITY_SETTINGS, SystemSettingsGuard.currentFirmwareFingerprint());
+        brokenRelease.sysPrefs.edit().putBoolean("home_compat", true).apply();
+        Settings.Secure.ints.put(Settings.Secure.ACCESSIBILITY_ENABLED, 1);
+        Settings.Secure.strings.put(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                "com.other/.KeepService:" + HomeSetup.SERVICE);
+        HomeKeyService.connected = true;
+        HomeKeyService.runtimeKeyFilterRequested = true;
+        HomeKeyService.runtimeModeApplied = true;
+        SystemIntegration.setGuardMode(brokenRelease, HomeSetupPolicy.GuardMode.WINDOW_PULLBACK);
+        HomeKeyService.runtimeKeyFilterRequested = true;
+        SystemIntegration.releaseStuckKeyFilterService(brokenRelease);
+        check("release_stuck_filter_broken_acc_guides_local_5555_without_opening_crashing_settings",
+                brokenRelease.startedActivities.isEmpty()
+                && brokenRelease.isPage("home_release_5555"));
+        // Clicking "通过本机 5555 一键释放" grants permission and clears ONLY Marco TV's service!
+        brokenRelease.dialogs.armResultLatch();
+        brokenRelease.dialogs.active().clickItem(0);
+        check("release_stuck_filter_local_5555_clears_only_marco_service",
+                brokenRelease.dialogs.awaitResult()
+                && !HomeSetup.serviceEnabled(brokenRelease)
+                && "com.other/.KeepService".equals(
+                        Settings.Secure.strings.get(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)));
     }
 
     static void testShellBridgeColdBootPersistenceAndFailover() throws Exception {

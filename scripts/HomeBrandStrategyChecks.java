@@ -98,6 +98,33 @@ public final class HomeBrandStrategyChecks {
         check("huawei_accessibility_routes_direct_accessibility",
                 huaweiAcc.heroAction == HomeBrandStrategy.HeroAction.OPEN_ACCESSIBILITY);
 
+        // 5b. Xiaomi HyperOS 3 (MiTV-MFTR0 / Android 14) & cross-brand fallback when accessibility crashes
+        HomeBrandStrategy.Plan miHyperBefore = HomeBrandStrategy.evaluate(
+                "Xiaomi", "Xiaomi", "MiTV-MFTR0", "14", 34,
+                false, false, false, true, false, "com.mitv.tvhome/.MainActivity",
+                false, false, false, false, HomeSetupPolicy.GuardMode.WINDOW_PULLBACK,
+                false, false, false, false, false, false, false, false, false);
+        check("xiaomi_hyperos3_with_unbroken_acc_initially_offers_accessibility",
+                miHyperBefore.heroAction == HomeBrandStrategy.HeroAction.OPEN_ACCESSIBILITY);
+
+        HomeBrandStrategy.Plan miHyperTripped = HomeBrandStrategy.evaluate(
+                "Xiaomi", "Xiaomi", "MiTV-MFTR0", "14", 34,
+                false, false, false, false, false, "com.mitv.tvhome/.MainActivity",
+                false, false, false, false, HomeSetupPolicy.GuardMode.WINDOW_PULLBACK,
+                false, false, false, false, false, false, false, false, true);
+        check("xiaomi_hyperos3_after_acc_circuit_breaker_switches_to_auto_setup",
+                miHyperTripped.heroAction == HomeBrandStrategy.HeroAction.RUN_AUTO_SETUP
+                && miHyperTripped.steps[1].detail.contains("5555")
+                && miHyperTripped.steps[1].detail.contains("闪退"));
+
+        HomeBrandStrategy.Plan hisenseBrokenEvenIfStaticTrue = HomeBrandStrategy.evaluate(
+                "Hisense", "Vidda", "Vidda65", "14", 34,
+                false, false, false, true, false, "com.hisense.home/.Home",
+                false, false, false, false, HomeSetupPolicy.GuardMode.WINDOW_PULLBACK,
+                false, false, false, false, false, false, false, false, true);
+        check("cross_brand_broken_acc_never_routes_open_accessibility",
+                hisenseBrokenEvenIfStaticTrue.heroAction == HomeBrandStrategy.HeroAction.RUN_AUTO_SETUP);
+
         // 6. Ready guard -> Hero action advances straight to entity Home key test
         HomeBrandStrategy.Plan readyGuard = HomeBrandStrategy.evaluate(
                 "Xiaomi", "Xiaomi", "MiTV-ASTP0", "9", 28,

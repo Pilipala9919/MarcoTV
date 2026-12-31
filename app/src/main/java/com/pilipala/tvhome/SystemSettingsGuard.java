@@ -5,9 +5,12 @@ package com.pilipala.tvhome;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.os.Build;
+import android.os.SystemClock;
 import android.provider.Settings;
 import java.util.ArrayList;
 import java.util.List;
@@ -15,10 +18,27 @@ import java.util.Locale;
 
 /**
  * Guards jumps into OEM Android TV system settings against empty/unexported/disabled stub shells
- * (e.g. Android 14 TV firmwares that ship stripped AOSP SubSettings or FallbackHome placeholders
- * causing black-screen hangs or SecurityExceptions).
+ * and async cross-process crashes (e.g. Android 14 OEM TV settings throwing in onCreatePreferences
+ * and immediately bouncing back to the launcher).
  */
 final class SystemSettingsGuard {
+    static final long INSTANT_BOUNCE_MS = 1200L;
+    static final long SUSPECT_BOUNCE_MS = 1800L;
+    static final int SUSPECT_BOUNCE_LIMIT = 2;
+
+    private static final String PREF_PENDING_ACTION = "settings_pending_action";
+    private static final String PREF_PENDING_ELAPSED = "settings_pending_elapsed";
+    private static final String PREF_BROKEN_FP_PREFIX = "settings_broken_fp:";
+    private static final String PREF_SUSPECT_COUNT_PREFIX = "settings_bounce_cnt:";
+    private static final String PREF_SUSPECT_FP_PREFIX = "settings_bounce_fp:";
+
+    enum BounceOutcome {
+        NONE,
+        GOAL_ACHIEVED,
+        NORMAL_RETURN,
+        SUSPECT_BOUNCE,
+        TRIPPED_BROKEN
+    }
     private static final String[] KNOWN_OEM_TV_SETTINGS_PACKAGES = {
             "com.android.tv.settings",
             "com.google.android.tv.settings",
@@ -33,6 +53,152 @@ final class SystemSettingsGuard {
     };
 
     private SystemSettingsGuard() {}
+
+    static String buildFirmwareFingerprint(String fingerprint, String incremental) {
+        String fp = fingerprint == null ? "" : fingerprint.trim();
+        String inc = incremental == null ? "" : incremental.trim();
+        return fp + "|" + inc;
+    }
+
+    static String currentFirmwareFingerprint() {
+        return buildFirmwareFingerprint(Build.FINGERPRINT, Build.VERSION.INCREMENTAL);
+    }
+
+    static boolean isActionBroken(SharedPreferences prefs, String action, String currentFingerprint) {
+        if (prefs == null || action == null || action.isEmpty()) return false;
+        String fp = currentFingerprint == null ? "" : currentFingerprint;
+        if (fp.isEmpty()) return false;
+        String stored = prefs.getString(PREF_BROKEN_FP_PREFIX + action, "");
+        return !stored.isEmpty() && stored.equals(fp);
+    }
+
+    static boolean isActionBroken(Context context, String action) {
+        if (context == null || action == null || action.isEmpty()) return false;
+        return isActionBroken(HomeSetup.prefs(context), action, currentFirmwareFingerprint());
+    }
+
+    static void markActionBroken(SharedPreferences prefs, String action, String currentFingerprint) {
+        if (prefs == null || action == null || action.isEmpty()) return;
+        String fp = currentFingerprint == null ? "" : currentFingerprint;
+        if (fp.isEmpty()) return;
+        prefs.edit()
+                .putString(PREF_BROKEN_FP_PREFIX + action, fp)
+                .remove(PREF_SUSPECT_COUNT_PREFIX + action)
+                .remove(PREF_SUSPECT_FP_PREFIX + action)
+                .commit();
+    }
+
+    static void recordPendingLaunch(SharedPreferences prefs, String action, long launchElapsedMs) {
+        if (prefs == null || action == null || action.isEmpty()) return;
+        prefs.edit()
+                .putString(PREF_PENDING_ACTION, action)
+                .putLong(PREF_PENDING_ELAPSED, launchElapsedMs)
+                .commit();
+    }
+
+    static void clearPendingLaunch(SharedPreferences prefs) {
+        if (prefs == null) return;
+        if (!prefs.contains(PREF_PENDING_ACTION) && !prefs.contains(PREF_PENDING_ELAPSED)) return;
+        prefs.edit().remove(PREF_PENDING_ACTION).remove(PREF_PENDING_ELAPSED).commit();
+    }
+
+    static void clearPendingLaunch(Context context) {
+        if (context == null) return;
+        clearPendingLaunch(HomeSetup.prefs(context));
+    }
+
+    /**
+     * Evaluates a return to the host Activity after launching an external system settings action.
+     * A single unmet round-trip under {@link #INSTANT_BOUNCE_MS} (or {@link #SUSPECT_BOUNCE_LIMIT}
+     * consecutive bounces under {@link #SUSPECT_BOUNCE_MS}) trips the firmware-bound circuit breaker
+     * so broken OEM settings components stop looping; OTA firmware changes auto-reset detection.
+     */
+    static BounceOutcome evaluateReturn(SharedPreferences prefs, String expectedAction,
+                                        long resumeElapsedMs, boolean goalAchieved,
+                                        String currentFingerprint) {
+        if (prefs == null || expectedAction == null || expectedAction.isEmpty()) {
+            return BounceOutcome.NONE;
+        }
+        String pendingAction = prefs.getString(PREF_PENDING_ACTION, "");
+        if (!expectedAction.equals(pendingAction)) {
+            return BounceOutcome.NONE;
+        }
+        long launchElapsedMs = prefs.getLong(PREF_PENDING_ELAPSED, -1L);
+        prefs.edit().remove(PREF_PENDING_ACTION).remove(PREF_PENDING_ELAPSED).commit();
+        if (goalAchieved) {
+            prefs.edit()
+                    .remove(PREF_BROKEN_FP_PREFIX + expectedAction)
+                    .remove(PREF_SUSPECT_COUNT_PREFIX + expectedAction)
+                    .remove(PREF_SUSPECT_FP_PREFIX + expectedAction)
+                    .commit();
+            return BounceOutcome.GOAL_ACHIEVED;
+        }
+        if (launchElapsedMs < 0L || resumeElapsedMs < launchElapsedMs) {
+            return BounceOutcome.NORMAL_RETURN;
+        }
+        String fp = currentFingerprint == null ? "" : currentFingerprint;
+        long elapsedMs = resumeElapsedMs - launchElapsedMs;
+        if (elapsedMs < INSTANT_BOUNCE_MS) {
+            markActionBroken(prefs, expectedAction, fp);
+            return BounceOutcome.TRIPPED_BROKEN;
+        }
+        if (elapsedMs < SUSPECT_BOUNCE_MS) {
+            String prevFp = prefs.getString(PREF_SUSPECT_FP_PREFIX + expectedAction, "");
+            int prevCount = !fp.isEmpty() && fp.equals(prevFp)
+                    ? prefs.getInt(PREF_SUSPECT_COUNT_PREFIX + expectedAction, 0) : 0;
+            int nextCount = prevCount + 1;
+            if (nextCount >= SUSPECT_BOUNCE_LIMIT) {
+                markActionBroken(prefs, expectedAction, fp);
+                return BounceOutcome.TRIPPED_BROKEN;
+            }
+            prefs.edit()
+                    .putInt(PREF_SUSPECT_COUNT_PREFIX + expectedAction, nextCount)
+                    .putString(PREF_SUSPECT_FP_PREFIX + expectedAction, fp)
+                    .commit();
+            return BounceOutcome.SUSPECT_BOUNCE;
+        }
+        prefs.edit()
+                .remove(PREF_SUSPECT_COUNT_PREFIX + expectedAction)
+                .remove(PREF_SUSPECT_FP_PREFIX + expectedAction)
+                .commit();
+        return BounceOutcome.NORMAL_RETURN;
+    }
+
+    static BounceOutcome consumePendingReturn(Context context, String expectedAction, boolean goalAchieved) {
+        if (context == null) return BounceOutcome.NONE;
+        BounceOutcome outcome = evaluateReturn(
+                HomeSetup.prefs(context), expectedAction,
+                SystemClock.elapsedRealtime(), goalAchieved, currentFirmwareFingerprint());
+        if (outcome == BounceOutcome.TRIPPED_BROKEN) {
+            Diagnostics.event("SYSTEM_SETTINGS_BOUNCE_TRIPPED");
+        } else if (outcome == BounceOutcome.SUSPECT_BOUNCE) {
+            Diagnostics.event("SYSTEM_SETTINGS_BOUNCE_SUSPECT");
+        }
+        return outcome;
+    }
+
+    /**
+     * Launches a specific system settings action after verifying reachability and arms async
+     * quick-bounce crash tracking. Synchronous launch exceptions trip the circuit breaker at once.
+     */
+    static boolean openTrackedAction(Activity host, String action) {
+        if (host == null || host.isFinishing() || host.isDestroyed() || action == null || action.isEmpty()) {
+            return false;
+        }
+        Intent intent = new Intent(action);
+        if (!canResolveReachable(host, intent)) return false;
+        SharedPreferences prefs = HomeSetup.prefs(host);
+        recordPendingLaunch(prefs, action, SystemClock.elapsedRealtime());
+        try {
+            host.startActivity(intent);
+            return true;
+        } catch (RuntimeException ignored) {
+            clearPendingLaunch(prefs);
+            markActionBroken(prefs, action, currentFirmwareFingerprint());
+            Diagnostics.event("SYSTEM_SETTINGS_LAUNCH_FAILED");
+            return false;
+        }
+    }
 
     /**
      * Pure deterministic check verifying that a resolved Activity is a real, enabled, reachable

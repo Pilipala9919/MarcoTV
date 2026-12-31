@@ -60,7 +60,8 @@ android_stubs={
  'android/os/Build.java': '''package android.os;
  public class Build {
   public static String MANUFACTURER="Xiaomi",BRAND="Xiaomi",MODEL="MiTV",DISPLAY="PPR1";
-  public static class VERSION { public static int SDK_INT=28; public static String RELEASE="9"; }
+  public static String FINGERPRINT="Xiaomi/MiTV/MiTV:9/PPR1/1:user/release-keys";
+  public static class VERSION { public static int SDK_INT=28; public static String RELEASE="9"; public static String INCREMENTAL="1"; }
  }''',
  'android/os/SystemClock.java': '''package android.os;
  public class SystemClock { public static volatile long elapsed=10000L; public static long uptimeMillis(){return elapsed;} public static long elapsedRealtime(){return elapsed;} }''',
@@ -234,6 +235,7 @@ android_stubs={
   public static final int FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY=0x00100000;
   public static final int FLAG_ACTIVITY_NO_ANIMATION=0x00010000;
   private String action;
+  private ComponentName component;
   private Class<?> targetClass;
   private int flags;
   private final Set<String> categories=new HashSet<>();
@@ -241,11 +243,20 @@ android_stubs={
   public Intent(){}
   public Intent(String a){action=a;}
   public Intent(Context c,Class<?> cls){targetClass=cls;}
+  public Intent(Intent other){
+   if(other!=null){
+    action=other.action; component=other.component; targetClass=other.targetClass; flags=other.flags;
+    categories.addAll(other.categories); extras.putAll(other.extras);
+   }
+  }
   public String getAction(){return action;}
+  public ComponentName getComponent(){return component;}
+  public Intent setComponent(ComponentName c){component=c;return this;}
   public Class<?> getTargetClass(){return targetClass;}
   public Intent addCategory(String c){categories.add(c);return this;}
   public boolean hasCategory(String c){return categories.contains(c);}
   public Intent addFlags(int f){flags|=f;return this;}
+  public Intent setFlags(int f){flags=f;return this;}
   public int getFlags(){return flags;}
   public Intent putExtra(String k,boolean v){extras.put(k,v);return this;}
   public Intent putExtra(String k,String v){extras.put(k,v);return this;}
@@ -262,7 +273,7 @@ android_stubs={
  'android/content/pm/ApplicationInfo.java': '''package android.content.pm;
  public class ApplicationInfo { public static final int FLAG_SYSTEM=1; public boolean enabled=true; public int flags; public String sourceDir=""; }''',
  'android/content/pm/ActivityInfo.java': '''package android.content.pm;
- public class ActivityInfo { public String packageName,name; public boolean enabled=true,exported=true; public ApplicationInfo applicationInfo=new ApplicationInfo(); }''',
+ public class ActivityInfo { public String packageName,name,permission; public boolean enabled=true,exported=true; public ApplicationInfo applicationInfo=new ApplicationInfo(); }''',
  'android/content/pm/ResolveInfo.java': '''package android.content.pm;
  public class ResolveInfo { public ActivityInfo activityInfo; }''',
  'android/content/pm/PackageManager.java': '''package android.content.pm;
@@ -294,6 +305,8 @@ android_stubs={
    return actions.get(i.getAction());
   }
   public List<ResolveInfo> queryIntentActivities(Intent i,int flags){synchronized(homes){return new ArrayList<>(homes);}}
+  public Intent getLeanbackLaunchIntentForPackage(String pkg){return null;}
+  public Intent getLaunchIntentForPackage(String pkg){return null;}
   public int getPreferredActivities(List<IntentFilter> filters,List<ComponentName> names,String pkg){
    if(preferredHomeIsOurs){
     IntentFilter f=new IntentFilter();f.actions.add(Intent.ACTION_MAIN);f.categories.add(Intent.CATEGORY_HOME);
@@ -397,7 +410,7 @@ for rel,content in android_stubs.items():
     p=flow/rel;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(content,encoding='utf8');flow_files.append(p)
 prod_names=[
     'HomeSetupPolicy.java','OemLauncherExperimentPolicy.java','HomeDeviceGuide.java','HomeBrandStrategy.java','HomeShellSetup.java','AotCompiler.java','AutoLaunchPolicy.java','HomePressTracker.java',
-    'HomeSetup.java','HomeSetupSnapshot.java','SystemIntegration.java','DefaultHomePanel.java',
+    'SystemSettingsGuard.java','HomeSetup.java','HomeSetupSnapshot.java','SystemIntegration.java','DefaultHomePanel.java',
     'LocalHomeAuthorizer.java','BootReceiver.java','StatusSnapshot.java','TaskBridgeClient.java',
 ]
 flow_files += [ROOT/'app/src/main/java/com/pilipala/tvhome'/n for n in prod_names]
@@ -534,7 +547,7 @@ for rel,content in svc_stubs.items():
     p=svc/rel;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(content,encoding='utf8');svc_files.append(p)
 svc_prod_names=[
     'HomeSetupPolicy.java','OemLauncherExperimentPolicy.java','HomeWindowPullPolicy.java','HomeInputGate.java','HomePressTracker.java','HomeDeviceGuide.java',
-    'HomeShellSetup.java','HomeSetup.java','HomeSetupSnapshot.java','SystemIntegration.java',
+    'HomeShellSetup.java','SystemSettingsGuard.java','HomeSetup.java','HomeSetupSnapshot.java','SystemIntegration.java',
     'TaskBridgeClient.java','HomeKeyService.java',
 ]
 svc_files += [ROOT/'app/src/main/java/com/pilipala/tvhome'/n for n in svc_prod_names]

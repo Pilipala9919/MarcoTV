@@ -104,13 +104,31 @@ public final class FocusAndTlsChecks {
         check("protocol_upgrade_enables_tls12_and_strips_sslv3",
                 upgraded.contains("TLSv1.2") && !upgraded.contains("SSLv3"));
 
-        // 3. TvFocusGuards scale-clearance & edge-fade math
+        // 3. TvFocusGuards scale-clearance, edge-fade & vertical scroll clip bounds math
         int clearance48 = TvFocusGuards.requiredClearancePx(48, 1.05f, 2);
         check("focus_clearance_covers_half_scale_overhang_plus_stroke", clearance48 >= 6);
         check("edge_fade_zero_at_rest_top_or_bottom",
                 TvFocusGuards.edgeFadeAlpha(0, 36) == 0f && TvFocusGuards.edgeFadeAlpha(4, 36) == 0f);
         check("edge_fade_ramps_smoothly",
                 TvFocusGuards.edgeFadeAlpha(22, 36) > 0.4f && TvFocusGuards.edgeFadeAlpha(40, 36) == 1f);
+
+        int bleed2x = TvFocusGuards.scrollHorizontalBleedPx(2.0f);
+        check("scroll_horizontal_bleed_scales_with_density",
+                bleed2x == 48 && TvFocusGuards.scrollHorizontalBleedPx(1.0f) == 24
+                        && TvFocusGuards.scrollHorizontalBleedPx(0f) == 24
+                        && TvFocusGuards.scrollHorizontalBleedPx(Float.NaN) == 24);
+        int[] clip = new int[4];
+        TvFocusGuards.computeVerticalScrollClipRect(0, 240, 992, 607, bleed2x, clip);
+        check("vertical_scroll_clip_locks_y_and_preserves_horizontal_bleed",
+                clip[0] == -48 && clip[1] == 240 && clip[2] == 1040 && clip[3] == 847);
+
+        // Top/bottom focus magnification inside configured content padding stays within [scrollY, scrollY + height]
+        int dialogItemClearance = TvFocusGuards.requiredClearancePx(136, 1.03f, 2); // 68dp @ 2x density
+        check("dialog_content_padding_fits_top_and_bottom_focus_scale",
+                16 + 4 >= dialogItemClearance); // body padding 8dp (16px) + row margin 2dp (4px)
+        int folderTileClearance = TvFocusGuards.requiredClearancePx(230, 1.06f, 4); // 115dp @ 2x density
+        check("folder_content_padding_fits_top_and_bottom_focus_scale",
+                20 + 10 >= folderTileClearance); // grid padding 10dp (20px) + tile margin 5dp (10px)
 
         System.out.println("OK " + passed + " focus/TLS checks");
     }

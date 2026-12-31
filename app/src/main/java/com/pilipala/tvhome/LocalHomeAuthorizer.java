@@ -126,6 +126,72 @@ final class LocalHomeAuthorizer {
     void rebindGuardLocal(ProgressListener progress, Result callback) { start(false, true, progress, callback); }
     void restore(Result callback) { start(true, false, null, callback); }
 
+    /**
+     * Grants WRITE_SECURE_SETTINGS via local 5555 if needed and removes ONLY Marco TV's own
+     * HomeKeyService from ENABLED_ACCESSIBILITY_SERVICES so stuck key filtering can be released
+     * even on firmwares whose system Accessibility Settings activity crashes.
+     */
+    void releaseKeyFilter(ProgressListener progress, Result callback) {
+        deadline = SystemClock.elapsedRealtime() + 90000;
+        main.postDelayed(timeout, 90000);
+        worker.execute(() -> {
+            String result;
+            try {
+                check();
+                if (!onMain(() -> SystemIntegration.authorized(context))) {
+                    notifyProgress(progress, 1, 3, "正在连接电视本机调试（127.0.0.1:5555）…");
+                    File folder = new File(context.getNoBackupFilesDir(), "home-setup");
+                    if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("Cannot save local key");
+                    LocalAdbWire wire = new LocalAdbWire();
+                    connection = wire;
+                    check();
+                    java.security.KeyPair key = LocalAdbWire.key(folder);
+                    check();
+                    issue = HomeDeviceGuide.Issue.CONNECTION;
+                    wire.connect("127.0.0.1", 5555, key, status -> {
+                        issue = HomeDeviceGuide.Issue.AUTHORIZATION;
+                        notifyProgress(progress, 1, 3, "请在电视系统弹窗中选择「允许」本机调试授权…");
+                    });
+                    issue = HomeDeviceGuide.Issue.SYSTEM;
+                    check();
+                    HomeShellSetup commands = new HomeShellSetup(command -> {
+                        check();
+                        String output = wire.shell(command);
+                        check();
+                        return output;
+                    }, android.os.Process.myUid() / 100000);
+                    commands.authenticate();
+                    AotCompiler.markLocalAdbAuthorized(context);
+                    notifyProgress(progress, 2, 3, "已授权本机调试，正在授予安全设置权限…");
+                    commands.grantSettings();
+                }
+                notifyProgress(progress, 3, 3, "正在仅关闭 Marco TV 辅助服务并释放按键过滤…");
+                boolean released = onMain(() -> {
+                    SystemIntegration.disableHomeCompat(context);
+                    if (SystemIntegration.authorized(context) && HomeSetup.serviceEnabled(context)) {
+                        SystemIntegration.removeOwnHomeService(context);
+                    }
+                    return !HomeSetup.serviceEnabled(context);
+                });
+                issue = released ? HomeDeviceGuide.Issue.NONE : HomeDeviceGuide.Issue.SYSTEM;
+                result = released
+                        ? "已通过本机设置仅关闭 Marco TV 辅助服务并释放按键过滤，其他辅助服务未改动。"
+                        : "尚未能从系统辅助服务中移除 Marco TV，请检查调试授权后重试。";
+            } catch (Exception e) {
+                if (expired) issue = HomeDeviceGuide.Issue.TIMEOUT;
+                else if (issue == HomeDeviceGuide.Issue.NONE) issue = HomeDeviceGuide.Issue.SYSTEM;
+                result = "通过本机调试释放按键过滤未完成。\n" + HomeDeviceGuide.explanation(issue);
+            } finally {
+                main.removeCallbacks(timeout);
+                LocalAdbWire wire = connection;
+                if (wire != null) wire.close();
+                worker.shutdown();
+            }
+            final String outcome = result;
+            if (!cancelled) main.post(() -> { if (!cancelled) callback.complete(outcome); });
+        });
+    }
+
     private void notifyProgress(ProgressListener listener, int step, int total, String message) {
         if (listener == null || cancelled) return;
         main.post(() -> { if (!cancelled) listener.onProgress(step, total, message); });

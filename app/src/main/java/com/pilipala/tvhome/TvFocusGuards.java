@@ -15,7 +15,33 @@ import android.widget.ScrollView;
  * hard-edged scroll viewport fades.
  */
 final class TvFocusGuards {
+    static final float DEFAULT_SCROLL_HORIZONTAL_BLEED_DP = 24f;
+
     private TvFocusGuards() {}
+
+    static int scrollHorizontalBleedPx(float density) {
+        float safeDensity = density > 0f && !Float.isNaN(density) && !Float.isInfinite(density) ? density : 1f;
+        return Math.max(0, Math.round(DEFAULT_SCROLL_HORIZONTAL_BLEED_DP * safeDensity));
+    }
+
+    /**
+     * Computes {@code {left, top, right, bottom}} viewport clip bounds in a vertical
+     * {@link ScrollView}'s scrolled canvas space: strictly locked to
+     * {@code [scrollY, scrollY + viewportHeight]} along the scroll axis so scrolled items never
+     * bleed over sibling headers/footers when parent containers disable {@code clipChildren}, while
+     * keeping {@code horizBleedPx} on the non-scrolling axis for focus magnification and halos.
+     */
+    static void computeVerticalScrollClipRect(int scrollX, int scrollY,
+                                              int viewportWidth, int viewportHeight,
+                                              int horizBleedPx, int[] out) {
+        int safeW = Math.max(0, viewportWidth);
+        int safeH = Math.max(0, viewportHeight);
+        int bleed = Math.max(0, horizBleedPx);
+        out[0] = scrollX - bleed;
+        out[1] = scrollY;
+        out[2] = scrollX + safeW + bleed;
+        out[3] = scrollY + safeH;
+    }
 
     /**
      * Exact minimum padding (in px) required on each side of a container so an item of dimension

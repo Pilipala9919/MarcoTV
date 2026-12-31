@@ -133,6 +133,25 @@ final class HomeBrandStrategy {
                          boolean homeVerified, boolean bootConfirmed, boolean bridgeConnected,
                          boolean bridgeVolumeReady, boolean keyFilterStuck,
                          boolean bridgeHomeGuardActive, boolean bridgeHomeGuardSupported) {
+        return evaluate(manufacturer, brand, model, androidRelease, sdkInt,
+                restricted, paused, hasPicker, hasAccessibility,
+                nativeHomeOurs, currentHomeComponent, secureAuthorized,
+                compatEnabled, serviceEnabled, serviceConnected,
+                guardMode, bootHomeEnabled, homeVerified, bootConfirmed,
+                bridgeConnected, bridgeVolumeReady, keyFilterStuck,
+                bridgeHomeGuardActive, bridgeHomeGuardSupported, false);
+    }
+
+    static Plan evaluate(String manufacturer, String brand, String model, String androidRelease, int sdkInt,
+                         boolean restricted, boolean paused, boolean hasPicker, boolean hasAccessibility,
+                         boolean nativeHomeOurs, String currentHomeComponent, boolean secureAuthorized,
+                         boolean compatEnabled, boolean serviceEnabled, boolean serviceConnected,
+                         HomeSetupPolicy.GuardMode guardMode, boolean bootHomeEnabled,
+                         boolean homeVerified, boolean bootConfirmed, boolean bridgeConnected,
+                         boolean bridgeVolumeReady, boolean keyFilterStuck,
+                         boolean bridgeHomeGuardActive, boolean bridgeHomeGuardSupported,
+                         boolean accessibilityBroken) {
+        boolean effectiveAccessibility = hasAccessibility && !accessibilityBroken;
         String family = HomeDeviceGuide.family(manufacturer, brand);
         String safeModel = (model == null || model.trim().isEmpty()) ? "Android TV" : model.trim();
         String safeRel = (androidRelease == null || androidRelease.trim().isEmpty()) ? String.valueOf(sdkInt) : androidRelease.trim();
@@ -166,8 +185,10 @@ final class HomeBrandStrategy {
             step1Detail = family + " 开放系统默认桌面入口，可直接切换为原生默认桌面";
         } else if (approach == Approach.GUARD_FIRST && !hasPicker) {
             step1Detail = family + " 锁定原厂桌面，自动匹配「任务桥实时守护 ＋ 开机自启」";
-        } else if (hasAccessibility) {
+        } else if (effectiveAccessibility) {
             step1Detail = family + " 开放无障碍入口，支持无障碍或任务桥实时守护";
+        } else if (accessibilityBroken) {
+            step1Detail = family + " 系统无障碍设置页异常闪退，已自动切换为本机调试（5555）实时守护方案";
         } else {
             step1Detail = family + " 未开放默认桌面/无障碍直达入口，支持本机 5555 一键匹配最优方案";
         }
@@ -187,8 +208,10 @@ final class HomeBrandStrategy {
             step2 = new Step("2. 授权与实时通道", "系统辅助服务未绑定；点右侧自动通过本机 5555 启动实时任务桥接管（无需重启）", StepStatus.ACTION);
         } else if (hasPicker && !restricted && approach != Approach.GUARD_FIRST) {
             step2 = new Step("2. 授权与实时通道", "已检测到系统默认桌面选择器，无需开启 ADB 调试", StepStatus.DONE);
-        } else if (hasAccessibility) {
+        } else if (effectiveAccessibility) {
             step2 = new Step("2. 授权与实时通道", "已检测到系统无障碍入口，打开 Marco TV 开关即可（无需 ADB）", StepStatus.ACTION);
+        } else if (accessibilityBroken) {
+            step2 = new Step("2. 授权与实时通道", "系统无障碍设置页异常闪退，已自动切至本机调试（5555）一键激活实时守护", StepStatus.ACTION);
         } else {
             step2 = new Step("2. 授权与实时通道", "需开启本机普通网络调试（5555），再点右侧一键完成授权与实时守护", StepStatus.ACTION);
         }
@@ -259,7 +282,7 @@ final class HomeBrandStrategy {
             heroAction = HeroAction.ENABLE_NATIVE_PICKER;
             heroTitle = "一键设为系统原生默认桌面";
             heroSubtitle = "直接调起系统默认桌面选择页，选择 Marco TV 并设为「始终」即可";
-        } else if (hasAccessibility && !serviceUnbound) {
+        } else if (effectiveAccessibility && !serviceUnbound) {
             heroAction = HeroAction.OPEN_ACCESSIBILITY;
             heroTitle = "前往无障碍开启桌面守护";
             heroSubtitle = "无需 ADB 调试；在系统无障碍列表中打开 Marco TV，返回即自动完成";
@@ -316,7 +339,7 @@ final class HomeBrandStrategy {
         return new Plan(
                 family,
                 deviceTag,
-                approachBadge(approach, restricted, hasPicker, hasAccessibility),
+                approachBadge(approach, restricted, hasPicker, effectiveAccessibility),
                 overallLabel,
                 overallStatus,
                 approach,
@@ -324,7 +347,7 @@ final class HomeBrandStrategy {
                 heroTitle,
                 heroSubtitle,
                 family + " 实操提示",
-                HomeDeviceGuide.quickTip(manufacturer, brand, secureAuthorized, hasPicker, hasAccessibility),
+                HomeDeviceGuide.quickTip(manufacturer, brand, secureAuthorized, hasPicker, effectiveAccessibility),
                 modeNote,
                 new Step[]{step1, step2, step3, step4},
                 ready,

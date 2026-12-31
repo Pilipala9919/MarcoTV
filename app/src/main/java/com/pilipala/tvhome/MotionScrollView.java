@@ -21,6 +21,7 @@ final class MotionScrollView extends ScrollView {
     private final boolean fadeEdges;
     private final Paint edgePaint = new Paint();
     private final Rect paddedFocusRect = new Rect();
+    private final int[] viewportClip = new int[4];
     private int fadeHeight;
     private int fadeColor = 0xFF171B23;
     private LinearGradient topFade, bottomFade;
@@ -99,10 +100,20 @@ final class MotionScrollView extends ScrollView {
     }
 
     @Override protected void dispatchDraw(Canvas canvas) {
-        super.dispatchDraw(canvas);
-        if (!fadeEdges || getChildCount() == 0) return;
-        int h = getHeight(), y = getScrollY();
+        int w = getWidth(), h = getHeight(), x = getScrollX(), y = getScrollY();
         float density = getResources().getDisplayMetrics().density;
+        // Parent containers disable clipChildren for focus scale overflow, which also disables
+        // ScrollView's RenderNode clipToBounds; enforce vertical viewport bounds explicitly here.
+        int horizBleedPx = TvFocusGuards.scrollHorizontalBleedPx(density);
+        TvFocusGuards.computeVerticalScrollClipRect(x, y, w, h, horizBleedPx, viewportClip);
+        int clipSave = canvas.save();
+        try {
+            canvas.clipRect(viewportClip[0], viewportClip[1], viewportClip[2], viewportClip[3]);
+            super.dispatchDraw(canvas);
+        } finally {
+            canvas.restoreToCount(clipSave);
+        }
+        if (!fadeEdges || getChildCount() == 0 || h <= 0 || w <= 0) return;
         float fade = 14f * density;
         int rampPx = Math.max(8, Math.round(18f * density));
         if (fadeHeight != h) {
@@ -118,16 +129,16 @@ final class MotionScrollView extends ScrollView {
         if (topAlpha <= 0.005f && botAlpha <= 0.005f) return;
 
         int save = canvas.save();
-        canvas.translate(0, y);
+        canvas.translate(x, y);
         if (topAlpha > 0.005f) {
             edgePaint.setShader(topFade);
             edgePaint.setAlpha(Math.round(255f * topAlpha));
-            canvas.drawRect(0, 0, getWidth(), fade, edgePaint);
+            canvas.drawRect(0, 0, w, fade, edgePaint);
         }
         if (botAlpha > 0.005f) {
             edgePaint.setShader(bottomFade);
             edgePaint.setAlpha(Math.round(255f * botAlpha));
-            canvas.drawRect(0, h - fade, getWidth(), h, edgePaint);
+            canvas.drawRect(0, h - fade, w, h, edgePaint);
         }
         edgePaint.setAlpha(255);
         edgePaint.setShader(null);

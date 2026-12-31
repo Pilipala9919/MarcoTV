@@ -1,5 +1,15 @@
 # 更新记录
 
+## 0.26.4 · 2026-12-31
+
+- **修复全应用滚动视口上下穿透叠字回归**：
+  - `MotionScrollView.dispatchDraw` 与 `TvFocusGuards` 显式执行垂直 `[scrollY, scrollY + height]` 视口裁剪，消除父容器 `clipChildren=false` 与 `ScrollView.clipToPadding=false` 叠加造成的上下边界穿透覆写标题栏/底部按钮问题，同时在非滚动水平轴保留 24dp 焦点放大与光晕余量，裁剪恢复后再绘制边缘渐隐。
+  - 统一全应用全部 6 处滚动视口为 `MotionScrollView` 与 `TvFocusGuards.configureScrollViewport`，并核验首尾焦点放大安全内边距。
+- **修复部分精简固件（含小米澎湃 OS 3 / Android 14 等）系统无障碍设置页崩溃导致的「一配置就闪退」死循环**：
+  - `SystemSettingsGuard` 新增系统设置异步秒退探针（单次 `< 1200ms` 或连续 2 次 `< 1800ms` 判定闪退）与绑定 `Build.FINGERPRINT + Build.VERSION.INCREMENTAL` 的持久化熔断机制，OTA 升级后自动恢复探测。
+  - 打通 `HomeSetup` → `HomeBrandStrategy` → `DefaultHomePanel` 自动降级闭环：检测到系统无障碍/默认桌面设置页秒崩后自动切换主按钮为本机调试（5555）一键激活实时守护，展示明确降级提示，并在「更多设置方式」保留手动重试系统无障碍二级兜底入口。
+  - 收敛全部系统设置跳转入口，优化 `SystemIntegration.releaseStuckKeyFilterService`：已获 `WRITE_SECURE_SETTINGS` 权限时直接仅移除 Marco TV 自身辅助服务不跳转系统页；未授权且无障碍入口已熔断时自动引导本机 5555 一键释放。
+
 ## 0.26.3 · 2026-12-25
 
 - **节日限定桌面视觉精细化改版与 4K 圣诞姐姐壁纸**：

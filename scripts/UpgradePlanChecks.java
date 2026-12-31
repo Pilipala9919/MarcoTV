@@ -194,6 +194,61 @@ public final class UpgradePlanChecks {
                         "com.pilipala.tvhome", "com.haier.tv.settings",
                         "com.haier.tv.settings.NetworkActivity", true, true, false));
 
+        // 4b. SystemSettingsGuard async bounce circuit breaker & firmware fingerprint binding
+        MemPrefs bouncePrefs = new MemPrefs();
+        String accAction = "android.settings.ACCESSIBILITY_SETTINGS";
+        String homeAction = "android.settings.HOME_SETTINGS";
+        String fpV1 = SystemSettingsGuard.buildFirmwareFingerprint(
+                "Xiaomi/freeguy/freeguy:14/OS3.0.101.0.UFTMATV/101:user/release-keys", "OS3.0.101.0.UFTMATV");
+        String fpOta = SystemSettingsGuard.buildFirmwareFingerprint(
+                "Xiaomi/freeguy/freeguy:14/OS3.0.102.0.UFTMATV/102:user/release-keys", "OS3.0.102.0.UFTMATV");
+
+        // Normal stay > 3000ms without enabling must NOT trip circuit breaker
+        SystemSettingsGuard.recordPendingLaunch(bouncePrefs, accAction, 10_000L);
+        check("settings_bounce_normal_stay_over_3s_never_trips",
+                SystemSettingsGuard.evaluateReturn(bouncePrefs, accAction, 13_500L, false, fpV1)
+                        == SystemSettingsGuard.BounceOutcome.NORMAL_RETURN
+                && !SystemSettingsGuard.isActionBroken(bouncePrefs, accAction, fpV1));
+
+        // Suspect bounce (1200..1799ms): 1st does not trip, normal stay resets count, 2 consecutive trip
+        SystemSettingsGuard.recordPendingLaunch(bouncePrefs, accAction, 20_000L);
+        check("settings_bounce_single_suspect_does_not_trip_yet",
+                SystemSettingsGuard.evaluateReturn(bouncePrefs, accAction, 21_400L, false, fpV1)
+                        == SystemSettingsGuard.BounceOutcome.SUSPECT_BOUNCE
+                && !SystemSettingsGuard.isActionBroken(bouncePrefs, accAction, fpV1));
+        SystemSettingsGuard.recordPendingLaunch(bouncePrefs, accAction, 25_000L);
+        check("settings_bounce_normal_return_resets_suspect_counter",
+                SystemSettingsGuard.evaluateReturn(bouncePrefs, accAction, 28_500L, false, fpV1)
+                        == SystemSettingsGuard.BounceOutcome.NORMAL_RETURN
+                && !SystemSettingsGuard.isActionBroken(bouncePrefs, accAction, fpV1));
+        SystemSettingsGuard.recordPendingLaunch(bouncePrefs, accAction, 30_000L);
+        SystemSettingsGuard.evaluateReturn(bouncePrefs, accAction, 31_500L, false, fpV1);
+        SystemSettingsGuard.recordPendingLaunch(bouncePrefs, accAction, 35_000L);
+        check("settings_bounce_two_consecutive_suspects_trip",
+                SystemSettingsGuard.evaluateReturn(bouncePrefs, accAction, 36_600L, false, fpV1)
+                        == SystemSettingsGuard.BounceOutcome.TRIPPED_BROKEN
+                && SystemSettingsGuard.isActionBroken(bouncePrefs, accAction, fpV1));
+
+        // Instant crash bounce < 1200ms trips on first occurrence
+        SystemSettingsGuard.recordPendingLaunch(bouncePrefs, homeAction, 40_000L);
+        check("settings_bounce_instant_under_1200ms_trips_immediately",
+                SystemSettingsGuard.evaluateReturn(bouncePrefs, homeAction, 40_480L, false, fpV1)
+                        == SystemSettingsGuard.BounceOutcome.TRIPPED_BROKEN
+                && SystemSettingsGuard.isActionBroken(bouncePrefs, homeAction, fpV1));
+
+        // OTA firmware fingerprint change automatically unblocks probing without affecting old fingerprint
+        check("settings_bounce_ota_fingerprint_change_auto_recovers",
+                !SystemSettingsGuard.isActionBroken(bouncePrefs, accAction, fpOta)
+                && !SystemSettingsGuard.isActionBroken(bouncePrefs, homeAction, fpOta)
+                && SystemSettingsGuard.isActionBroken(bouncePrefs, accAction, fpV1));
+
+        // Manual fallback succeeding clears broken marker for current firmware
+        SystemSettingsGuard.recordPendingLaunch(bouncePrefs, accAction, 50_000L);
+        check("settings_bounce_goal_achieved_clears_broken_marker",
+                SystemSettingsGuard.evaluateReturn(bouncePrefs, accAction, 50_600L, true, fpV1)
+                        == SystemSettingsGuard.BounceOutcome.GOAL_ACHIEVED
+                && !SystemSettingsGuard.isActionBroken(bouncePrefs, accAction, fpV1));
+
         // 5. P2 DisplaySafetyGuard 30s countdown & boot rollback checks
         check("display_safety_confirmation_triggers_only_when_exceeding_auto_and_prior",
                 !DisplaySafetyGuard.requiresSafetyConfirmation(

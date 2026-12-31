@@ -22,7 +22,6 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.pilipala.tvhome.RemoteNoticePolicy.Evaluation;
@@ -441,9 +440,13 @@ final class RemoteNoticeManager {
         tLp.bottomMargin = dp(host, 14);
         card.addView(titleView, tLp);
 
-        ScrollView scroll = new ScrollView(host);
+        MotionScrollView scroll = new MotionScrollView(host);
+        scroll.setFadeColor(0xFF161C28);
+        scroll.setFillViewport(false);
+        scroll.setVerticalScrollBarEnabled(false);
         LinearLayout bodyCol = new LinearLayout(host);
         bodyCol.setOrientation(LinearLayout.VERTICAL);
+        TvFocusGuards.configureScrollViewport(scroll, bodyCol, dp(host, 6), dp(host, 8));
 
         String qrUrl = !notice.primaryActionUrl.isEmpty()
                 ? notice.primaryActionUrl
@@ -480,7 +483,7 @@ final class RemoteNoticeManager {
         bodyCol.addView(statusView, stLp);
         activeStatusView = statusView;
 
-        scroll.addView(bodyCol, new ScrollView.LayoutParams(-1, -2));
+        scroll.addView(bodyCol, new MotionScrollView.LayoutParams(-1, -2));
         LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(-1, 0, 1f);
         card.addView(scroll, scrollLp);
 

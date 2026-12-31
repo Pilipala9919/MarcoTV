@@ -3,7 +3,6 @@
 package com.pilipala.tvhome;
 import android.app.Activity;
 import android.content.*;
-import android.content.pm.*;
 import android.os.Build;
 import android.provider.Settings;
 
@@ -21,6 +20,7 @@ final class DefaultHomePanel {
     boolean pickerPending;
     boolean pickerCancelled;
     boolean compatibilityPending;
+    private boolean releaseAccessibilityPending;
     private boolean returnToHelp;
     private boolean bootResetOffered;
     private boolean compatResetOffered;
@@ -49,7 +49,8 @@ final class DefaultHomePanel {
                 HomeKeyService.connected, mode, p.getBoolean("boot_home", false),
                 p.contains("setup_home_seen"), p.contains("setup_boot_confirmed"),
                 bridgeConnected, bridgeVolumeReady, state.keyFilterStillActiveUnexpectedly,
-                TaskBridgeClient.homeGuardActive(), TaskBridgeClient.homeGuardSupported());
+                TaskBridgeClient.homeGuardActive(), TaskBridgeClient.homeGuardSupported(),
+                HomeSetup.isAccessibilityEntryBroken(host));
     }
     private String defaultHomeMessage(){
         HomeSetupPolicy.Route route=HomeSetup.route(host);
@@ -185,7 +186,7 @@ final class DefaultHomePanel {
             else if(w==3)chooseFastHome();
             else if(w==4)chooseNativeKeysOnly();
             else if(w==5)help();
-            else if(w==6){SystemIntegration.releaseStuckKeyFilterService(host);show();}
+            else if(w==6){SystemIntegration.releaseStuckKeyFilterService(host);if(!host.isPage("home_release_5555"))show();}
         }).setNegativeButton("稍后",null).create();
         final Runnable refresh=()->{
             dialog.updateMessage(defaultHomeMessage());
@@ -217,8 +218,15 @@ final class DefaultHomePanel {
         switch(plan.heroAction){
             case RELEASE_STUCK_FILTER:
                 SystemIntegration.releaseStuckKeyFilterService(host);
-                if(activeDashboard!=null)activeDashboard.setInlineFeedback(
-                        HomeBrandStrategy.StepStatus.DONE,"已释放 Marco 自身辅助服务的按键过滤位。",false);
+                if(activeDashboard!=null){
+                    if(!HomeSetup.serviceEnabled(host)){
+                        activeDashboard.setInlineFeedback(
+                                HomeBrandStrategy.StepStatus.DONE,"已仅关闭 Marco 自身辅助服务并释放按键过滤位（其他辅助服务未改动）。",false);
+                    }else if(releaseAccessibilityPending){
+                        activeDashboard.setInlineFeedback(
+                                HomeBrandStrategy.StepStatus.ACTION,"请在系统辅助功能中仅关闭 Marco TV（保留其他辅助服务）。",false);
+                    }
+                }
                 break;
             case RESUME_SETUP:
                 HomeSetup.begin(host);
@@ -578,28 +586,21 @@ final class DefaultHomePanel {
         }catch(Exception ignored){
             pending=false;pickerPending=false;
         }
-        try{
-            Intent intent=new Intent(Settings.ACTION_HOME_SETTINGS);
-            ResolveInfo info=host.getPackageManager().resolveActivity(intent,0);
-            if(info!=null&&info.activityInfo!=null&&info.activityInfo.exported
-                    &&!info.activityInfo.name.endsWith("EmptyStubActivity")){
-                pending=true;pickerPending=true;pickerCancelled=false;
-                host.startActivity(intent);
-                return;
-            }
-        }catch(RuntimeException ignored){
-            pending=false;pickerPending=false;
+        if(SystemSettingsGuard.openTrackedAction(host, Settings.ACTION_HOME_SETTINGS)){
+            pending=true;pickerPending=true;pickerCancelled=false;
+            return;
         }
         HomeSetup.resolvePendingPicker(host);
-        pickerNextOptions(false);
+        pickerNextOptions(false,false);
     }
-    private void pickerNextOptions(boolean cancelled){
+    private void pickerNextOptions(boolean cancelled, boolean bounced){
         String current=SystemIntegration.currentHome(host);
         boolean canAccessibility=HomeSetup.hasAccessibilityEntry(host);
-        String reason=(cancelled?"你取消了系统默认桌面选择。":"系统尚未将默认桌面切换为 Marco TV。")
+        String reason=(bounced?"检测到本机系统默认桌面设置页异常闪退（固件组件损坏），已自动切换为其他可用方案。"
+                :(cancelled?"你取消了系统默认桌面选择。":"系统尚未将默认桌面切换为 Marco TV。"))
                 +"\n当前系统实际解析的 HOME："+(current.isEmpty()?"未指定或原厂桌面":current)
                 +(canAccessibility?"\n\n本机提供辅助功能入口，可直接改用 Home 兼容（无需调试）。"
-                        :"\n\n本机未检测到直接辅助功能入口，可查看本机探测结果、普通网络调试或手动指引。");
+                        :"\n\n本机未检测到可用辅助功能入口，可改用本机调试（5555）一键激活或查看手动指引。");
         String[] items=canAccessibility
                 ?new String[]{"改用 Home 兼容（无需调试）","重新打开系统默认桌面选择","更多设置方式"}
                 :new String[]{"查看本机调试与手动指引","重新打开系统默认桌面选择","更多设置方式"};
@@ -612,6 +613,9 @@ final class DefaultHomePanel {
                 }).setNegativeButton("返回",null).create());
     }
     private void afterCompatibilityReturn(){
+        afterCompatibilityReturn(false);
+    }
+    private void afterCompatibilityReturn(boolean bounced){
         boolean enabled=HomeSetup.serviceEnabled(host);
         if(enabled&&HomeKeyService.connected){
             verification();
@@ -631,20 +635,126 @@ final class DefaultHomePanel {
                     }).setNegativeButton("返回",null).create());
             return;
         }
+        if(bounced){
+            host.showDialog(new TvDialog.Builder(host).setPageId("home_accessibility_broken").setTitle("系统无障碍设置页异常闪退")
+                    .setMessage("检测到本机系统无障碍设置页异常闪退（固件组件损坏），已自动切换为本机调试（5555）一键激活实时守护方案。\n\n如需排查误判，也可在「更多设置方式」中手动重试打开系统无障碍。")
+                    .setItems(new String[]{"通过本机调试（5555）一键激活","查看本机操作指引","更多设置方式"},(d,w)->{
+                        if(w==0)runAutomatic(false);
+                        else if(w==1)deviceGuide(HomeDeviceGuide.Issue.NONE);
+                        else help();
+                    }).setNegativeButton("返回",null).create());
+            return;
+        }
         host.toast("尚未启用 Home 兼容服务");
         show();
     }
     private void openAccessibilitySettings(){
         HomeSetup.beginPendingCompatibility(host);
-        try{
+        if(SystemSettingsGuard.openTrackedAction(host, Settings.ACTION_ACCESSIBILITY_SETTINGS)){
             compatibilityPending=true;pending=true;pickerPending=false;pickerCancelled=false;
             returnToHelp=false;pendingEpoch=host.menuEpoch;
-            host.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-        }catch(RuntimeException e){
-            compatibilityPending=false;pending=false;
-            HomeSetup.finishCompatibilityConsent(host);
+            return;
+        }
+        compatibilityPending=false;pending=false;
+        HomeSetup.finishCompatibilityConsent(host);
+        if(activeDashboard!=null&&host.isPage("default_home")){
+            activeDashboard.setInlineFeedback(HomeBrandStrategy.StepStatus.WARNING,
+                    "检测到本机系统无障碍设置页异常闪退或不可用，已自动切换为本机调试（5555）一键激活实时守护方案。",
+                    false);
+        }else{
             localAuthorization();
         }
+    }
+    void notePendingAccessibilityRelease(){
+        releaseAccessibilityPending=true;
+        pendingEpoch=host.menuEpoch;
+    }
+    void guideLocalReleaseStuckFilter(){
+        if(activeDashboard!=null&&host.isPage("default_home")){
+            runLocalReleaseFilterInline();
+            return;
+        }
+        host.showDialog(new TvDialog.Builder(host).setPageId("home_release_5555").setTitle("通过本机 5555 释放按键过滤")
+                .setMessage("检测到本机系统无障碍设置页异常闪退或不可用，无法通过原厂设置关闭服务。\n\n可通过本机调试（5555）授予权限并仅移除 Marco TV 自身辅助服务，保留其他辅助服务。")
+                .setItems(new String[]{"通过本机 5555 一键释放","查看本机操作指引"},(d,w)->{
+                    if(w==0)runLocalReleaseFilterDialog();
+                    else deviceGuide(HomeDeviceGuide.Issue.NONE);
+                }).setNegativeButton("返回",null).create());
+    }
+    private void runLocalReleaseFilterInline(){
+        final DashboardSurface dash=activeDashboard;
+        if(dash==null){
+            runLocalReleaseFilterDialog();
+            return;
+        }
+        if(authorizer!=null){
+            authorizer.cancel();
+            authorizer=null;
+        }
+        dash.setInlineRunning(true,"检测到系统无障碍设置页已熔断，正在通过本机调试（5555）一键释放 Marco 辅助服务…");
+        authorizer=new LocalHomeAuthorizer(host);
+        final LocalHomeAuthorizer active=authorizer;
+        LocalHomeAuthorizer.ProgressListener prog=(step,total,msg)->{
+            if(authorizer!=active||activeDashboard!=dash||!host.foreground)return;
+            dash.setInlineRunning(true,"步骤 "+step+"/"+total+"："+msg);
+        };
+        LocalHomeAuthorizer.Result cb=result->{
+            if(authorizer!=active)return;
+            Runnable deliver=()->{
+                if(authorizer!=active)return;
+                authorizer=null;
+                if(activeDashboard!=dash)return;
+                if(!HomeSetup.serviceEnabled(host)){
+                    dash.setInlineFeedback(HomeBrandStrategy.StepStatus.DONE,
+                            "✓ 已通过本机调试（5555）仅关闭 Marco TV 辅助服务并释放按键过滤，其他辅助服务未改动。",false);
+                }else if(active.issue()==HomeDeviceGuide.Issue.CONNECTION){
+                    dash.setInlineFeedback(HomeBrandStrategy.StepStatus.WARNING,
+                            "系统无障碍页已熔断且尚未连上本机 5555 调试：请开启「ADB 调试」后再点上方按钮一键释放。",true);
+                }else{
+                    dash.setInlineFeedback(HomeBrandStrategy.StepStatus.WARNING,
+                            "尚未释放 Marco 辅助服务："+firstLine(result),false);
+                }
+            };
+            if(!host.foreground){
+                pendingForegroundOutcome=deliver;
+                return;
+            }
+            deliver.run();
+        };
+        active.releaseKeyFilter(prog,cb);
+    }
+    private void runLocalReleaseFilterDialog(){
+        TvDialog progress=new TvDialog.Builder(host).setPageId("home_local_authorize")
+                .setTitle("正在释放按键过滤")
+                .setMessage("正在连接本机调试（5555）并仅关闭 Marco TV 自身辅助服务，请稍候…")
+                .setNegativeButton("取消",null).create();
+        destroy();authorizer=new LocalHomeAuthorizer(host);
+        final LocalHomeAuthorizer active=authorizer;
+        progress.onLeave(active::cancel);
+        host.showDialog(progress);
+        active.releaseKeyFilter(null,result->{
+            if(authorizer!=active)return;
+            Runnable deliver=()->{
+                if(authorizer!=active||!host.isPage("home_local_authorize"))return;
+                authorizer=null;
+                boolean released=!HomeSetup.serviceEnabled(host);
+                host.dialogs.replace(progress,new TvDialog.Builder(host).setPageId("home_local_result")
+                        .setTitle(released?"已释放按键过滤":"释放尚未完成")
+                        .setMessage(result)
+                        .setItems(released
+                                ?new String[]{"返回桌面启用"}
+                                :new String[]{"重试本机 5555 一键释放","查看本机操作指引"},(d,w)->{
+                            if(released)show();
+                            else if(w==0)runLocalReleaseFilterDialog();
+                            else deviceGuide(active.issue());
+                        }).setNegativeButton("返回",null).create());
+            };
+            if(!host.foreground){
+                pendingForegroundOutcome=deliver;
+                return;
+            }
+            deliver.run();
+        });
     }
     void resumed(){
         HomeSetup.resolvePendingPicker(host);
@@ -674,6 +784,28 @@ final class DefaultHomePanel {
             });
             return;
         }
+        if(releaseAccessibilityPending){
+            releaseAccessibilityPending=false;
+            boolean released=!HomeSetup.serviceEnabled(host);
+            boolean releaseBounced=SystemSettingsGuard.consumePendingReturn(
+                    host,Settings.ACTION_ACCESSIBILITY_SETTINGS,released)
+                    ==SystemSettingsGuard.BounceOutcome.TRIPPED_BROKEN;
+            host.handler.post(()->{
+                if(host.foreground&&host.menuEpoch==pendingEpoch){
+                    if(releaseBounced){
+                        guideLocalReleaseStuckFilter();
+                    }else if(activeDashboard!=null&&host.isPage("default_home")){
+                        if(released){
+                            activeDashboard.setInlineFeedback(HomeBrandStrategy.StepStatus.DONE,
+                                    "✓ 已关闭 Marco TV 辅助服务并释放按键过滤位。",false);
+                        }else{
+                            activeDashboard.refresh();
+                        }
+                    }
+                }
+            });
+            return;
+        }
         if(pending){
             boolean wasPicker=pickerPending;
             boolean wasCancelled=pickerCancelled;
@@ -684,6 +816,14 @@ final class DefaultHomePanel {
             pickerCancelled=false;
             compatibilityPending=false;
             returnToHelp=false;
+            final boolean accessibilityBounced=wasCompat
+                    &&SystemSettingsGuard.consumePendingReturn(
+                            host,Settings.ACTION_ACCESSIBILITY_SETTINGS,
+                            HomeSetup.serviceEnabled(host))==SystemSettingsGuard.BounceOutcome.TRIPPED_BROKEN;
+            final boolean homeSettingsBounced=wasPicker
+                    &&SystemSettingsGuard.consumePendingReturn(
+                            host,Settings.ACTION_HOME_SETTINGS,
+                            SystemIntegration.homeIsOurs(host))==SystemSettingsGuard.BounceOutcome.TRIPPED_BROKEN;
             HomeSetup.reconcile(host);
             host.handler.post(()->{
                 if(host.foreground&&host.menuEpoch==pendingEpoch){
@@ -693,6 +833,9 @@ final class DefaultHomePanel {
                             if(SystemIntegration.homeIsOurs(host)){
                                 activeDashboard.setInlineFeedback(HomeBrandStrategy.StepStatus.DONE,
                                         "✓ 系统默认桌面已切换为 Marco TV！现在可点上方按钮测试实体 Home 键。",false);
+                            }else if(homeSettingsBounced){
+                                activeDashboard.setInlineFeedback(HomeBrandStrategy.StepStatus.WARNING,
+                                        "检测到本机系统默认桌面设置页异常闪退（固件组件损坏），已自动切换为桌面守护／本机调试（5555）方案。",false);
                             }else{
                                 activeDashboard.setInlineFeedback(HomeBrandStrategy.StepStatus.WARNING,
                                         wasCancelled?"你取消了系统默认桌面选择，可重新选择或直接点上方按钮启用桌面守护。"
@@ -706,6 +849,9 @@ final class DefaultHomePanel {
                             }else if(enabled){
                                 activeDashboard.setInlineFeedback(HomeBrandStrategy.StepStatus.WARNING,
                                         "系统已允许无障碍服务但尚未绑定连接，可在无障碍中重新开关一次，或重启电视生效。",false);
+                            }else if(accessibilityBounced){
+                                activeDashboard.setInlineFeedback(HomeBrandStrategy.StepStatus.WARNING,
+                                        "检测到本机系统无障碍设置页异常闪退（固件组件损坏），已自动切换为本机调试（5555）一键激活实时守护方案。",false);
                             }else{
                                 activeDashboard.setInlineFeedback(HomeBrandStrategy.StepStatus.WARNING,
                                         "尚未在系统无障碍中开启 Marco TV 服务。",false);
@@ -717,9 +863,9 @@ final class DefaultHomePanel {
                         if(SystemIntegration.homeIsOurs(host)){
                             if(HomeSetup.paused(host))show();
                             else verification();
-                        }else pickerNextOptions(wasCancelled);
+                        }else pickerNextOptions(wasCancelled,homeSettingsBounced);
                     }else if(wasCompat){
-                        afterCompatibilityReturn();
+                        afterCompatibilityReturn(accessibilityBounced);
                     }else show();
                 }
             });
@@ -787,13 +933,18 @@ final class DefaultHomePanel {
                         HomeSetup.finishCompatibilityConsent(host);
                         SystemIntegration.startRecovery(host);
                         verification();
+                    }else if(HomeSetup.isAccessibilityEntryBroken(host)){
+                        if(activeDashboard!=null&&host.isPage("default_home"))runAutomaticInline(false);
+                        else localAuthorization();
                     }else openAccessibilitySettings();
                 }).setNegativeButton("返回",null).create());
     }
     private String probeSummary(){
         String picker=BuildEdition.RESTRICTED?"受限兼容版不含系统默认桌面声明"
-                :HomeSetup.hasPicker(host)?"系统提供默认桌面选择入口":"未检测到可用默认桌面选择页";
-        String acc=HomeSetup.hasAccessibilityEntry(host)?"系统提供辅助功能入口":"未检测到直接辅助功能入口";
+                :HomeSetup.hasPicker(host)?"系统提供默认桌面选择入口"
+                        :(HomeSetup.isHomeSettingsBroken(host)?"系统默认桌面设置页异常闪退（已自动熔断）":"未检测到可用默认桌面选择页");
+        String acc=HomeSetup.hasAccessibilityEntry(host)?"系统提供辅助功能入口"
+                :(HomeSetup.isAccessibilityEntryBroken(host)?"系统无障碍设置页异常闪退（已自动熔断）":"未检测到直接辅助功能入口");
         return "本机探测  ·  "+picker+"；"+acc;
     }
     void localAuthorization(){
@@ -829,17 +980,13 @@ final class DefaultHomePanel {
         host.showDialog(dialog);
     }
     private void openGuideSettings(){
-        String[] actions={Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS,Settings.ACTION_SETTINGS};
-        for(String action:actions)try{
-            Intent intent=new Intent(action);
-            ResolveInfo info=host.getPackageManager().resolveActivity(intent,0);
-            if(info==null||info.activityInfo==null||!info.activityInfo.exported
-                    ||info.activityInfo.name.endsWith("EmptyStubActivity"))continue;
+        if(SystemSettingsGuard.openFirstReachable(host,-1,true,
+                new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))){
             pendingEpoch=host.menuEpoch;
             guideReturn.arm(pendingEpoch);
-            host.startActivity(intent);
             return;
-        }catch(RuntimeException ignored){guideReturn.cancel();}
+        }
+        guideReturn.cancel();
         host.toast("电视没有开放直接入口，请按本页指引进入原厂设置，返回后选择继续。");
     }
     private void runLocalGuardRebindDialog(){
@@ -923,15 +1070,9 @@ final class DefaultHomePanel {
                     .setItems(new String[]{"暂停 Marco 自动恢复","打开系统桌面选择"},(d,w)->{
                         if(w==0)pause();
                         else {
-                            boolean opened = false;
-                            for (String act : new String[]{Settings.ACTION_HOME_SETTINGS, Settings.ACTION_SETTINGS}) {
-                                if (!HomeSetup.canOpen(host, act)) continue;
-                                try {
-                                    host.startActivity(new Intent(act));
-                                    opened = true;
-                                    break;
-                                } catch (RuntimeException ignored) { }
-                            }
+                            boolean opened = HomeSetup.isHomeSettingsBroken(host)
+                                    ? SystemSettingsGuard.openFirstReachable(host, -1, true)
+                                    : SystemSettingsGuard.openFirstReachable(host, -1, true, new Intent(Settings.ACTION_HOME_SETTINGS));
                             if (!opened) host.toast("电视未提供桌面选择入口，请从原厂系统设置中选择。");
                         }
                     }).setNegativeButton("返回",null).create());
@@ -948,8 +1089,10 @@ final class DefaultHomePanel {
         pickerPending=false;
         pickerCancelled=false;
         compatibilityPending=false;
+        releaseAccessibilityPending=false;
         returnToHelp=false;
         guideReturn.cancel();
+        SystemSettingsGuard.clearPendingLaunch(host);
         if(wasPicker)HomeSetup.resolvePendingPicker(host);
         if(wasCompat)HomeSetup.finishCompatibilityConsent(host);
     }
@@ -960,6 +1103,7 @@ final class DefaultHomePanel {
         pickerPending=false;
         pickerCancelled=false;
         compatibilityPending=false;
+        releaseAccessibilityPending=false;
         returnToHelp=false;
         pendingForegroundOutcome=null;
         guideReturn.cancel();
@@ -967,22 +1111,32 @@ final class DefaultHomePanel {
     }
     void help(){
         boolean hasDisabledOem=!BuildEdition.RESTRICTED&&SystemIntegration.hasDisabledOemExperiment(host);
-        String[] items=BuildEdition.RESTRICTED
+        boolean canRetryBrokenAcc=HomeSetup.isAccessibilityEntryBroken(host)
+                &&SystemSettingsGuard.canResolveReachable(host,new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        String[] baseItems=BuildEdition.RESTRICTED
                 ?new String[]{"打开电视系统设置","用手机查看设置向导","启用 Home 兼容","一键自动设置","暂停自动恢复","本机调试操作指引","恢复设置前的桌面"}
                 :hasDisabledOem
                         ?new String[]{"打开电视系统设置","用手机查看设置向导","启用 Home 兼容","一键自动设置","暂停自动恢复","系统默认桌面选择（无需调试）","本机调试操作指引","恢复设置前的桌面","停用原厂桌面（高级实验）","恢复原厂桌面"}
                         :new String[]{"打开电视系统设置","用手机查看设置向导","启用 Home 兼容","一键自动设置","暂停自动恢复","系统默认桌面选择（无需调试）","本机调试操作指引","恢复设置前的桌面","停用原厂桌面（高级实验）"};
+        String[] items=baseItems;
+        if(canRetryBrokenAcc){
+            items=new String[baseItems.length+1];
+            System.arraycopy(baseItems,0,items,0,baseItems.length);
+            items[baseItems.length]="重试打开系统无障碍（手动兜底）";
+        }
+        final int retryBrokenAccIdx=canRetryBrokenAcc?baseItems.length:-1;
         host.showDialog(new TvDialog.Builder(host).setPageId("default_home_help").setTitle("更多设置方式")
                 .setMessage((BuildEdition.RESTRICTED?"受限兼容版不含系统默认桌面声明，请使用 Home 兼容；开机和唤醒效果仍需在电视上检查。":"不想使用调试时，可直接打开系统默认桌面选择，或在辅助功能中启用 Home 兼容。")
                         +"\n本机自动设置支持普通网络调试（5555 端口），不支持无线配对码；仅提供配对码时请改用手动辅助功能或电脑 Android Platform Tools（安装助手 1.0.1 仅用于普通网络 ADB 安装和打开应用）。")
                 .setItems(items,(d,w)->{
-            if(w==0)try{
+            if(w==retryBrokenAccIdx){openAccessibilitySettings();return;}
+            if(w==0){
                 cancelPending();
-                pending=true;returnToHelp=true;pendingEpoch=host.menuEpoch;
-                host.startActivity(new Intent(Settings.ACTION_SETTINGS));
-            }catch(RuntimeException ex){
-                pending=false;returnToHelp=false;
-                host.toast("电视未提供该入口");
+                if(SystemSettingsGuard.openFirstReachable(host,-1,true)){
+                    pending=true;returnToHelp=true;pendingEpoch=host.menuEpoch;
+                }else{
+                    host.toast("电视未提供该入口");
+                }
             }else if(w==1)assistant();
             else if(w==2)compatibility();
             else if(w==3)localAuthorization();

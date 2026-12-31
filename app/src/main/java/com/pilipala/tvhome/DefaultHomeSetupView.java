@@ -258,7 +258,7 @@ final class DefaultHomeSetupView extends FrameLayout implements DefaultHomePanel
         progressBanner.setPadding(px(20), px(12), px(20), px(12));
         progressBanner.setVisibility(GONE);
         progressTextView = makeText("", 19, DesignTokens.TEXT_PRIMARY, false);
-        progressTextView.setMaxLines(2);
+        progressTextView.setMaxLines(3);
         progressTextView.setEllipsize(TextUtils.TruncateAt.END);
         progressTextView.setLineSpacing(px(3), 1.0f);
         progressBanner.addView(progressTextView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));

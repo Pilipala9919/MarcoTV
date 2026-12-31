@@ -223,11 +223,14 @@ final class HomeSetup {
         return false;
     }
     static boolean canOpen(Context c, String action) {
-        try {
-            ResolveInfo r = c.getPackageManager().resolveActivity(new Intent(action), 0);
-            return r != null && r.activityInfo != null && r.activityInfo.exported
-                    && !r.activityInfo.name.endsWith("EmptyStubActivity");
-        } catch (RuntimeException e) { return false; }
+        return action != null && !action.isEmpty()
+                && SystemSettingsGuard.canResolveReachable(c, new Intent(action));
+    }
+    static boolean isHomeSettingsBroken(Context c) {
+        return SystemSettingsGuard.isActionBroken(c, Settings.ACTION_HOME_SETTINGS);
+    }
+    static boolean isAccessibilityEntryBroken(Context c) {
+        return SystemSettingsGuard.isActionBroken(c, Settings.ACTION_ACCESSIBILITY_SETTINGS);
     }
     static boolean roleAvailable(Context c) {
         if (Build.VERSION.SDK_INT < 29) return false;
@@ -238,10 +241,12 @@ final class HomeSetup {
         } catch (Exception e) { return false; }
     }
     static boolean hasPicker(Context c) {
-        return !BuildEdition.RESTRICTED && (roleAvailable(c) || canOpen(c, Settings.ACTION_HOME_SETTINGS));
+        return !BuildEdition.RESTRICTED
+                && (roleAvailable(c)
+                        || (canOpen(c, Settings.ACTION_HOME_SETTINGS) && !isHomeSettingsBroken(c)));
     }
     static boolean hasAccessibilityEntry(Context c) {
-        return canOpen(c, Settings.ACTION_ACCESSIBILITY_SETTINGS);
+        return canOpen(c, Settings.ACTION_ACCESSIBILITY_SETTINGS) && !isAccessibilityEntryBroken(c);
     }
     static HomeSetupPolicy.Route route(Context c) {
         boolean guardLive = (serviceEnabled(c) && HomeKeyService.connected) || TaskBridgeClient.homeGuardActive();
